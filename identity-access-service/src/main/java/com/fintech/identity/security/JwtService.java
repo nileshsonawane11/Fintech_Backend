@@ -7,12 +7,19 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.source.ImmutableJWKSet;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.proc.SecurityContext;
+import jakarta.annotation.PostConstruct;
+import org.hibernate.validator.internal.util.stereotypes.Lazy;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
@@ -28,6 +35,7 @@ import java.util.Optional;
 @Service
 public class JwtService {
 
+    private final ResourceLoader resourceLoader;
     @Value("${identity.jwt.issuer}")
     private String issuer;
 
@@ -48,17 +56,21 @@ public class JwtService {
     private JwtEncoder encoder;
     private JwtDecoder decoder;
 
-    @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @Lazy
+    @Autowired(required = false)
     private AuthorizationService authorizationService;
 
-    @jakarta.annotation.PostConstruct
+    public JwtService(ResourceLoader resourceLoader) {
+        this.resourceLoader = resourceLoader;
+    }
+
+    @PostConstruct
     public void initialize() {
         try {
-            privateKey = readPrivateKey(Path.of(privateKeyPath));
-            publicKey = readPublicKey(Path.of(publicKeyPath));
+            privateKey = readPrivateKey(privateKeyPath);
+            publicKey = readPublicKey(publicKeyPath);
 
-            // Build the RSA key pair for signing JWTs
+            // Build RSA key pair for JWT signing
             RSAKey rsaKey = new RSAKey.Builder(publicKey)
                     .privateKey(privateKey)
                     .keyID("fintech-rsa-1")
@@ -67,15 +79,16 @@ public class JwtService {
             JWKSource<SecurityContext> jwkSource =
                     new ImmutableJWKSet<>(new JWKSet(rsaKey));
 
-            // Initialize the encoder (this was missing)
+            // Initialize JWT encoder
             encoder = new NimbusJwtEncoder(jwkSource);
 
-            // Initialize the decoder for verifying JWT signatures
+            // Initialize JWT decoder
             NimbusJwtDecoder nimbusDecoder = NimbusJwtDecoder
                     .withPublicKey(publicKey)
                     .signatureAlgorithm(SignatureAlgorithm.RS256)
                     .build();
 
+            // Validate issuer, expiration and standard JWT claims
             nimbusDecoder.setJwtValidator(
                     JwtValidators.createDefaultWithIssuer(issuer)
             );
@@ -168,27 +181,51 @@ public class JwtService {
         return accessTokenMinutes * 60;
     }
 
-    private RSAPrivateKey readPrivateKey(Path path) throws Exception {
-        String pem = Files.readString(path)
-                .replace("-----BEGIN PRIVATE KEY-----", "")
-                .replace("-----END PRIVATE KEY-----", "")
-                .replaceAll("\\s", "");
+    private RSAPrivateKey readPrivateKey(String location)
+            throws Exception {
 
-        byte[] bytes = Base64.getDecoder().decode(pem);
+        Resource resource = resourceLoader.getResource(location);
 
-        return (RSAPrivateKey) KeyFactory.getInstance("RSA")
-                .generatePrivate(new PKCS8EncodedKeySpec(bytes));
+        try (InputStream inputStream = resource.getInputStream()) {
+
+            String pem = new String(
+                    inputStream.readAllBytes(),
+                    StandardCharsets.UTF_8
+            );
+
+            pem = pem
+                    .replace("-----BEGIN PRIVATE KEY-----", "")
+                    .replace("-----END PRIVATE KEY-----", "")
+                    .replaceAll("\\s", "");
+
+            byte[] bytes = Base64.getDecoder().decode(pem);
+
+            return (RSAPrivateKey) KeyFactory.getInstance("RSA")
+                    .generatePrivate(new PKCS8EncodedKeySpec(bytes));
+        }
     }
 
-    private RSAPublicKey readPublicKey(Path path) throws Exception {
-        String pem = Files.readString(path)
-                .replace("-----BEGIN PUBLIC KEY-----", "")
-                .replace("-----END PUBLIC KEY-----", "")
-                .replaceAll("\\s", "");
+    private RSAPublicKey readPublicKey(String location)
+            throws Exception {
 
-        byte[] bytes = Base64.getDecoder().decode(pem);
+        Resource resource = resourceLoader.getResource(location);
 
-        return (RSAPublicKey) KeyFactory.getInstance("RSA")
-                .generatePublic(new X509EncodedKeySpec(bytes));
+        try (InputStream inputStream = resource.getInputStream()) {
+
+            String pem = new String(
+                    inputStream.readAllBytes(),
+                    StandardCharsets.UTF_8
+            );
+
+            pem = pem
+                    .replace("-----BEGIN PUBLIC KEY-----", "")
+                    .replace("-----END PUBLIC KEY-----", "")
+                    .replaceAll("\\s", "");
+
+            byte[] bytes = Base64.getDecoder().decode(pem);
+
+            return (RSAPublicKey) KeyFactory.getInstance("RSA")
+                    .generatePublic(new X509EncodedKeySpec(bytes));
+        }
     }
 }

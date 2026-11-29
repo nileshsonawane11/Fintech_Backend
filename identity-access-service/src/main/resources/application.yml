@@ -69,8 +69,8 @@ identity:
     issuer: identity-service
     access-token-minutes: 30
     mfa-token-minutes: 5
-    private-key-path: ${JWT_PRIVATE_KEY_PATH:./keys/private.pem}
-    public-key-path: ${JWT_PUBLIC_KEY_PATH:./keys/public.pem}
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:classpath:keys/private.pem}
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
 
   otp:
     expiry-minutes: 5
