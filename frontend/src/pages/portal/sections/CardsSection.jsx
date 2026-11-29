@@ -41,6 +41,7 @@ import { cardService } from '../../../services/cardService.js';
 import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
+import {customerService} from "../../../services/customerService.js";
 
 const CHANNELS = [
   { key: 'online', label: 'Online payments', hint: 'E-commerce and in-app purchases', icon: Globe },
@@ -987,12 +988,15 @@ export default function CardsPage() {
 
     setSubmitting(true);
     try {
+      const profile = await customerService.getProfile().catch(() => null)
+      console.log(profile);
       const app = await cardService.applyForCard({
         productSlug: product.slug,
         cardName: product.name,
         cardType: product.cardType === 'credit' ? 'CREDIT' : 'DEBIT',
         linkedAccountId: accountId,
         requestedLimit: requestedLimit ? Number(requestedLimit) : undefined,
+        deliveryAddressId: profile.customerAddress[0]?.id,
       });
       setSuccessApp(app);
       setCardApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);
@@ -1133,7 +1137,7 @@ export default function CardsPage() {
                 >
                   <option value="">Choose an account</option>
                   {accounts.map((a, idx) => (
-                    <option key={a.id || a.accountId || idx} value={a.id}>{accountLabel(a)}</option>
+                    <option key={a.id || a.accountId || idx} value={a.accountId}>{accountLabel(a)}</option>
                   ))}
                 </Select>
               </Field>
