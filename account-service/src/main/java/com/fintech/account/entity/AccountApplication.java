@@ -26,6 +26,9 @@ public class AccountApplication {
     @Column(name = "product_id", nullable = false)
     private UUID productId;
 
+    @Column(name = "branch_id")
+    private UUID branchId;
+
     @Column(name = "product_code", nullable = false, length = 50)
     private String productCode;
 
@@ -234,5 +237,13 @@ public class AccountApplication {
 
     public void setVersion(Long version) {
         this.version = version;
+    }
+
+    public UUID getBranchId() {
+        return branchId;
+    }
+
+    public void setBranchId(UUID branchId) {
+        this.branchId = branchId;
     }
 }

@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, Users } from 'lucide-react';
 import { Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, maskAccount } from '../../../lib/format.js';
-import { addBeneficiary, deleteBeneficiary, listAccounts, listBeneficiaries } from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
@@ -21,6 +21,8 @@ export default function BeneficiariesPage() {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [adding, setAdding] = useState(false);
+  const [ifscCheck, setIfscCheck] = useState(null);
+  const [verifyingIfsc, setVerifyingIfsc] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
@@ -29,8 +31,8 @@ export default function BeneficiariesPage() {
     traceData('PortalBeneficiaries');
     if (!user?.customerId) return;
     Promise.all([
-      listBeneficiaries(user.customerId),
-      listAccounts(user.customerId)
+      accountService.getBeneficiaries().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
+      accountService.getAccounts().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
     ])
       .then(([bens, accs]) => {
         setBeneficiaries(bens || []);
@@ -44,6 +46,31 @@ export default function BeneficiariesPage() {
   const set = (key) => (e) => {
     const value = key === 'ifsc' ? e.target.value.toUpperCase() : e.target.value;
     setForm((f) => ({ ...f, [key]: value }));
+    if (key === 'ifsc') setIfscCheck(null);
+    if (errors[key]) setErrors((er) => ({ ...er, [key]: '' }));
+  };
+
+  const handleVerifyIfsc = async () => {
+    const clean = form.ifsc.trim().toUpperCase();
+    if (!clean) {
+      setErrors((er) => ({ ...er, ifsc: 'Enter the IFSC to verify.' }));
+      return;
+    }
+    setVerifyingIfsc(true);
+    setIfscCheck(null);
+    try {
+      const res = await accountService.verifyIfsc(clean);
+      setIfscCheck(res);
+      if (!res?.valid) {
+        setErrors((er) => ({ ...er, ifsc: res?.message || 'Invalid or blocked IFSC code.' }));
+      } else {
+        setErrors((er) => ({ ...er, ifsc: '' }));
+      }
+    } catch {
+      setIfscCheck({ valid: false, message: 'Could not verify IFSC right now.' });
+    } finally {
+      setVerifyingIfsc(false);
+    }
   };
 
   const validate = () => {
@@ -97,7 +124,7 @@ export default function BeneficiariesPage() {
     });
     setAdding(true);
     try {
-      const ben = await addBeneficiary(user.customerId, {
+      const ben = await accountService.addBeneficiary({
         name: form.name.trim(),
         accountNumber: form.accountNumber.replace(/\s/g, ''),
         ifsc: form.ifsc.trim(),
@@ -120,7 +147,7 @@ export default function BeneficiariesPage() {
     setDeleteError('');
     setDeleting(true);
     try {
-      await deleteBeneficiary(user.customerId, deleteTarget.id);
+      await accountService.deleteBeneficiary(deleteTarget.id);
       toast({ title: 'Beneficiary removed', body: `${deleteTarget.name} is no longer in your beneficiary list.` });
       setDeleteTarget(null);
       load();
@@ -218,7 +245,17 @@ export default function BeneficiariesPage() {
               <Input className="tnum" inputMode="numeric" value={form.confirmAccountNumber} error={errors.confirmAccountNumber} placeholder="Same account number again" onChange={set('confirmAccountNumber')} />
             </Field>
             <Field label="IFSC" required error={errors.ifsc} hint="11 characters — for FinEdge accounts it starts with FEDG.">
-              <Input className="tnum uppercase" value={form.ifsc} error={errors.ifsc} placeholder="e.g. FEDG0004521" maxLength={11} onChange={set('ifsc')} />
+              <div className="flex gap-2">
+                <Input className="tnum uppercase" value={form.ifsc} error={errors.ifsc} placeholder="e.g. FEDG0001021" maxLength={11} onChange={set('ifsc')} />
+                <Button type="button" variant="secondary" onClick={handleVerifyIfsc} loading={verifyingIfsc}>
+                  Verify
+                </Button>
+              </div>
+              {ifscCheck && (
+                <p className={`mt-1 text-xs ${ifscCheck.valid ? 'text-emerald-700' : 'text-danger-600'}`}>
+                  {ifscCheck.message}
+                </p>
+              )}
             </Field>
           </div>
 

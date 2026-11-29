@@ -7,8 +7,7 @@ import {
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { calculateEMI } from '../../../lib/finance.js';
-import { decideLoanApplication, disburseLoan, listLoanApplications } from '../../../services/managerBridge.js';
-import { getCustomerDetail } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { getLoanBySlug } from '../../../data/products.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
@@ -117,10 +116,10 @@ export default function ManagerLoansPage() {
   const load = useCallback(async () => {
     traceData('ManagerLoansQueue');
     try {
-      const [all, filtered] = await Promise.all([
-        listLoanApplications({}),
-        listLoanApplications({ status: tab, query: query.trim() || undefined }),
-      ]);
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      const all = toArr(await managerService.getLoanApplications());
+      const q = query.trim().toLowerCase();
+      const filtered = all.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -173,7 +172,7 @@ export default function ManagerLoansPage() {
   useEffect(() => {
     let cancelled = false;
     if (detail?.customerId && detail?.accountId) {
-      getCustomerDetail(detail.customerId)
+      managerService.getCustomerDetail(detail.customerId)
         .then(({ accounts }) => {
           if (cancelled) return;
           setLinkedAccount((accounts || []).find((a) => a.id === detail.accountId) || null);
@@ -251,13 +250,10 @@ export default function ManagerLoansPage() {
         }
       }
 
-      await decideLoanApplication(detail.id, {
+      await managerService.decideLoanApplication(detail.id, {
         decision,
         reasonCode: reasonCode || undefined,
         note: remarks.trim() || undefined,
-        actor: user?.fullName || user?.name || 'Chief Branch Manager',
-        actorRole: user?.role || 'BANK_MANAGER',
-        actorEmail: user?.email,
         sanctionedAmount: sAmt,
         sanctionedRate: sRt,
       });
@@ -286,17 +282,13 @@ export default function ManagerLoansPage() {
     traceForm('LoanDisburse', { loanApplicationId: detail.id });
     setSubmitting(true);
     try {
-      const loan = await disburseLoan(detail.id, {
-        actor: user?.fullName || user?.name || 'Chief Branch Manager',
-        actorRole: user?.role || 'BANK_MANAGER',
-        actorEmail: user?.email
-      });
+      const loan = await managerService.disburseLoan(detail.id);
       setDisburseResult(loan);
       setDisburseOpen(false);
       setRefreshKey((k) => k + 1);
       if (loan?.accountId && detail.customerId) {
         try {
-          const { accounts } = await getCustomerDetail(detail.customerId);
+          const { accounts } = await managerService.getCustomerDetail(detail.customerId);
           setCreditedAccount((accounts || []).find((a) => a.id === loan.accountId) || null);
         } catch {
           setCreditedAccount(null);

@@ -4,7 +4,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CreditCard, Landmark, Plus, Wallet } from 'lucide-react';
 import { Button, Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip } from '../../../components/ui.jsx';
 import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
-import { listAccounts, listMyCards } from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
+import { cardService } from '../../../services/cardService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 
@@ -40,12 +41,12 @@ export default function AccountsPage() {
     if (!user?.customerId) return;
     traceData('PortalAccounts');
     let alive = true;
-    listAccounts(user.customerId)
-      .then((rows) => { if (alive) setAccounts(rows); })
+    accountService.getAccounts()
+      .then((res) => { const rows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setAccounts(rows); })
       .catch((e) => { if (alive) setError(e.message || 'We could not load your accounts.'); });
 
-    listMyCards(user.customerId)
-      .then((cardRows) => { if (alive) setCards(cardRows || []); })
+    cardService.getCards()
+      .then((res) => { const cardRows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setCards(cardRows); })
       .catch(() => {});
 
     return () => { alive = false; };

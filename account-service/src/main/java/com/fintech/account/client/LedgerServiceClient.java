@@ -27,4 +27,11 @@ public interface LedgerServiceClient {
      * Verifies that the account has zero outstanding balance and no pending transactions before closure.
      */
     boolean verifyZeroObligationsForClosure(String accountId);
+
+    /**
+     * Credits the approved initial funding amount to a newly opened account in Ledger Service.
+     */
+    default boolean creditInitialFunding(String accountId, BigDecimal amount, String currency, String applicationNumber, String idempotencyKey) {
+        return true;
+    }
 }

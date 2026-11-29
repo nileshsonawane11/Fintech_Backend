@@ -184,5 +184,19 @@ export const authService = {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('finedge_manager_user');
     }
+  },
+
+  async changePassword(oldPassword, newPassword) {
+    return apiRequest('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ oldPassword, newPassword })
+    });
+  },
+
+  async verifySessionPassword(password) {
+    return apiRequest('/api/v1/auth/verify-password', {
+      method: 'POST',
+      body: JSON.stringify({ password })
+    });
   }
 };

@@ -1,9 +1,10 @@
-import { applyLoan, bookFd } from '../services/portalBridge';
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { authService } from '../services/authService';
 import { customerService } from '../services/customerService';
 import { accountService } from '../services/accountService';
 import { cardService } from '../services/cardService';
+import { loanService } from '../services/loanService';
+import { investmentService } from '../services/investmentService';
 import {getAccessToken, getManagerToken, setTokens} from '../services/api';
 
 const AuthContext = createContext();
@@ -288,17 +289,21 @@ export const AuthProvider = ({ children }) => {
   const submitApplication = async (applicationData) => {
     const category = (applicationData.category || applicationData.productType || '').toLowerCase();
     if (category === 'investment' || category === 'investments') {
-      const res = await bookFd(user?.customerId || null, {
-        ...applicationData,
-        customerId: user?.customerId || null,
-        accountId: applicationData.accountId || applicationData.sourceAccountId || accounts[0]?.accountId || null
+      const res = await investmentService.submitApplication({
+        productCode: applicationData.productCode || 'FD_CLASSIC_001',
+        amount: Number(applicationData.amount ?? applicationData.depositAmount ?? 5000),
+        tenureMonths: Number(applicationData.tenureMonths || 12),
+        fundingAccountId: applicationData.accountId || applicationData.sourceAccountId || accounts[0]?.accountId || null,
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        ...applicationData
       });
       refreshCustomerData();
       return res;
     } else if (category === 'loan' || category === 'loans') {
-      const res = await applyLoan(user?.customerId || null, {
+      const res = await loanService.applyForLoan({
         ...applicationData,
-        customerId: user?.customerId || null,
+        requestedAmount: Number(applicationData.requestedAmount ?? applicationData.amount ?? 100000),
         disbursementAccountId: applicationData.disbursementAccountId || accounts[0]?.accountId || null
       });
       refreshCustomerData();

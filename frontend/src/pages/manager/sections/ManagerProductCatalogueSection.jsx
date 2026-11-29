@@ -19,13 +19,7 @@ import {
 } from '../../../components/ui.jsx';
 
 import { formatINR, formatINRWhole, formatDateTime } from '../../../lib/format.js';
-import {
-  adminListProducts,
-  adminCreateProduct,
-  adminUpdateProduct,
-  adminSetProductStatus,
-  adminDeleteProduct,
-} from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import {
   Package,
   Layers,
@@ -100,7 +94,8 @@ export default function ManagerProductCatalogueSection() {
     try {
       setLoading(true);
       setError('');
-      const list = await adminListProducts();
+      const res = await managerService.adminListProducts();
+      const list = Array.isArray(res) ? res : res?.data || res?.content || [];
       setProducts(list);
     } catch (e) {
       console.log(e)
@@ -247,10 +242,10 @@ const formatLines = (val) => {
       }
 
       if (editingSlug) {
-        await adminUpdateProduct(editingSlug, payload, 'Admin updated product attributes');
+        await managerService.adminUpdateProduct(editingSlug, payload, 'Admin updated product attributes');
         toast({ title: 'Product Updated', body: `Saved changes to product ${payload.name}.` });
       } else {
-        const created = await adminCreateProduct(payload);
+        const created = await managerService.adminCreateProduct(payload);
         toast({ title: 'Product Created', body: `Product "${created.name}" is now live in the catalogue.` });
       }
 
@@ -268,7 +263,7 @@ const formatLines = (val) => {
     setStatusUpdating(true);
     const nextStatus = productForStatus.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
     try {
-      await adminSetProductStatus(productForStatus.slug, nextStatus, statusReason.trim() || 'Admin toggled status');
+      await managerService.adminSetProductStatus(productForStatus.slug, nextStatus, statusReason.trim() || 'Admin toggled status');
       toast({
         title: `Product ${nextStatus === 'ACTIVE' ? 'Reactivated' : 'Deactivated'}`,
         body: `${productForStatus.name} is now ${nextStatus.toLowerCase()}.`,
@@ -289,7 +284,7 @@ const formatLines = (val) => {
     setDeleting(true);
     setDeleteError('');
     try {
-      await adminDeleteProduct(productToDelete.slug);
+      await managerService.adminDeleteProduct(productToDelete.slug);
       toast({
         title: 'Product Deleted',
         body: `Unused product "${productToDelete.name}" has been permanently removed.`,

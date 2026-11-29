@@ -11,10 +11,12 @@ import {
   Button, Card, EmptyState, PageLoading, StatusChip, Stepper,
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
-import * as accountsApi from '../../../services/portalBridge.js';
-import * as kycApi from '../../../services/portalBridge.js';
-import * as loansApi from '../../../services/portalBridge.js';
-import * as supportApi from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
+import { customerService } from '../../../services/customerService.js';
+import { loanService } from '../../../services/loanService.js';
+import { notificationService } from '../../../services/notificationService.js';
+import { investmentService } from '../../../services/investmentService.js';
+import { cardService } from '../../../services/cardService.js';
 import { formatDate, formatDateTime, formatINR, formatSignedINR, maskAccount, productDisplayName } from '../../../lib/format.js';
 import { FD } from '../../../data/products.js';
 
@@ -308,15 +310,16 @@ export default function DashboardPage() {
     setLoading(true);
     setLoadError('');
     try {
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const [accs, profile, apps, unreadN, hlds, crds, myLoans, bens] = await Promise.all([
-        accountsApi.listAccounts(customerId),
-        kycApi.getMyProfile(customerId).catch(() => null),
-        accountsApi.listMyApplications(customerId).catch(() => []),
-        supportApi.unreadCount(customerId).catch(() => 0),
-        accountsApi.listHoldings(customerId).catch(() => []),
-        accountsApi.listMyCards(customerId).catch(() => []),
-        loansApi.listMyLoans(customerId).catch(() => []),
-        accountsApi.listBeneficiaries(customerId).catch(() => []),
+        accountService.getAccounts().then(toArr),
+        customerService.getProfile().catch(() => null),
+        accountService.getApplications({}).then(toArr).catch(() => []),
+        notificationService.getUnreadCount().catch(() => 0),
+        investmentService.listMyInvestments().then(toArr).catch(() => []),
+        cardService.getCards().then(toArr).catch(() => []),
+        loanService.listMyLoans().then(toArr).catch(() => []),
+        accountService.getBeneficiaries().then(toArr).catch(() => []),
       ]);
       setAccounts(accs || []);
       setHoldings(hlds || []);
@@ -326,7 +329,7 @@ export default function DashboardPage() {
 
       const perAccount = await Promise.all(
         (accs || []).map(async (a) => {
-          const txns = await accountsApi.listTransactions(a.id);
+          const txns = toArr(await accountService.getTransactions(a.id || a.accountId));
           return txns.map((t) => ({ ...t, account: a }));
         }),
       );

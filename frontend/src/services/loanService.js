@@ -7,6 +7,14 @@ export const loanService = {
     return apiRequest(`/api/v1/loans/products${query}`);
   },
 
+  async listMyLoans() {
+    return apiRequest('/api/v1/loans/accounts');
+  },
+
+  async listMyLoanApplications() {
+    return apiRequest('/api/v1/loans/applications');
+  },
+
   async applyForLoan({
     productCode = 'PL_SALARIED_001',
     requestedAmount,

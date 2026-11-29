@@ -18,6 +18,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 
@@ -285,6 +286,16 @@ public class GlobalExceptionHandler {
         );
 
         return response(problem, request);
+    }
+
+    // 8b. Client disconnected before response completed (e.g. Swagger UI / Gateway timeout)
+    @ExceptionHandler(AsyncRequestNotUsableException.class)
+    public ResponseEntity<Void> handleClientAbort(
+            AsyncRequestNotUsableException ex,
+            HttpServletRequest request) {
+        log.debug("Client closed connection before response completed. correlationId={}, path={}",
+                correlationId(request), request.getRequestURI());
+        return null;
     }
 
     // 9. Final fallback for unexpected controller/application exceptions

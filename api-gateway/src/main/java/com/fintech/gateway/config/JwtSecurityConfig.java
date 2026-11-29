@@ -1,5 +1,7 @@
 package com.fintech.gateway.config;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyFactory;
@@ -12,6 +14,8 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.Resource;
+import org.springframework.core.io.ResourceLoader;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity;
 import org.springframework.security.config.web.server.ServerHttpSecurity;
@@ -32,11 +36,17 @@ import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 @EnableWebFluxSecurity
 public class JwtSecurityConfig {
 
+    private final ResourceLoader resourceLoader;
     @Value("${jwt.public-key-path:./keys/public.pem}")
     private String publicKeyPath;
 
     @Value("${jwt.issuer}")
     private String issuer;
+
+    public JwtSecurityConfig(ResourceLoader resourceLoader) {
+        this.resourceLoader = resourceLoader;
+    }
+
 
     @Bean
     public SecurityWebFilterChain securityWebFilterChain(
@@ -128,7 +138,7 @@ public class JwtSecurityConfig {
     @Bean
     public ReactiveJwtDecoder jwtDecoder() throws Exception {
 
-        RSAPublicKey publicKey = loadPublicKey();
+        RSAPublicKey publicKey = readPublicKey(publicKeyPath);
 
         NimbusReactiveJwtDecoder decoder =
                 NimbusReactiveJwtDecoder
@@ -167,30 +177,27 @@ public class JwtSecurityConfig {
         return decoder;
     }
 
-    private RSAPublicKey loadPublicKey() throws Exception {
+    private RSAPublicKey readPublicKey(String location)
+            throws Exception {
 
-        Path keyPath = Path.of(publicKeyPath);
+        Resource resource = resourceLoader.getResource(location);
 
-        if (!Files.isRegularFile(keyPath)) {
-            throw new IllegalStateException(
-                    "JWT public key file not found: " + keyPath
+        try (InputStream inputStream = resource.getInputStream()) {
+
+            String pem = new String(
+                    inputStream.readAllBytes(),
+                    StandardCharsets.UTF_8
             );
+
+            pem = pem
+                    .replace("-----BEGIN PUBLIC KEY-----", "")
+                    .replace("-----END PUBLIC KEY-----", "")
+                    .replaceAll("\\s", "");
+
+            byte[] bytes = Base64.getDecoder().decode(pem);
+
+            return (RSAPublicKey) KeyFactory.getInstance("RSA")
+                    .generatePublic(new X509EncodedKeySpec(bytes));
         }
-
-        String pem = Files.readString(keyPath);
-
-        String encodedKey = pem
-                .replace("-----BEGIN PUBLIC KEY-----", "")
-                .replace("-----END PUBLIC KEY-----", "")
-                .replaceAll("\\s", "");
-
-        byte[] decodedKey = Base64.getDecoder().decode(encodedKey);
-
-        X509EncodedKeySpec keySpec =
-                new X509EncodedKeySpec(decodedKey);
-
-        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
-
-        return (RSAPublicKey) keyFactory.generatePublic(keySpec);
     }
 }

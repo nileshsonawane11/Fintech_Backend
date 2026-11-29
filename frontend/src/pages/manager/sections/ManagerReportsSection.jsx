@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, Download } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, PageLoading, SectionHeader, Table } from '../../../components/ui.jsx';
 import { ageOf, formatINR } from '../../../lib/format.js';
-import { reportsSummary } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { useDbTick } from '../../../context/AuthContext.jsx';
 import { getSetting } from '../../../services/api.js';
 
@@ -57,7 +57,7 @@ export default function ManagerReportsPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerReports');
-    reportsSummary()
+    managerService.getReportsSummary()
       .then((s) => { if (alive) { setSummary(s); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load reports.'); });
     return () => { alive = false; };

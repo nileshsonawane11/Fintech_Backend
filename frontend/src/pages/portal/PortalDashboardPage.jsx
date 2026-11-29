@@ -24,8 +24,9 @@ import {
 } from 'lucide-react';
 import { Logo } from '../../components/layout/Header';
 import { Button, Input, Modal } from '../../components/ui.jsx';
-import { unreadCount } from '../../services/portalBridge.js';
-import { getDb, getSetting } from '../../services/api.js';
+import { notificationService } from '../../services/notificationService.js';
+import { authService } from '../../services/authService.js';
+import { getSetting } from '../../services/api.js';
 
 // Import split section components
 import DashboardSection from './sections/DashboardSection';
@@ -88,23 +89,13 @@ export const PortalDashboardPage = () => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [asyncUnread, setAsyncUnread] = useState(0);
 
-  // Sync unread badge with unreadCount
+  // Sync unread badge with notificationService
   useEffect(() => {
     if (!user?.customerId) return;
-    unreadCount(user.customerId).then((c) => setAsyncUnread(c || 0)).catch(() => {});
+    notificationService.getUnreadCount().then((c) => setAsyncUnread(c || 0)).catch(() => {});
   }, [user?.customerId, location.pathname]);
 
-  // One unread count: portal header badge, sidebar badge, and "More" menu badge read from the same state selector in same render
-  const unreadN = useMemo(() => {
-    if (!user?.customerId) return 0;
-    try {
-      const db = getDb();
-      if (Array.isArray(db.notifications)) {
-        return db.notifications.filter((n) => n.customerId === user.customerId && !n.read).length;
-      }
-    } catch {}
-    return asyncUnread;
-  }, [user?.customerId, asyncUnread]);
+  const unreadN = asyncUnread;
 
   // 15-Minute Session Inactivity Lock
   const lockMinutes = Number(getSetting('inactivityLockMinutes')) || 15;
@@ -143,7 +134,7 @@ export const PortalDashboardPage = () => {
     };
   }, [sessionLocked]);
 
-  const handleUnlockSession = (e) => {
+  const handleUnlockSession = async (e) => {
     e.preventDefault();
     if (!unlockPassword) {
       setUnlockError('Password required');
@@ -151,20 +142,13 @@ export const PortalDashboardPage = () => {
     }
 
     try {
-      const db = getDb();
-      const cust = (db.customers || []).find((c) => c.customerId === user?.customerId);
-      const expectedPw = cust?.password || user?.password;
-
-      if (expectedPw && unlockPassword === expectedPw) {
-        setSessionLocked(false);
-        setIdleSeconds(lockSeconds);
-        setUnlockPassword('');
-        setUnlockError('');
-      } else {
-        setUnlockError('Invalid password. Use your account password to resume.');
-      }
+      await authService.verifySessionPassword(unlockPassword);
+      setSessionLocked(false);
+      setIdleSeconds(lockSeconds);
+      setUnlockPassword('');
+      setUnlockError('');
     } catch {
-      setUnlockError('Could not verify credentials. Please try again.');
+      setUnlockError('Invalid password. Use your account password to resume.');
     }
   };
 

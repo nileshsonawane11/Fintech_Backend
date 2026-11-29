@@ -1,23 +1,85 @@
-import React, { useState } from 'react';
-import { Button, Card, Field, FormError, Input, Modal, useToast } from '../ui.jsx';
+import React, { useEffect, useState } from 'react';
+import { Button, Field, FormError, Input, Modal, useToast } from '../ui.jsx';
 import { ACCOUNTS } from '../../data/products.js';
-import { applyAccount } from '../../services/portalBridge.js';
+import { accountService } from '../../services/accountService.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { formatINR } from '../../lib/format.js';
-import { Landmark, CheckCircle2 } from 'lucide-react';
+import { Landmark, CheckCircle2, ShieldCheck, AlertCircle } from 'lucide-react';
 
 export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
   const { user } = useAuth();
   const { toast } = useToast();
   const [selectedSlug, setSelectedSlug] = useState('everyday-savings');
   const [initialDeposit, setInitialDeposit] = useState('10000');
-  const [branch, setBranch] = useState('FinEdge Digital Branch, Mumbai');
+  const [branches, setBranches] = useState([]);
+  const [branchId, setBranchId] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [ifscCheck, setIfscCheck] = useState(null);
+  const [verifyingIfsc, setVerifyingIfsc] = useState(false);
   const [nomineeName, setNomineeName] = useState('Nominee on file');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
 
   const selectedProduct = ACCOUNTS.find(a => a.slug === selectedSlug) || ACCOUNTS[0];
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    accountService.getBranches()
+      .then((res) => {
+        if (!alive) return;
+        const list = Array.isArray(res) ? res : res?.data || res?.content || [];
+        setBranches(list);
+        if (list.length > 0 && !branchId) {
+          setBranchId(list[0].id);
+          setIfscCode(list[0].ifscCode);
+          setIfscCheck({ valid: true, message: `Verified: ${list[0].branchName} (${list[0].city})` });
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open]);
+
+  const handleBranchSelect = (e) => {
+    const id = e.target.value;
+    setBranchId(id);
+    const found = branches.find((b) => String(b.id) === String(id));
+    if (found) {
+      setIfscCode(found.ifscCode);
+      setIfscCheck({ valid: true, message: `Verified: ${found.branchName} (${found.city})` });
+    } else {
+      setIfscCheck(null);
+    }
+  };
+
+  const handleVerifyIfsc = async () => {
+    const clean = ifscCode.trim().toUpperCase();
+    if (!clean) {
+      setIfscCheck({ valid: false, message: 'Enter an IFSC code to verify.' });
+      return;
+    }
+    setVerifyingIfsc(true);
+    setIfscCheck(null);
+    try {
+      const res = await accountService.verifyIfsc(clean);
+      if (res?.valid && res?.finEdgeBranch && res?.active) {
+        setBranchId(res.branchId || '');
+        setIfscCode(res.ifscCode || clean);
+        setIfscCheck({ valid: true, message: res.message || `Verified: ${res.branchName}` });
+      } else {
+        setBranchId('');
+        setIfscCheck({
+          valid: false,
+          message: res?.message || 'Enter a valid, active FinEdge branch IFSC code.'
+        });
+      }
+    } catch (err) {
+      setIfscCheck({ valid: false, message: err?.detail || err?.message || 'Could not verify IFSC code.' });
+    } finally {
+      setVerifyingIfsc(false);
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -30,23 +92,28 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
       setError('Initial deposit must be at least ₹1,000.');
       return;
     }
+    if (!branchId && !ifscCode.trim()) {
+      setError('Please select a branch or verify a FinEdge IFSC code.');
+      return;
+    }
 
     setLoading(true);
     setError('');
     try {
-      const app = await applyAccount(user.customerId, {
+      const app = await accountService.applyForAccount({
         accountType: selectedProduct.name,
         productCode: selectedProduct.slug.toUpperCase().replace(/-/g, '_'),
         productName: selectedProduct.name,
-        initialFunding: depositNum,
-        branch,
+        initialFundingAmount: depositNum,
+        branchId: branchId || undefined,
+        ifscCode: ifscCode.trim().toUpperCase() || undefined,
         nominee: { fullName: nomineeName || 'Nominee on file', relationship: 'OTHER', dateOfBirth: '1998-01-01', mobileNumber: user?.mobile || user?.mobileNumber || '9876543210' }
       });
       setSuccess(app);
       toast({
         tone: 'success',
         title: 'Account application submitted',
-        body: `Application ${app.id} for ${selectedProduct.name} submitted successfully.`
+        body: `Application ${app.accountApplicationId || app.id} for ${selectedProduct.name} submitted successfully.`
       });
       if (onApplied) onApplied(app);
     } catch (err) {
@@ -91,8 +158,9 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
           </div>
           <h3 className="font-sans text-lg font-bold text-ink-900">Application Submitted</h3>
           <p className="text-sm text-ink-600">
-            Your application for <strong>{success.productName}</strong> has been received under reference{' '}
-            <span className="font-mono font-semibold text-ink-900">{success.id}</span>. It is now under review by operations.
+            Your application for <strong>{selectedProduct.name}</strong> has been received under reference{' '}
+            <span className="font-mono font-semibold text-ink-900">{success.accountApplicationId || success.id}</span>
+            {success.ifscCode ? ` (IFSC ${success.ifscCode})` : ''}. It is now under review by operations.
           </p>
         </div>
       ) : (
@@ -102,7 +170,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
             <label className="block text-xs font-semibold text-ink-700 mb-2">
               Select Account Product <span className="text-danger-600">*</span>
             </label>
-            <div className="grid gap-2 max-h-56 overflow-y-auto pr-1">
+            <div className="grid gap-2 max-h-48 overflow-y-auto pr-1">
               {ACCOUNTS.map((acc) => {
                 const isSelected = selectedSlug === acc.slug;
                 return (
@@ -135,7 +203,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Initial Deposit (₹)" required hint="Minimum ₹1,000">
+            <Field label="Initial Deposit (₹)" required hint="Credited upon account approval">
               <Input
                 type="number"
                 min="1000"
@@ -146,15 +214,46 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
               />
             </Field>
 
-            <Field label="Branch Location">
-              <Input
-                type="text"
-                value={branch}
-                onChange={(e) => setBranch(e.target.value)}
-                placeholder="FinEdge Digital Branch, Mumbai"
-              />
+            <Field label="Home Branch" required>
+              <select
+                value={branchId}
+                onChange={handleBranchSelect}
+                className="h-[42px] w-full rounded-lg border border-ink-200 bg-white px-3 text-sm text-ink-900 focus:border-bank-primary-border"
+              >
+                <option value="">Select branch or verify IFSC</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.branchName} ({b.city}) — {b.ifscCode}
+                  </option>
+                ))}
+              </select>
             </Field>
           </div>
+
+          <Field label="Branch IFSC Code" required hint="Select a branch above or enter IFSC and click Verify">
+            <div className="flex gap-2">
+              <Input
+                type="text"
+                value={ifscCode}
+                onChange={(e) => {
+                  setIfscCode(e.target.value.toUpperCase());
+                  setIfscCheck(null);
+                }}
+                placeholder="e.g. FEDG0001021"
+                maxLength={11}
+                className="font-mono uppercase"
+              />
+              <Button type="button" variant="secondary" onClick={handleVerifyIfsc} loading={verifyingIfsc}>
+                Verify IFSC
+              </Button>
+            </div>
+            {ifscCheck && (
+              <p className={`mt-1.5 flex items-center gap-1.5 text-xs ${ifscCheck.valid ? 'text-emerald-700' : 'text-danger-600'}`}>
+                {ifscCheck.valid ? <ShieldCheck className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+                {ifscCheck.message}
+              </p>
+            )}
+          </Field>
 
           <Field label="Nominee Full Name" hint="Registered with account documentation">
             <Input

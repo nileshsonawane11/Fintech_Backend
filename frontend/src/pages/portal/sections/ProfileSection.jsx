@@ -7,8 +7,8 @@ import {
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, maskPan } from '../../../lib/format.js';
-import { getMyKyc } from '../../../services/portalBridge.js';
-import { changePassword } from '../../../services/portalBridge.js';
+import { customerService } from '../../../services/customerService.js';
+import { authService } from '../../../services/authService.js';
 import { traceForm } from '../../../lib/trace.js';
 
 const PREFS_KEY = 'finedge-prefs';
@@ -61,7 +61,11 @@ export default function ProfilePage() {
   useEffect(() => {
     if (!customerId) { setLoading(false); return undefined; }
     let live = true;
-    getMyKyc(customerId)
+    Promise.all([
+      customerService.getProfile().catch(() => null),
+      customerService.getKycStatus().catch(() => null),
+      customerService.getKycDocuments().catch(() => []),
+    ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
       .then((res) => { if (live) { setCustomer(res.customer); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your profile.'); })
       .finally(() => { if (live) setLoading(false); });
@@ -101,7 +105,7 @@ export default function ProfilePage() {
     setPwSaving(true);
     setPwFormError('');
     try {
-      await changePassword(user.id, pw.current, pw.next);
+      await authService.changePassword(pw.current, pw.next);
       setPw({ current: '', next: '', confirm: '' });
       toast({ title: 'Password changed', body: 'Use the new password the next time you sign in.' });
     } catch (err) {

@@ -37,16 +37,8 @@ import { formatDate, formatINR, formatINRWhole, maskAccount, maskCard } from '..
 import TiltCard from '../../../components/TiltCard.jsx';
 import { CardVisual } from '../../../components/common/CardVisual.jsx';
 import { CARDS, getCardBySlug } from '../../../data/products.js';
-import {
-  applyCard,
-  blockCard,
-  unblockCard,
-  listMyCardApplications,
-  listMyCards,
-  payCard,
-  updateCardControls,
-} from '../../../services/portalBridge.js';
-import { listAccounts } from '../../../services/portalBridge.js';
+import { cardService } from '../../../services/cardService.js';
+import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 
@@ -178,7 +170,7 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
 
     setSavingChannelLimits(true);
     try {
-      await updateCardControls(card.id, {
+      await cardService.updateControls(card.id, {
         limits: {
           atm: Number(channelLimits.atm),
           pos: Number(channelLimits.pos),
@@ -187,7 +179,7 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
           dailySpend: Number(channelLimits.pos),
           atmWithdrawal: Number(channelLimits.atm)
         }
-      }, actorName);
+      });
       toast({
         tone: 'success',
         title: 'Transaction limits updated',
@@ -246,7 +238,7 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
     traceForm('CardControlsUpdate', { cardId: card.id, channel: key, enabled: next[key] });
     setControls(next); // optimistic
     try {
-      await updateCardControls(card.id, { controls: { [key]: next[key] } }, actorName);
+      await cardService.updateControls(card.id, { controls: { [key]: next[key] } });
       toast({
         tone: 'success',
         title: 'Card control updated',
@@ -274,14 +266,14 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
     const previous = savedLimits;
     traceForm('CardLimitsUpdate', { cardId: card.id, spendDaily: draftLimits.dailySpend, atmWithdrawalDaily: draftLimits.atmWithdrawal });
     try {
-      await updateCardControls(card.id, {
+      await cardService.updateControls(card.id, {
         limits: {
           spendDaily: draftLimits.dailySpend,
           dailySpend: draftLimits.dailySpend,
           atmDaily: draftLimits.atmWithdrawal,
           atmWithdrawal: draftLimits.atmWithdrawal,
         },
-      }, actorName);
+      });
       setSavedLimits({ ...draftLimits });
       toast({ tone: 'success', title: 'Limits updated', body: 'Your daily card limits have been saved.' });
     } catch (err) {
@@ -308,7 +300,7 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
     traceForm('CardBillPay', { cardId: card.id, accountId: payAccountId, amount: amountToPay });
     setPaying(true);
     try {
-      const res = await payCard(card.id, { accountId: payAccountId, amount: amountToPay });
+      const res = await cardService.payCard(card.id, { accountId: payAccountId, amount: amountToPay });
       toast({
         tone: 'success',
         title: 'Payment successful',
@@ -341,7 +333,7 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
     traceForm('CardPinSet', { cardId: card.id, pin, confirmPin });
     setSavingPin(true);
     try {
-      await updateCardControls(card.id, { pinSet: true }, actorName);
+      await cardService.updateControls(card.id, { pinSet: true });
       toast({
         tone: 'success',
         title: 'PIN set successfully',
@@ -360,12 +352,12 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
   async function handleRequestReplacement() {
     setRequestingReplace(true);
     try {
-      const app = await applyCard(card.customerId, {
+      const app = await cardService.applyForCard({
         productSlug: card.productSlug,
-        productName: `${card.productName} (Replacement)`,
-        kind: 'Replacement',
+        cardName: `${card.productName} (Replacement)`,
+        cardType: 'REPLACEMENT',
         reason: replaceReason,
-        accountId: card.linkedAccountId || accounts[0]?.id,
+        linkedAccountId: card.linkedAccountId || accounts[0]?.id,
       });
       toast({
         tone: 'success',
@@ -898,10 +890,11 @@ export default function CardsPage() {
     (async () => {
       traceData('PortalCards');
       try {
+        const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
         const [myCards, myApps, accs] = await Promise.all([
-          listMyCards(customerId),
-          listMyCardApplications(customerId),
-          listAccounts(customerId),
+          cardService.getCards().then(toArr),
+          cardService.getCardApplications().then(toArr),
+          accountService.getAccounts().then(toArr),
         ]);
         if (!live) return;
         setCards(myCards || []);
@@ -929,7 +922,7 @@ export default function CardsPage() {
     traceForm('CardBlock', { cardId: blockTarget.id, blockMode });
     setBlocking(true);
     try {
-      await blockCard(blockTarget.id, { blockType: blockMode, reason: 'CUSTOMER_REQUEST' }, actorName);
+      await cardService.blockCard(blockTarget.id, { blockType: blockMode, reason: 'CUSTOMER_REQUEST' });
       toast({
         tone: 'success',
         title: 'Card blocked',
@@ -953,7 +946,7 @@ export default function CardsPage() {
   async function confirmUnblock(targetCard) {
     if (!targetCard) return;
     try {
-      await unblockCard(targetCard.id, actorName);
+      await cardService.unblockCard(targetCard.id);
       toast({
         tone: 'success',
         title: 'Card unblocked',
@@ -994,13 +987,11 @@ export default function CardsPage() {
 
     setSubmitting(true);
     try {
-      const app = await applyCard(customerId, {
+      const app = await cardService.applyForCard({
         productSlug: product.slug,
-        productName: product.name,
         cardName: product.name,
-        kind: product.cardType === 'credit' ? 'CREDIT' : 'DEBIT',
         cardType: product.cardType === 'credit' ? 'CREDIT' : 'DEBIT',
-        accountId,
+        linkedAccountId: accountId,
         requestedLimit: requestedLimit ? Number(requestedLimit) : undefined,
       });
       setSuccessApp(app);

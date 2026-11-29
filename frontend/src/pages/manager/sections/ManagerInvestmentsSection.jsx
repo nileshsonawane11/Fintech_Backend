@@ -5,7 +5,7 @@ import {
   SectionHeader, Select, StatusChip, Stepper, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { formatDate, formatDateTime, formatINR, formatINRWhole, statusLabel } from '../../../lib/format.js';
-import { decideInvestmentApplication, bookInvestmentApplication, listInvestmentApplications } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const TAB_DEFS = [
@@ -61,7 +61,10 @@ export default function ManagerInvestmentsSection() {
     setLoading(true);
     setLoadError('');
     try {
-      const data = await listInvestmentApplications({ status: tab, query });
+      const raw = await managerService.getInvestmentApplications();
+      const arr = Array.isArray(raw) ? raw : raw?.data || raw?.content || [];
+      const q = (query || '').trim().toLowerCase();
+      const data = arr.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
       setRows(data);
       if (!query && tab === 'ALL') setAllRows(data);
     } catch (err) {
@@ -97,13 +100,10 @@ export default function ManagerInvestmentsSection() {
     setSubmitting(true);
     setFormError('');
     try {
-      const updated = await decideInvestmentApplication(detail.id, {
+      const updated = await managerService.decideInvestmentApplication(detail.id, {
         decision,
         reasonCode: reasonCode || undefined,
         note: decisionNote || undefined,
-        actor: user?.fullName || user?.name || 'Chief Branch Manager',
-        actorRole: user?.role || 'BANK_MANAGER',
-        actorEmail: user?.email,
       });
       setRefreshKey((k) => k + 1);
       setPendingDecision(null);
@@ -129,9 +129,7 @@ export default function ManagerInvestmentsSection() {
     setSubmitting(true);
     setFormError('');
     try {
-      await bookInvestmentApplication(detail.id, { actor: user?.fullName || user?.name || 'Chief Branch Manager',
-        actorRole: user?.role || 'BANK_MANAGER',
-        actorEmail: user?.email });
+      await managerService.bookInvestmentApplication(detail.id);
       setRefreshKey((k) => k + 1);
       toast({
         title: 'Investment booked',

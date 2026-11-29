@@ -7,7 +7,7 @@ import {
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
-import { getMyKyc, submitKyc, uploadKycDocument, deleteKycDocument } from '../../../services/portalBridge.js';
+import { customerService } from '../../../services/customerService.js';
 
 const DOC_TYPES = [
   { type: 'PAN', label: 'PAN card', hint: 'Clear photo or scan of your PAN card' },
@@ -86,7 +86,11 @@ export default function KycPage() {
     traceData('PortalKyc');
     let live = true;
     setLoading(true);
-    getMyKyc(customerId)
+    Promise.all([
+      customerService.getProfile().catch(() => null),
+      customerService.getKycStatus().catch(() => null),
+      customerService.getKycDocuments().catch(() => []),
+    ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
       .then((res) => { if (live) { setData(res); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your KYC record.'); })
       .finally(() => { if (live) setLoading(false); });
@@ -173,11 +177,10 @@ export default function KycPage() {
     if (!staged) return;
     setUploadingDoc((prev) => ({ ...prev, [type]: true }));
     try {
-      await uploadKycDocument(customerId, {
-        type,
-        name: staged.name,
-        dataUrl: staged.dataUrl,
-        size: staged.size
+      await customerService.uploadDocumentMultipart({
+        documentType: customerService.mapDocumentType(type),
+        documentName: staged.name,
+        file: staged.file,
       });
       setDocs((prev) => ({
         ...prev,
@@ -222,7 +225,7 @@ export default function KycPage() {
   async function handleDeleteDoc(type) {
     setDeletingDoc((prev) => ({ ...prev, [type]: true }));
     try {
-      await deleteKycDocument(customerId, type);
+      await customerService.deleteKycDocument(type);
       setDocs((prev) => ({
         ...prev,
         [type]: { name: '', state: '', dataUrl: null, size: null }
@@ -307,7 +310,7 @@ export default function KycPage() {
       };
     });
     try {
-      await submitKyc(customerId, payload, documents);
+      await customerService.submitKyc(payload);
       setJustSubmitted(true);
       setEditing(false);
       setConsent(false);

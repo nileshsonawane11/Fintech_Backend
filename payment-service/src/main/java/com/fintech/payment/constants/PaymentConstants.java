@@ -24,6 +24,7 @@ public final class PaymentConstants {
     public static final String PATH_CUSTOMER_ME = "/api/v1/customers/me";
     public static final String PATH_CUSTOMER_BY_IDENTITY = "/api/v1/customers/by-identity/{identitySubject}";
     public static final String PATH_INTERNAL_ACCOUNT_BY_ID = "/internal/api/v1/accounts/{accountId}";
+    public static final String PATH_INTERNAL_ACCOUNT_BY_NUMBER = "/internal/api/v1/accounts/by-account-number/{accountNumber}";
     public static final String PATH_INTERNAL_ACCOUNT_HOLDS = "/internal/api/v1/accounts/{accountId}/holds";
     public static final String PATH_INTERNAL_LEDGER_BALANCE = "/internal/api/v1/ledger/accounts/{accountId}/balance";
     public static final String PATH_INTERNAL_LEDGER_POSTINGS = "/internal/api/v1/ledger/postings";

@@ -7,7 +7,7 @@ import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../lib/
 import { FD, RD, SIP, SSY, RATE_DISCLAIMER } from '../../data/products.js';
 import { formatINR, formatINRWhole } from '../../lib/format.js';
 import { Badge } from '../ui.jsx';
-import { getMyProfile } from '../../services/portalBridge.js';
+import { customerService } from '../../services/customerService.js';
 
 function calculateAge(dobString) {
   if (!dobString) return 0;
@@ -43,7 +43,7 @@ export const InvestmentFormFields = ({
 
   useEffect(() => {
     if (user && isExpressMode) {
-      getMyProfile(user.customerId).then(res => {
+      customerService.getProfile().then(res => {
         if (res?.customer) setCustomerRecord(res.customer);
       }).catch(() => {});
     }

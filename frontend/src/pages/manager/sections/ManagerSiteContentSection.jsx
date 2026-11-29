@@ -29,7 +29,7 @@ import {
   Tabs,
   useToast
 } from '../../../components/ui.jsx';
-import { adminGetSiteContent, adminUpdateSiteContent } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { getProducts } from '../../../services/api.js';
 
 export default function ManagerSiteContentSection() {
@@ -60,7 +60,7 @@ export default function ManagerSiteContentSection() {
     traceData('ManagerSiteContent');
     try {
       setLoading(true);
-      const allContent = await adminGetSiteContent();
+      const allContent = await managerService.adminGetSiteContent();
       const allProducts = getProducts({ includeInactive: true });
       setContent(allContent);
       setProducts(allProducts || []);
@@ -184,7 +184,7 @@ export default function ManagerSiteContentSection() {
       else if (pendingSaveKey === 'charges') draftToSave = chargesDraft;
       else if (pendingSaveKey === 'legalPages') draftToSave = legalDraft;
 
-      await adminUpdateSiteContent(pendingSaveKey, draftToSave, saveReason.trim());
+      await managerService.adminUpdateSiteContent(pendingSaveKey, draftToSave, saveReason.trim());
       addToast(`Site content for ${pendingSaveKey} updated successfully.`, 'success');
       setSaveModalOpen(false);
       setPendingSaveKey(null);

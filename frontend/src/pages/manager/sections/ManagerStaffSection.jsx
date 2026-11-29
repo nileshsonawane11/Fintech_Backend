@@ -6,8 +6,8 @@ import {
 } from '../../../components/ui.jsx';
 import { formatDateTime, statusLabel } from '../../../lib/format.js';
 import {
-  PERMISSION_CATALOGUE, ROLE_TEMPLATES, listStaff, setStaffActive, updateStaffPermissions,
-} from '../../../services/managerBridge.js';
+  PERMISSION_CATALOGUE, ROLE_TEMPLATES, managerService,
+} from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 export default function ManagerStaffPage() {
@@ -37,7 +37,7 @@ export default function ManagerStaffPage() {
   const [applying, setApplying] = useState(false);
 
   const load = () => {
-    listStaff()
+    managerService.getStaffUsers().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((rows) => { setStaff(rows); setError(''); })
       .catch((e) => setError(e.message || 'Could not load staff.'));
   };
@@ -92,7 +92,7 @@ export default function ManagerStaffPage() {
   async function handleActivate(s) {
     setActivatingId(s.id);
     try {
-      await setStaffActive(s.id, true, { actor, actorRole, actorEmail: user?.email });
+      await managerService.toggleStaffStatus(s.id, 'ACTIVE');
       toast({ title: 'Staff account activated', body: `${s.name} can sign in again.` });
       load();
     } catch (e) {
@@ -107,7 +107,7 @@ export default function ManagerStaffPage() {
     if (!deactivateReason.trim()) { setDeactivateError('A reason is required to deactivate a staff account.'); return; }
     setDeactivating(true);
     try {
-      await setStaffActive(deactivateTarget.id, false, { actor, actorRole, actorEmail: user?.email, reason: deactivateReason.trim() });
+      await managerService.toggleStaffStatus(deactivateTarget.id, 'DISABLED');
       toast({ title: 'Staff account deactivated', body: `${deactivateTarget.name} can no longer sign in. Reason recorded in the audit log.` });
       setDeactivateTarget(null);
       setDeactivateReason('');
@@ -125,7 +125,7 @@ export default function ManagerStaffPage() {
     if (!applyReason.trim()) { setApplyError('A reason is required for every permission change.'); return; }
     setApplying(true);
     try {
-      await updateStaffPermissions(selected.id, [...staged], { actor, actorRole, actorEmail: user?.email, reason: applyReason.trim() });
+      await managerService.updateStaffPermissions(selected.id, [...staged], { reason: applyReason.trim() });
       toast({ title: 'Permissions updated', body: `${changeCount} change${changeCount === 1 ? '' : 's'} applied for ${selected.name}. The change has been written to the audit log.` });
       setReviewOpen(false);
       setApplyReason('');

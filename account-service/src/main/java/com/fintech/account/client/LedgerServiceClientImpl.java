@@ -20,16 +20,22 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
 
     private final RestClient restClient;
     private final boolean mockLedgerEnabled;
+    private final String internalSecretToken;
 
     public LedgerServiceClientImpl(String ledgerServiceUrl, boolean mockLedgerEnabled) {
-        this(RestClient.builder(), ledgerServiceUrl, mockLedgerEnabled);
+        this(RestClient.builder(), ledgerServiceUrl, mockLedgerEnabled, "finbank-internal-secret-token");
+    }
+
+    public LedgerServiceClientImpl(RestClient.Builder restClientBuilder, String ledgerServiceIdentifier, boolean mockLedgerEnabled) {
+        this(restClientBuilder, ledgerServiceIdentifier, mockLedgerEnabled, "finbank-internal-secret-token");
     }
 
     @Autowired
     public LedgerServiceClientImpl(
             @LoadBalanced RestClient.Builder restClientBuilder,
-            @Value("${app.services.ledger-service.service-id:${app.services.ledger-service.url:LEDGER-SERVICE}}") String ledgerServiceIdentifier,
-            @Value("${app.services.ledger-service.mock-enabled:true}") boolean mockLedgerEnabled) {
+            @Value("${app.services.ledger-service.service-id:${app.services.ledger-service.url:LEDGER-TRANSACTION-SERVICE}}") String ledgerServiceIdentifier,
+            @Value("${app.services.ledger-service.mock-enabled:true}") boolean mockLedgerEnabled,
+            @Value("${security.internal.secret-token:finbank-internal-secret-token}") String internalSecretToken) {
         String baseUrl = ledgerServiceIdentifier.startsWith("http://") || ledgerServiceIdentifier.startsWith("https://")
                 ? ledgerServiceIdentifier
                 : "http://" + ledgerServiceIdentifier;
@@ -37,6 +43,7 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
                 .baseUrl(baseUrl)
                 .build();
         this.mockLedgerEnabled = mockLedgerEnabled;
+        this.internalSecretToken = internalSecretToken;
     }
 
     @Override
@@ -45,7 +52,8 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
 
         try {
             return restClient.get()
-                    .uri("/api/v1/balances/{accountId}", accountId)
+                    .uri("/internal/api/v1/accounts/{accountId}/balance", accountId)
+                    .header("X-Internal-Service-Secret", internalSecretToken)
                     .retrieve()
                     .body(BalanceResponse.class);
         } catch (Exception ex) {
@@ -140,6 +148,45 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
             }
             throw AccountException.unprocessable("ACCOUNT_OBLIGATIONS_UNVERIFIED",
                     "Cannot close account: unable to verify zero financial obligations with Ledger Service.");
+        }
+    }
+
+    @Override
+    public boolean creditInitialFunding(String accountId, BigDecimal amount, String currency, String applicationNumber, String idempotencyKey) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return true;
+        }
+        String resolvedCurrency = (currency != null && !currency.isBlank()) ? currency : "INR";
+        String debitSystemAccount = "SYSTEM-CASH-" + resolvedCurrency.toUpperCase();
+        log.info("Crediting initial funding to Ledger Service: accountId={}, amount={} {}, appNumber={}",
+                accountId, amount, resolvedCurrency, applicationNumber);
+
+        try {
+            Map<String, Object> request = Map.of(
+                    "transactionType", "DEPOSIT",
+                    "debitAccountId", debitSystemAccount,
+                    "creditAccountId", accountId,
+                    "amount", amount,
+                    "currency", resolvedCurrency,
+                    "narrative", "Initial funding deposit on account opening (" + applicationNumber + ")",
+                    "referenceNumber", applicationNumber
+            );
+
+            restClient.post()
+                    .uri("/internal/api/v1/ledger/postings")
+                    .header("X-Internal-Service-Secret", internalSecretToken)
+                    .header("Idempotency-Key", idempotencyKey != null ? idempotencyKey : "INIT-FUND-" + applicationNumber)
+                    .body(request)
+                    .retrieve()
+                    .toBodilessEntity();
+            return true;
+        } catch (Exception ex) {
+            log.error("Failed to credit initial funding to Ledger Service for account {}: {}", accountId, ex.getMessage());
+            if (mockLedgerEnabled) {
+                log.warn("Ledger mock enabled: initial funding credit bypassed for account {}", accountId);
+                return false;
+            }
+            throw AccountException.serviceUnavailable("Ledger Service could not credit initial funding: " + ex.getMessage());
         }
     }
 }

@@ -8,7 +8,7 @@ import {
   Select, StatusChip, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
-import { decideKycCase, getKycCase, listKycCases } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth } from '../../../context/AuthContext.jsx';
 
 const PAGE_SIZE = 10;
@@ -88,9 +88,10 @@ export default function ManagerKycPage() {
     setLoading(true);
     setLoadError('');
     try {
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const [filtered, all] = await Promise.all([
-        listKycCases({ status: activeTab, query: query.trim() || undefined }),
-        listKycCases({}),
+        managerService.getKycApplications({ status: activeTab, query: query.trim() || undefined }).then(toArr),
+        managerService.getKycApplications({}).then(toArr),
       ]);
       setRows(filtered);
       setAllCases(all);
@@ -135,7 +136,7 @@ export default function ManagerKycPage() {
     setDrawerError('');
     setDrawerLoading(true);
     try {
-      const detail = await getKycCase(row.id);
+      const detail = await managerService.getKycCase(row.id);
       setDrawerCase(detail);
     } catch (err) {
       setDrawerError(err.message || 'Could not load this case in full. Showing the queue summary.');
@@ -189,14 +190,12 @@ export default function ManagerKycPage() {
     setSubmitting(true);
     setConfirmError('');
     try {
-      await decideKycCase(decidedId, {
-        decision,
-        reasonCode,
-        note: remarks.trim() || (decision === 'APPROVED' ? 'All documents verified' : undefined),
-        actor: user?.fullName || user?.name || 'Senior KYC Officer',
-        actorRole: user?.role || 'KYC_OFFICER',
-        actorEmail: user?.email,
-      });
+      const remarksText = remarks.trim() || reasonCode || (decision === 'APPROVED' ? 'All documents verified' : 'Documents blurry or invalid');
+      if (decision === 'APPROVED') {
+        await managerService.approveKyc(decidedId, { remarks: remarksText, riskCategory: drawerCase.riskCategory || 'LOW' });
+      } else {
+        await managerService.rejectKyc(decidedId, { remarks: remarksText });
+      }
       toast({
         title: decision === 'APPROVED' ? 'KYC approved' : decision === 'REJECTED' ? 'KYC rejected' : 'Information requested',
         body: `Case ${decidedId} — ${statusLabel(decision)}. The customer has been notified in this prototype.`,
@@ -204,9 +203,10 @@ export default function ManagerKycPage() {
       });
       setConfirmDecision(null);
 
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const [filtered, all] = await Promise.all([
-        listKycCases({ status: activeTab, query: query.trim() || undefined }),
-        listKycCases({}),
+        managerService.getKycApplications({ status: activeTab, query: query.trim() || undefined }).then(toArr),
+        managerService.getKycApplications({}).then(toArr),
       ]);
       setRows(filtered);
       setAllCases(all);
@@ -217,7 +217,7 @@ export default function ManagerKycPage() {
         setDrawerError('');
         setDrawerLoading(true);
         try {
-          const detail = await getKycCase(next.id);
+          const detail = await managerService.getKycCase(next.id);
           setDrawerCase(detail);
         } catch {
           setDrawerCase(next);

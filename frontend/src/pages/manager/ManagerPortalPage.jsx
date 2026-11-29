@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui.jsx';
 import { SectionErrorBoundary } from '../../components/common/RouteErrorBoundary.jsx';
-import { hasSectionAccess } from '../../services/managerBridge.js';
+import { hasSectionAccess } from '../../services/managerService.js';
 
 // Import split manager section components
 import ManagerDashboardSection from './sections/ManagerDashboardSection';
@@ -39,7 +39,8 @@ import ManagerRolesPermissionsSection from './sections/ManagerRolesPermissionsSe
 import ManagerProductCatalogueSection from './sections/ManagerProductCatalogueSection';
 import ManagerSiteContentSection from './sections/ManagerSiteContentSection';
 import ManagerPlatformSettingsSection from './sections/ManagerPlatformSettingsSection';
-import { Package, Globe, Sliders } from 'lucide-react';
+import ManagerBranchesSection from './sections/ManagerBranchesSection';
+import { Package, Globe, Sliders, Building2 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { group: 'Work queues' },
@@ -60,6 +61,7 @@ const NAV_ITEMS = [
   { section: 'user-management', to: '/manager/user-management', label: 'User Management', icon: Users, adminOnly: true },
   { section: 'roles-permissions', to: '/manager/roles-permissions', label: 'Roles & Permissions', icon: KeyRound, adminOnly: true },
   { section: 'product-catalogue', to: '/manager/product-catalogue', label: 'Product Catalogue', icon: Package, adminOnly: true },
+  { section: 'branches', to: '/manager/branches', label: 'Branches & IFSC', icon: Building2, adminOnly: true },
   { section: 'site-content', to: '/manager/site-content', label: 'Site Content', icon: Globe, adminOnly: true },
   { section: 'platform-settings', to: '/manager/platform-settings', label: 'Platform Settings', icon: Sliders, adminOnly: true },
 ];
@@ -81,6 +83,7 @@ const MANAGER_TITLES = {
   'user-management': 'Internal User Administration',
   'roles-permissions': 'Role Definitions & Permissions',
   'product-catalogue': 'Core Product Catalogue & Tariffs',
+  'branches': 'Branch & IFSC Directory',
   'site-content': 'Public Content & Marketing CMS',
   'platform-settings': 'Platform & Operational Settings',
 };
@@ -123,6 +126,8 @@ export const ManagerPortalPage = () => {
     activeSection = 'roles-permissions';
   } else if (pathname === '/manager/product-catalogue') {
     activeSection = 'product-catalogue';
+  } else if (pathname === '/manager/branches') {
+    activeSection = 'branches';
   } else if (pathname === '/manager/site-content') {
     activeSection = 'site-content';
   } else if (pathname === '/manager/platform-settings') {
@@ -328,6 +333,7 @@ export const ManagerPortalPage = () => {
             {activeSection === 'user-management' && <ManagerUserManagementSection />}
             {activeSection === 'roles-permissions' && <ManagerRolesPermissionsSection />}
             {activeSection === 'product-catalogue' && <ManagerProductCatalogueSection />}
+            {activeSection === 'branches' && <ManagerBranchesSection />}
             {activeSection === 'site-content' && <ManagerSiteContentSection />}
             {activeSection === 'platform-settings' && <ManagerPlatformSettingsSection />}
           </SectionErrorBoundary>

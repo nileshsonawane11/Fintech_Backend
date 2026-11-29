@@ -10,8 +10,8 @@ import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, statusLabel } from '../../../lib/format.js';
 import { BRAND } from '../../../data/products.js';
 import { SUPPORT_CATEGORIES, getCategoryLabel } from '../../../data/supportCategories.js';
-import { listAccounts, listTransactions } from '../../../services/portalBridge.js';
-import { listMyTickets, raiseTicket, replyTicket } from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
+import { notificationService } from '../../../services/notificationService.js';
 
 const CATEGORIES = SUPPORT_CATEGORIES.map((c) => c.label);
 const DESC_MAX = 1000;
@@ -46,7 +46,8 @@ export default function SupportPage() {
     traceData('PortalSupport');
     let live = true;
     setLoading(true);
-    listMyTickets(customerId)
+    notificationService.listMyTickets()
+      .then((res) => Array.isArray(res) ? res : res?.data || res?.content || [])
       .then((rows) => {
         if (!live) return;
         const sorted = [...(rows || [])].sort((a, b) => ((a.updatedAt || a.createdAt || '') < (b.updatedAt || b.createdAt || '') ? 1 : -1));
@@ -62,12 +63,14 @@ export default function SupportPage() {
   useEffect(() => {
     if (!customerId) return undefined;
     let live = true;
-    listAccounts(customerId)
+    accountService.getAccounts()
+      .then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then(async (accounts) => {
         const groups = await Promise.all(
           (accounts || []).map(async (acc) => {
             try {
-              const txns = await listTransactions(acc.id);
+              const res = await accountService.getTransactions(acc.id || acc.accountId);
+              const txns = Array.isArray(res) ? res : res?.data || res?.content || [];
               return {
                 account: acc,
                 transactions: (txns || []).slice(0, 10),
@@ -89,7 +92,7 @@ export default function SupportPage() {
     traceForm('SupportTicketReply', { ticketId: ticket.id, body });
     setReplying(true);
     try {
-      await replyTicket(ticket.id, { from: 'CUSTOMER', body, actor: user?.name || 'Customer', actorRole: 'CUSTOMER' });
+      await notificationService.replyTicket(ticket.id, { from: 'CUSTOMER', body, actor: user?.name || 'Customer', actorRole: 'CUSTOMER' });
       setReplyDraft('');
       setRefresh((r) => r + 1);
       toast({ title: 'Reply sent', body: `Your message was added to request ${ticket.id}.` });
@@ -113,11 +116,11 @@ export default function SupportPage() {
     setSubmitting(true);
     setFormError('');
     try {
-      const ticket = await raiseTicket(customerId, {
+      const ticket = await notificationService.createSupportTicket({
         category,
         subject: subject.trim(),
         description: description.trim(),
-        transactionRef: txnRef || '',
+        relatedPaymentId: txnRef || null,
       });
       setHighlightId(ticket.id);
       setExpandedId(ticket.id);

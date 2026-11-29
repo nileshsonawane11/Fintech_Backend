@@ -6,7 +6,7 @@ import {
   SectionHeader, Select, StatusChip, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
-import { decideAccountApplication, getCustomerDetail, listAccountApplications } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { getAccountBySlug, getProductsByCategory } from '../../../data/products.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
@@ -152,10 +152,9 @@ export default function ManagerAccountsPage() {
   const load = useCallback(async () => {
     traceData('ManagerAccountsQueue');
     try {
-      const [all, filtered] = await Promise.all([
-        listAccountApplications({}),
-        listAccountApplications({ status: tab }),
-      ]);
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      const all = toArr(await managerService.getAccountApplications());
+      const filtered = tab && tab !== 'ALL' ? all.filter((r) => r.status === tab) : all;
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -208,7 +207,7 @@ export default function ManagerAccountsPage() {
   useEffect(() => {
     let cancelled = false;
     if (detail?.status === 'APPROVED' && detail.createdAccountId && detail.customerId) {
-      getCustomerDetail(detail.customerId)
+      managerService.getCustomerDetail(detail.customerId)
         .then(({ accounts }) => {
           if (cancelled) return;
           setCreatedAccount((accounts || []).find((a) => a.id === detail.createdAccountId || a.accountId === detail.createdAccountId) || null);
@@ -260,14 +259,12 @@ export default function ManagerAccountsPage() {
     });
     setSubmitting(true);
     try {
-      const result = await decideAccountApplication(detail.id, {
-        decision,
-        reasonCode: decision === 'APPROVED' ? (needsOverride ? overrideReason : reasonCode || undefined) : reasonCode,
-        note: note.trim() || undefined,
-        actor: user?.fullName || user?.name || 'Ops Officer',
-        actorRole: user?.role || 'ACCOUNT_OPS',
-        actorEmail: user?.email,
-      });
+      const remarks = note.trim() || reasonCode || undefined;
+      const result = decision === 'APPROVED'
+        ? await managerService.approveAccountApplication(detail.id, { remarks })
+        : decision === 'INFO_REQUESTED'
+          ? await managerService.requestInfoAccountApplication(detail.id, { remarks })
+          : await managerService.rejectAccountApplication(detail.id, { remarks });
       setPendingDecision(null);
       setRefreshKey((k) => k + 1);
       if (decision === 'APPROVED') {
@@ -379,6 +376,8 @@ export default function ManagerAccountsPage() {
               <dl className="mt-1 divide-y divide-ink-50">
                 <DetailRow label="Product">{detail.productName || product?.name || '—'}</DetailRow>
                 <DetailRow label="Account type">{detail.accountType ? statusLabel(detail.accountType) : '—'}</DetailRow>
+                <DetailRow label="Branch">{detail.branchName || detail.branch || '—'}</DetailRow>
+                <DetailRow label="IFSC">{detail.ifscCode || detail.ifsc || '—'}</DetailRow>
                 <DetailRow label="Initial funding">{formatINR(detail.initialFunding)}</DetailRow>
                 <DetailRow label="Interest rate">{detail.interestRate !== null && detail.interestRate !== undefined ? `${detail.interestRate}% p.a.` : '—'}</DetailRow>
                 <DetailRow label="Submitted">{formatDateTime(detail.submittedAt)}</DetailRow>

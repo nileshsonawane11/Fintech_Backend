@@ -20,14 +20,9 @@ import {
 
 import { formatDateTime, maskPan } from '../../../lib/format.js';
 import {
-  listUnifiedUsers,
-  getUserDetail,
-  createInternalUser,
-  updateUserStatus,
-  updateUserOverrides,
-  updateUserRoles,
   PERMISSION_CATALOGUE,
-} from '../../../services/managerBridge.js';
+  managerService,
+} from '../../../services/managerService.js';
 import {
   Users,
   ShieldCheck,
@@ -111,7 +106,8 @@ export default function ManagerUserManagementSection() {
     try {
       setLoading(true);
       setError('');
-      const list = await listUnifiedUsers();
+      const res = await managerService.listUnifiedUsers();
+      const list = Array.isArray(res) ? res : res?.data || res?.content || [];
       setUsers(list);
     } catch (e) {
       setError(e.detail || e.message || 'Could not load users directory.');
@@ -130,7 +126,7 @@ export default function ManagerUserManagementSection() {
     setStagedOverrides(user.permissionOverrides ? { ...user.permissionOverrides } : {});
     setDrawerLoading(true);
     try {
-      const detail = await getUserDetail(user.id, user.type);
+      const detail = await managerService.getUserDetail(user.id, user.type);
       setDrawerDetail(detail);
       if (detail?.user?.permissionOverrides) {
         setStagedOverrides({ ...detail.user.permissionOverrides });
@@ -263,7 +259,7 @@ export default function ManagerUserManagementSection() {
     setUpdatingRole(true);
     setRoleChangeError('');
     try {
-      await updateUserRoles(selectedUser.id, selectedRoleForUser, roleChangeReason.trim());
+      await managerService.updateUserRoles(selectedUser.id, selectedRoleForUser, roleChangeReason.trim());
       toast({
         title: 'Role Updated',
         body: `Assigned ${selectedRoleForUser} role to ${selectedUser.name}. Written to audit log.`,
@@ -271,7 +267,7 @@ export default function ManagerUserManagementSection() {
       setRoleModalOpen(false);
       setRoleChangeReason('');
       await loadUsers();
-      const updated = await getUserDetail(selectedUser.id, selectedUser.type);
+      const updated = await managerService.getUserDetail(selectedUser.id, selectedUser.type);
       setDrawerDetail(updated);
       setSelectedUser(updated.user);
     } catch (e) {
@@ -289,12 +285,12 @@ export default function ManagerUserManagementSection() {
     traceForm('UserOverridesUpdate', { staffId: selectedUser.id, overrides: stagedOverrides });
     setSavingOverrides(true);
     try {
-      await updateUserOverrides(selectedUser.id, stagedOverrides, overrideReason.trim());
+      await managerService.updateUserOverrides(selectedUser.id, stagedOverrides, overrideReason.trim());
       toast({ title: 'Overrides Updated', body: `Security overrides applied for ${selectedUser.name}. Written to audit log.` });
       setOverrideModalOpen(false);
       setOverrideReason('');
       await loadUsers();
-      const updated = await getUserDetail(selectedUser.id, selectedUser.type);
+      const updated = await managerService.getUserDetail(selectedUser.id, selectedUser.type);
       setDrawerDetail(updated);
       setSelectedUser(updated.user);
     } catch (e) {
@@ -311,7 +307,7 @@ export default function ManagerUserManagementSection() {
     }
     setUpdatingStatus(true);
     try {
-      await updateUserStatus(selectedUser.id, selectedUser.type, targetStatus, statusReason.trim());
+      await managerService.updateUserStatus(selectedUser.id, selectedUser.type, targetStatus, statusReason.trim());
       toast({
         title: `User ${targetStatus === 'ACTIVE' ? 'Activated' : 'Deactivated'}`,
         body: `${selectedUser.name}'s account is now ${targetStatus}.`,
@@ -320,7 +316,7 @@ export default function ManagerUserManagementSection() {
       setStatusReason('');
       setStatusError('');
       await loadUsers();
-      const updated = await getUserDetail(selectedUser.id, selectedUser.type);
+      const updated = await managerService.getUserDetail(selectedUser.id, selectedUser.type);
       setDrawerDetail(updated);
       setSelectedUser(updated.user);
     } catch (e) {
@@ -348,7 +344,7 @@ export default function ManagerUserManagementSection() {
     setCreating(true);
     setCreateError('');
     try {
-      await createInternalUser({
+      await managerService.createStaffUser({
         ...createForm,
         role: createForm.roleType,
       });

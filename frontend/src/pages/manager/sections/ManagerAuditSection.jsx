@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Download, FileSearch, Search } from 'lucide-react';
 import { Button, EmptyState, Field, Input, PageLoading, SectionHeader, Select, StatusChip, Table } from '../../../components/ui.jsx';
 import { ageOf, formatDateTime, statusLabel } from '../../../lib/format.js';
-import { auditCsv, listAudit } from '../../../services/managerBridge.js';
+import { auditCsv, managerService } from '../../../services/managerService.js';
 import { useDbTick } from '../../../context/AuthContext.jsx';
 
 function downloadCsv(filename, csv) {
@@ -38,7 +38,7 @@ export default function ManagerAuditPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerAuditLog');
-    listAudit({})
+    managerService.getAuditLogs().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((rows) => { if (alive) { setAllRows(rows); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load the audit log.'); });
     return () => { alive = false; };
