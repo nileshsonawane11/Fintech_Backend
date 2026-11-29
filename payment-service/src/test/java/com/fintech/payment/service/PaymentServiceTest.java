@@ -3,7 +3,9 @@ package com.fintech.payment.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fintech.payment.client.AccountServiceClient;
 import com.fintech.payment.client.CustomerServiceClient;
+import com.fintech.payment.client.LedgerServiceClient;
 import com.fintech.payment.client.dto.InternalAccountDto;
+import com.fintech.payment.client.dto.LedgerDtos.LedgerPostingResponseDto;
 import com.fintech.payment.config.RazorpayProperties;
 import com.fintech.payment.constants.PaymentConstants;
 import com.fintech.payment.dto.request.CreatePaymentOrderRequest;
@@ -50,6 +52,7 @@ class PaymentServiceTest {
     @Mock private RazorpayOrdersProvider razorpayOrdersProvider;
     @Mock private AccountServiceClient accountServiceClient;
     @Mock private CustomerServiceClient customerServiceClient;
+    @Mock private LedgerServiceClient ledgerServiceClient;
     @Mock private PaymentFeeAndLimitService limitService;
     @Mock private PaymentIdempotencyService idempotencyService;
     @Mock private PaymentOutboxService outboxService;
@@ -75,6 +78,7 @@ class PaymentServiceTest {
                 properties,
                 accountServiceClient,
                 customerServiceClient,
+                ledgerServiceClient,
                 limitService,
                 idempotencyService,
                 outboxService,
@@ -160,13 +164,18 @@ class PaymentServiceTest {
         when(razorpayOrdersProvider.capturePayment(any())).thenReturn(new RazorpayPaymentResult(
                 "pay_1", "order_1", new BigDecimal("1000.00"), "INR", "captured", "card", true,
                 null, null, null, null, Instant.now()));
+        when(ledgerServiceClient.postBatch(eq("RZP-DEP-PAY-1"), any()))
+                .thenReturn(new LedgerPostingResponseDto("TXN-123", "SUCCESS",
+                        new BigDecimal("1000.00"), "INR", "LE-1", "LE-2", java.util.List.of("LE-1", "LE-2"), Instant.now()));
 
         PaymentTransactionResponse res = paymentService.verifyCheckoutPayment("sub-1",
                 new VerifyPaymentRequest("order_1", "pay_1", sig));
 
-        assertEquals(PaymentTransactionStatus.PROCESSING, res.status());
+        assertEquals(PaymentTransactionStatus.COMPLETED, res.status());
+        assertEquals("TXN-123", res.ledgerTransactionId());
         assertTrue(res.razorpaySignatureVerified());
         verify(razorpayOrdersProvider).capturePayment(any());
+        verify(ledgerServiceClient).postBatch(eq("RZP-DEP-PAY-1"), any());
         verify(outboxService).enqueueEvent(eq(PaymentConstants.TOPIC_INCOMING_EVENTS),
                 eq("PAY-1"), eq("Payment"), eq(PaymentConstants.EVT_EXTERNAL_DEPOSIT_CONFIRMED),
                 eq("sub-1"), eq("pay_1"), any());
