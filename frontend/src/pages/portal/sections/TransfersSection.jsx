@@ -54,10 +54,10 @@ export default function TransfersPage() {
 
   useEffect(loadData, [user?.customerId, location]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fromAccount = useMemo(() => (accounts || []).find((a) => a.id === fromAccountId) || null, [accounts, fromAccountId]);
+  const fromAccount = useMemo(() => (accounts || []).find((a) => a.accountId === fromAccountId) || null, [accounts, fromAccountId]);
   const beneficiary = useMemo(() => (beneficiaries || []).find((b) => b.id === beneficiaryId) || null, [beneficiaries, beneficiaryId]);
-  const ownAccount = useMemo(() => (accounts || []).find((a) => a.id === ownAccountId) || null, [accounts, ownAccountId]);
-  const ownOptions = useMemo(() => (accounts || []).filter((a) => a.id !== fromAccountId), [accounts, fromAccountId]);
+  const ownAccount = useMemo(() => (accounts || []).find((a) => a.accountId === ownAccountId) || null, [accounts, ownAccountId]);
+  const ownOptions = useMemo(() => (accounts || []).filter((a) => a.accountId !== fromAccountId), [accounts, fromAccountId]);
 
   // Determine if destination is FinEdge Bank
   const isFinEdgeDest = useMemo(() => {

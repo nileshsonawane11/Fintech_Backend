@@ -580,7 +580,7 @@ export default function DashboardPage() {
 
           {primaryAccount && (
             <Link
-              to={`/portal/accounts/${primaryAccount.id}`}
+              to={`/portal/accounts/${primaryAccount.accountId}`}
               className="mt-6 flex items-center gap-3 border-t border-ink-100 pt-4 text-ink-800 transition-colors hover:text-bank-primary"
             >
               <span className="min-w-0 flex-1">
@@ -728,7 +728,7 @@ export default function DashboardPage() {
             {accounts.map((a) => (
               <Link
                 key={a.id}
-                to={`/portal/accounts/${a.id}`}
+                to={`/portal/accounts/${a.accountId}`}
                 className="flex items-center gap-3 px-4 py-4 transition-colors hover:bg-midnight-50/60 sm:px-5"
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-midnight-50 text-midnight-800">

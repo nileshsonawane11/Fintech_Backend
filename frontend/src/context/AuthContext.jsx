@@ -147,6 +147,7 @@ export const AuthProvider = ({ children }) => {
       }
 
       const custObj = res.customer || res.user || {};
+      console.log(custObj)
       const recordRole = custObj.role || res.role;
       if (recordRole && recordRole !== 'CUSTOMER') {
         throw {
