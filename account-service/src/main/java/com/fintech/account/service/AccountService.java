@@ -47,7 +47,25 @@ public class AccountService {
                 identitySubject, status, accountType, cursor, PageRequest.of(0, pageSize));
 
         List<AccountResponse> items = slice.getContent().stream()
-                .map(this::toResponse)
+                .map(account -> {
+                    AccountResponse acc = toResponse(account);
+
+                    BalanceResponse balance = ledgerServiceClient
+                            .getAccountBalance(acc.accountId());
+
+                    System.out.println();
+
+                    return new AccountResponse(
+                            acc.accountId(),
+                            acc.accountNumber(),
+                            acc.accountType(),
+                            acc.productCode(),
+                            acc.status(),
+                            acc.currency(),
+                            acc.openedAt(),
+                            balance.availableBalance()
+                    );
+                })
                 .toList();
 
         String nextCursor = null;

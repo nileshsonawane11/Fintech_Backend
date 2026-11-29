@@ -28,8 +28,9 @@ public record AccountResponse(
             String productCode,
             AccountStatus status,
             String currency,
-            Instant openedAt) {
+            Instant openedAt,
+            BigDecimal balance) {
         this(accountId, accountNumber, accountType, productCode, status, currency, openedAt,
-                BigDecimal.ZERO, null, null, null, null, null);
+                balance, null, null, null, null, null);
     }
 }

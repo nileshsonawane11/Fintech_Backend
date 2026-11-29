@@ -52,7 +52,7 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
 
         try {
             return restClient.get()
-                    .uri("/internal/api/v1/accounts/{accountId}/balance", accountId)
+                    .uri("/internal/api/v1/ledger/accounts/{accountId}/balance", accountId)
                     .header("X-Internal-Service-Secret", internalSecretToken)
                     .retrieve()
                     .body(BalanceResponse.class);
