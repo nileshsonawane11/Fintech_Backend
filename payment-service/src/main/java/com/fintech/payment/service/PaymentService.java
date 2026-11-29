@@ -3,7 +3,11 @@ package com.fintech.payment.service;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fintech.payment.client.AccountServiceClient;
 import com.fintech.payment.client.CustomerServiceClient;
+import com.fintech.payment.client.LedgerServiceClient;
 import com.fintech.payment.client.dto.CustomerProfileDto;
+import com.fintech.payment.client.dto.LedgerDtos.LedgerPostingResponseDto;
+import com.fintech.payment.client.dto.LedgerDtos.MultiLinePostingRequest;
+import com.fintech.payment.client.dto.LedgerDtos.PostingEntryRequest;
 import com.fintech.payment.config.RazorpayProperties;
 import com.fintech.payment.constants.PaymentConstants;
 import com.fintech.payment.dto.request.CreatePaymentOrderRequest;
@@ -55,6 +59,7 @@ public class PaymentService {
     private final RazorpayProperties razorpayProperties;
     private final AccountServiceClient accountServiceClient;
     private final CustomerServiceClient customerServiceClient;
+    private final LedgerServiceClient ledgerServiceClient;
     private final PaymentFeeAndLimitService limitService;
     private final PaymentIdempotencyService idempotencyService;
     private final PaymentOutboxService outboxService;
@@ -69,6 +74,7 @@ public class PaymentService {
             RazorpayProperties razorpayProperties,
             AccountServiceClient accountServiceClient,
             CustomerServiceClient customerServiceClient,
+            LedgerServiceClient ledgerServiceClient,
             PaymentFeeAndLimitService limitService,
             PaymentIdempotencyService idempotencyService,
             PaymentOutboxService outboxService,
@@ -81,6 +87,7 @@ public class PaymentService {
         this.razorpayProperties = razorpayProperties;
         this.accountServiceClient = accountServiceClient;
         this.customerServiceClient = customerServiceClient;
+        this.ledgerServiceClient = ledgerServiceClient;
         this.limitService = limitService;
         this.idempotencyService = idempotencyService;
         this.outboxService = outboxService;
@@ -110,13 +117,17 @@ public class PaymentService {
         try {
             limitService.validateOrderLimits(identitySubject, scaledAmount, currency);
 
+            String resolvedDestinationAccountId = request.destinationAccountId();
             if (request.purpose() == PaymentPurpose.ACCOUNT_DEPOSIT) {
-                if (request.destinationAccountId() == null || request.destinationAccountId().isBlank()) {
+                if (resolvedDestinationAccountId == null || resolvedDestinationAccountId.isBlank()) {
                     throw new ApiException(HttpStatus.BAD_REQUEST, "DESTINATION_ACCOUNT_REQUIRED",
                             "destinationAccountId is required for ACCOUNT_DEPOSIT");
                 }
-                accountServiceClient.validateCustomerAccountEligible(
-                        request.destinationAccountId(), identitySubject, currency);
+                var validatedAccount = accountServiceClient.validateCustomerAccountEligible(
+                        resolvedDestinationAccountId, identitySubject, currency);
+                if (validatedAccount.accountId() != null && !validatedAccount.accountId().isBlank()) {
+                    resolvedDestinationAccountId = validatedAccount.accountId();
+                }
             } else if ((request.purpose() == PaymentPurpose.LOAN_REPAYMENT
                     || request.purpose() == PaymentPurpose.INVESTMENT_PAYMENT)
                     && (request.businessReference() == null || request.businessReference().isBlank())) {
@@ -131,11 +142,11 @@ public class PaymentService {
             payment.setPaymentId(paymentId);
             payment.setIdentitySubject(identitySubject);
             payment.setCustomerId(customerId);
-            payment.setDestinationAccountId(request.destinationAccountId());
+            payment.setDestinationAccountId(resolvedDestinationAccountId);
             payment.setPurpose(request.purpose());
             payment.setSourceService(PaymentConstants.SERVICE_PAYMENT);
             payment.setBusinessReference(
-                    request.businessReference() != null ? request.businessReference() : request.destinationAccountId());
+                    request.businessReference() != null ? request.businessReference() : resolvedDestinationAccountId);
             payment.setAmount(scaledAmount);
             payment.setCurrency(currency);
             payment.setStatus(PaymentTransactionStatus.INITIATED);
@@ -232,6 +243,10 @@ public class PaymentService {
                 && (payment.getStatus() == PaymentTransactionStatus.CAPTURED
                     || payment.getStatus() == PaymentTransactionStatus.PROCESSING
                     || payment.getStatus() == PaymentTransactionStatus.COMPLETED)) {
+            if (payment.getStatus() == PaymentTransactionStatus.PROCESSING
+                    && payment.getLedgerTransactionId() == null) {
+                payment = postPaymentToLedger(payment);
+            }
             return toResponse(payment);
         }
 
@@ -661,13 +676,90 @@ public class PaymentService {
                             Instant.now()
                     )
             );
-        } else {
-            transitionStatus(payment, PaymentTransactionStatus.COMPLETED);
-            payment.setCompletedAt(Instant.now());
-            payment = paymentRepository.save(payment);
         }
 
+        payment = postPaymentToLedger(payment);
         return payment;
+    }
+
+    private Payment postPaymentToLedger(Payment payment) {
+        if (payment.getLedgerTransactionId() != null) {
+            if (payment.getStatus() != PaymentTransactionStatus.COMPLETED) {
+                transitionStatus(payment, PaymentTransactionStatus.COMPLETED);
+                payment.setCompletedAt(Instant.now());
+                return paymentRepository.save(payment);
+            }
+            return payment;
+        }
+
+        String idempotencyKey;
+        String txType;
+        String creditAccountId;
+        String narrative;
+
+        switch (payment.getPurpose()) {
+            case ACCOUNT_DEPOSIT -> {
+                idempotencyKey = "RZP-DEP-" + payment.getPaymentId();
+                txType = "DEPOSIT";
+                creditAccountId = payment.getDestinationAccountId();
+                narrative = "Razorpay external deposit (" + payment.getRazorpayPaymentId() + ")";
+            }
+            case LOAN_REPAYMENT -> {
+                idempotencyKey = "RZP-LOAN-" + payment.getPaymentId();
+                txType = "LOAN_REPAYMENT";
+                creditAccountId = "SYSTEM-LOAN-PRINCIPAL-INR";
+                narrative = "Razorpay loan repayment (" + payment.getBusinessReference() + ")";
+            }
+            case INVESTMENT_PAYMENT -> {
+                idempotencyKey = "RZP-INV-" + payment.getPaymentId();
+                txType = "TRANSFER";
+                creditAccountId = "SYSTEM-SETTLEMENT-INVESTMENT";
+                narrative = "Razorpay investment contribution (" + payment.getBusinessReference() + ")";
+            }
+            default -> {
+                idempotencyKey = "RZP-PAY-" + payment.getPaymentId();
+                txType = "DEPOSIT";
+                creditAccountId = (payment.getDestinationAccountId() != null && !payment.getDestinationAccountId().isBlank())
+                        ? payment.getDestinationAccountId()
+                        : PaymentConstants.LEDGER_SYSTEM_CLEARING_INR;
+                narrative = "Razorpay external payment (" + payment.getRazorpayPaymentId() + ")";
+            }
+        }
+
+        if (creditAccountId == null || creditAccountId.isBlank()) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "LEDGER_CREDIT_ACCOUNT_MISSING",
+                    "Destination account is required to post payment to Ledger Service");
+        }
+
+        LedgerPostingResponseDto ledgerResp = ledgerServiceClient.postBatch(
+                idempotencyKey,
+                new MultiLinePostingRequest(
+                        txType,
+                        payment.getCurrency(),
+                        payment.getCorrelationId(),
+                        narrative,
+                        payment.getPaymentId(),
+                        List.of(
+                                new PostingEntryRequest(
+                                        PaymentConstants.LEDGER_SYSTEM_SETTLEMENT_INR,
+                                        "DEBIT",
+                                        payment.getAmount(),
+                                        "Razorpay merchant collection",
+                                        payment.getPaymentId()),
+                                new PostingEntryRequest(
+                                        creditAccountId,
+                                        "CREDIT",
+                                        payment.getAmount(),
+                                        narrative,
+                                        payment.getPaymentId())
+                        )
+                )
+        );
+
+        transitionStatus(payment, PaymentTransactionStatus.COMPLETED);
+        payment.setLedgerTransactionId(ledgerResp.transactionId());
+        payment.setCompletedAt(Instant.now());
+        return paymentRepository.save(payment);
     }
 
     private Payment markFailed(Payment payment, String failureCode, String failureReason) {
