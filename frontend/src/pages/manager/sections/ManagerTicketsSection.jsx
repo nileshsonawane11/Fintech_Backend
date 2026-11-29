@@ -6,7 +6,7 @@ import {
 } from '../../../components/ui.jsx';
 import { formatDate, formatDateTime } from '../../../lib/format.js';
 import { getCategoryLabel } from '../../../data/supportCategories.js';
-import { listAllTickets, replyTicket, setTicketStatus } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const TAB_DEFS = [
@@ -34,7 +34,7 @@ export default function ManagerTicketsPage() {
 
   const load = () => {
     traceData('ManagerTicketsQueue');
-    listAllTickets({})
+    managerService.listAllTickets().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((rows) => { setTickets(rows); setError(''); })
       .catch((e) => setError(e.message || 'Could not load tickets.'));
   };
@@ -81,7 +81,7 @@ export default function ManagerTicketsPage() {
     traceForm('TicketReply', { ticketId: selected.id, replyMessage: reply.trim(), status: selected.status });
     setSending(true);
     try {
-      const updated = await replyTicket(selected.id, { from: 'STAFF', body: reply.trim(), actor, actorRole, actorEmail: user?.email });
+      const updated = await managerService.replyTicket(selected.id, { from: 'STAFF', body: reply.trim(), actor, actorRole, actorEmail: user?.email });
       setReply('');
       if (updated) {
         setTickets((prev) => (prev || []).map((t) => (t.id === selected.id ? { ...t, ...updated, customer: t.customer } : t)));
@@ -100,7 +100,7 @@ export default function ManagerTicketsPage() {
     traceForm('TicketStatusChange', { ticketId: selected.id, status });
     setStatusBusy(true);
     try {
-      const updated = await setTicketStatus(selected.id, status, { actor, actorRole, actorEmail: user?.email });
+      const updated = await managerService.setTicketStatus(selected.id, status);
       if (updated) {
         setTickets((prev) => (prev || []).map((t) => (t.id === selected.id ? { ...t, ...updated, customer: t.customer } : t)));
       }

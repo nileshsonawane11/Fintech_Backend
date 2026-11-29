@@ -3,7 +3,7 @@ import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-do
 import { Eye, EyeOff, ShieldCheck, Lock, Mail, ArrowRight, ChevronDown, KeyRound, Info } from 'lucide-react';
 import { Button, Card, Field, FormError, Input, Modal, Select } from '../../components/ui.jsx';
 import { useAuth } from '../../context/AuthContext';
-import { getFirstQueueForRole, hasSectionAccess } from '../../services/managerBridge.js';
+import { getFirstQueueForRole, hasSectionAccess } from '../../services/managerService.js';
 import { traceForm } from '../../lib/trace.js';
 
 

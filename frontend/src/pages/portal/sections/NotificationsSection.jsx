@@ -7,7 +7,7 @@ import {
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDateTime } from '../../../lib/format.js';
-import { listNotifications, markAllNotificationsRead, markNotificationRead } from '../../../services/portalBridge.js';
+import { notificationService } from '../../../services/notificationService.js';
 
 function iconFor(type) {
   const t = String(type || '').toUpperCase();
@@ -34,7 +34,8 @@ export default function NotificationsPage() {
     if (!customerId) return undefined;
     let live = true;
     setLoading(true);
-    listNotifications(customerId)
+    notificationService.getNotifications({ limit: 50 })
+      .then((res) => Array.isArray(res) ? res : res?.data || res?.content || [])
       .then((rows) => {
         if (!live) return;
         const sorted = [...(rows || [])].sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? 1 : -1));
@@ -52,7 +53,7 @@ export default function NotificationsPage() {
     if (n.read) return;
     setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
     try {
-      await markNotificationRead(customerId, n.id);
+      await notificationService.markRead(n.id);
     } catch {
       setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
       toast({ tone: 'error', title: 'Could not mark as read', body: 'Please try again.' });
@@ -62,7 +63,7 @@ export default function NotificationsPage() {
   async function handleMarkAll() {
     setMarkingAll(true);
     try {
-      await markAllNotificationsRead(customerId);
+      await notificationService.markAllRead();
       setItems((prev) => prev.map((x) => ({ ...x, read: true })));
       toast({ title: 'All caught up', body: 'Every notification has been marked as read.' });
     } catch {

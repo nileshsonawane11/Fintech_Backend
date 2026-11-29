@@ -106,13 +106,13 @@ spring:
             - id: account-service
               uri: lb://ACCOUNT-SERVICE
               predicates:
-                - Path=/api/v1/accounts/**,/ops/api/v1/accounts/**,/api/v1/account-products/**,/ops/api/v1/account-products/**,/ops/api/v1/account-applications/**
+                - Path=/api/v1/accounts/**,/ops/api/v1/accounts/**,/api/v1/account-products/**,/ops/api/v1/account-products/**,/ops/api/v1/account-applications/**,/api/v1/branches/**,/ops/api/v1/branches/**,/admin/api/v1/branches/**
 
             # Payment Service
             - id: payment-service
               uri: lb://PAYMENT-SERVICE
               predicates:
-                - Path=/api/v1/payments/**,/ops/api/v1/payments/**
+                - Path=/api/v1/beneficiaries/**,/api/v1/payments/**,/ops/api/v1/payments/**
 
             # Card Service
             - id: card-service
@@ -197,7 +197,7 @@ logging:
     org.springframework.security.oauth2: WARN
 
 jwt:
-  public-key-path: ${JWT_PUBLIC_KEY_PATH:./keys/public.pem}
+  public-key-path: ${JWT_PUBLIC_KEY_PATH:classpath:/keys/public.pem}
   issuer: ${JWT_ISSUER:identity-service}
 
 resilience4j:

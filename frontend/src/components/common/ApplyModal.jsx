@@ -11,7 +11,8 @@ import { shortProductName, formatINRWhole, formatINR } from '../../lib/format.js
 import { calculateEMI, calculateBulletRepayment, calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../lib/finance.js';
 import { getProductBySlug, getProductsByCategory, FD, RD, SIP, SSY } from '../../data/products.js';
 import { InvestmentFormFields } from './InvestmentFormFields.jsx';
-import { getMyProfile } from '../../services/portalBridge.js';
+import { customerService } from '../../services/customerService.js';
+import { accountService } from '../../services/accountService.js';
 
 const INDIAN_STATES = [
   'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
@@ -216,7 +217,9 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     nomineeDob: '',
 
     // Account preferences
-    initialFunding: '',
+    initialFunding: '5000',
+    branchId: '',
+    ifscCode: '',
     requestDebitCard: isSavings,
 
     // Loan Core (Loans only)
@@ -351,6 +354,55 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
   const [submittedApp, setSubmittedApp] = useState(null);
+  const [branches, setBranches] = useState([]);
+  const [ifscCheck, setIfscCheck] = useState(null);
+  const [verifyingIfsc, setVerifyingIfsc] = useState(false);
+
+  useEffect(() => {
+    if (!isModalOpen || !isAccount) return;
+    let alive = true;
+    accountService.getBranches()
+      .then((res) => {
+        if (!alive) return;
+        const list = Array.isArray(res) ? res : res?.data || res?.content || [];
+        setBranches(list);
+        if (list.length > 0 && !formData.branchId) {
+          setFormData((prev) => ({
+            ...prev,
+            branchId: prev.branchId || list[0].id,
+            ifscCode: prev.ifscCode || list[0].ifscCode,
+          }));
+          setIfscCheck({ valid: true, message: `Verified: ${list[0].branchName} (${list[0].city})` });
+        }
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isModalOpen, isAccount]);
+
+  const handleVerifyAccountIfsc = async () => {
+    const clean = (formData.ifscCode || '').trim().toUpperCase();
+    if (!clean) {
+      setIfscCheck({ valid: false, message: 'Enter an IFSC code to verify.' });
+      return;
+    }
+    setVerifyingIfsc(true);
+    setIfscCheck(null);
+    try {
+      const res = await accountService.verifyIfsc(clean);
+      if (res?.valid && res?.finEdgeBranch && res?.active) {
+        setFormData((prev) => ({ ...prev, branchId: res.branchId || '', ifscCode: res.ifscCode || clean }));
+        setIfscCheck({ valid: true, message: res.message || `Verified: ${res.branchName}` });
+        setErrors((prev) => ({ ...prev, ifscCode: '', branchId: '' }));
+      } else {
+        setFormData((prev) => ({ ...prev, branchId: '' }));
+        setIfscCheck({ valid: false, message: res?.message || 'Enter a valid, active FinEdge branch IFSC code.' });
+      }
+    } catch (err) {
+      setIfscCheck({ valid: false, message: err?.detail || err?.message || 'Could not verify IFSC code.' });
+    } finally {
+      setVerifyingIfsc(false);
+    }
+  };
 
   // Focus management and Esc key handling
   useEffect(() => {
@@ -393,7 +445,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       setCustomerRecord(null);
     }
     if (hasSession) {
-      getMyProfile().then(res => {
+      customerService.getProfile().then(res => {
         if (res?.customer) {
           const c = res.customer;
           setCustomerRecord(c);
@@ -1063,6 +1115,15 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     if (!formData.nomineeDob) errs.nomineeDob = 'Nominee date of birth is required';
     if (!formData.nomineeRelationship) errs.nomineeRelationship = 'Please select nominee relationship';
 
+    // Branch / IFSC & Initial Funding validation (Accounts only)
+    const fundingVal = Number(formData.initialFunding);
+    if (formData.initialFunding === '' || isNaN(fundingVal) || fundingVal < 0) {
+      errs.initialFunding = 'Enter a valid initial funding amount';
+    }
+    if (!formData.branchId && !formData.ifscCode.trim()) {
+      errs.ifscCode = 'Please select a branch or verify a FinEdge IFSC code';
+    }
+
     // Account Consents
     if (!formData.declTaxResident) errs.declTaxResident = 'Tax residency declaration is required';
     if (!formData.declNotPep) errs.declNotPep = 'PEP declaration is required';
@@ -1429,6 +1490,9 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
         category: 'account',
         productSlug: slug,
         productName: product?.name || 'FinEdge Account',
+        initialFundingAmount: Math.max(0, Number(formData.initialFunding) || 0),
+        branchId: formData.branchId || undefined,
+        ifscCode: (formData.ifscCode || '').trim().toUpperCase() || undefined,
         fullName: formData.fullName.trim(),
         dob: formData.dob,
         gender: formData.gender,
@@ -3789,6 +3853,98 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       className="h-[42px] w-full rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm text-ink-900 focus:border-bank-primary-border"
                     />
                     {errors.nomineeDob && <p className="text-xs text-danger-600 mt-1">{errors.nomineeDob}</p>}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* ------------------------------------------------------------- */}
+            {/* SECTION: Branch, IFSC & Initial Funding (Accounts Only)       */}
+            {/* ------------------------------------------------------------- */}
+            {isAccount && (
+              <div className="border-b border-ink-100 pb-6">
+                <h3 className="text-[13px] font-semibold text-midnight-900 mb-4">
+                  Branch, IFSC & Initial Funding
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-[13px] font-semibold text-ink-800 mb-1.5 block">
+                      Initial Funding Amount (₹)<span className="text-danger-600"> *</span>
+                    </label>
+                    <input
+                      name="initialFunding"
+                      type="number"
+                      min="0"
+                      step="500"
+                      value={formData.initialFunding}
+                      onChange={(e) => handleChange('initialFunding', e.target.value)}
+                      placeholder="5000"
+                      className="h-[42px] w-full rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm text-ink-900 focus:border-bank-primary-border"
+                    />
+                    <p className="text-[11px] text-ink-500 mt-1">Credited automatically to your account upon approval.</p>
+                    {errors.initialFunding && <p className="text-xs text-danger-600 mt-1">{errors.initialFunding}</p>}
+                  </div>
+
+                  <div>
+                    <label className="text-[13px] font-semibold text-ink-800 mb-1.5 block">
+                      Home Branch<span className="text-danger-600"> *</span>
+                    </label>
+                    <select
+                      name="branchId"
+                      value={formData.branchId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        const found = branches.find((b) => String(b.id) === String(id));
+                        setFormData((prev) => ({
+                          ...prev,
+                          branchId: id,
+                          ifscCode: found ? found.ifscCode : prev.ifscCode,
+                        }));
+                        if (found) {
+                          setIfscCheck({ valid: true, message: `Verified: ${found.branchName} (${found.city})` });
+                        } else {
+                          setIfscCheck(null);
+                        }
+                      }}
+                      className="h-[42px] w-full rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm text-ink-900 focus:border-bank-primary-border"
+                    >
+                      <option value="">Select branch or verify IFSC</option>
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.branchName} ({b.city}) — {b.ifscCode}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="text-[13px] font-semibold text-ink-800 mb-1.5 block">
+                      Branch IFSC Code<span className="text-danger-600"> *</span>
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        name="ifscCode"
+                        type="text"
+                        maxLength={11}
+                        value={formData.ifscCode}
+                        onChange={(e) => {
+                          handleChange('ifscCode', e.target.value.toUpperCase());
+                          setIfscCheck(null);
+                        }}
+                        placeholder="e.g. FEDG0001021"
+                        className="h-[42px] flex-1 rounded-lg border border-ink-200 bg-white px-3.5 py-2 font-mono text-sm uppercase text-ink-900 focus:border-bank-primary-border"
+                      />
+                      <Button type="button" variant="secondary" onClick={handleVerifyAccountIfsc} loading={verifyingIfsc}>
+                        Verify IFSC
+                      </Button>
+                    </div>
+                    {ifscCheck && (
+                      <p className={`mt-1.5 flex items-center gap-1.5 text-xs ${ifscCheck.valid ? 'text-emerald-700' : 'text-danger-600'}`}>
+                        {ifscCheck.valid ? <ShieldCheck className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+                        {ifscCheck.message}
+                      </p>
+                    )}
+                    {errors.ifscCode && <p className="text-xs text-danger-600 mt-1">{errors.ifscCode}</p>}
                   </div>
                 </div>
               </div>

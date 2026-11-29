@@ -5,6 +5,7 @@ import com.fintech.account.client.CustomerProfileDto;
 import com.fintech.account.client.CustomerServiceClient;
 import com.fintech.account.client.IdentityMatchResponse;
 import com.fintech.account.client.IdentityServiceClient;
+import com.fintech.account.client.LedgerServiceClient;
 import com.fintech.account.dto.request.AccountApplicationRequest;
 import com.fintech.account.dto.request.ApproveApplicationRequest;
 import com.fintech.account.dto.request.NomineeRequest;
@@ -17,6 +18,7 @@ import com.fintech.account.entity.Account;
 import com.fintech.account.entity.AccountApplication;
 import com.fintech.account.entity.AccountNominee;
 import com.fintech.account.entity.AccountProduct;
+import com.fintech.account.entity.Branch;
 import com.fintech.account.enums.AccountStatus;
 import com.fintech.account.enums.ApplicationStatus;
 import com.fintech.account.event.model.AccountEvents.*;
@@ -26,6 +28,7 @@ import com.fintech.account.repository.AccountApplicationRepository;
 import com.fintech.account.repository.AccountNomineeRepository;
 import com.fintech.account.repository.AccountProductRepository;
 import com.fintech.account.repository.AccountRepository;
+import com.fintech.account.repository.BranchRepository;
 import com.fintech.account.security.EncryptionUtil;
 import com.fintech.account.security.SecurityUtils;
 import com.fintech.account.util.AuditLogger;
@@ -34,7 +37,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Period;
@@ -57,6 +63,9 @@ public class AccountApplicationService {
     private final IdentityServiceClient identityServiceClient;
     private final AccountNomineeRepository nomineeRepository;
     private final EncryptionUtil encryptionUtil;
+    private final BranchService branchService;
+    private final BranchRepository branchRepository;
+    private final LedgerServiceClient ledgerServiceClient;
 
     public AccountApplicationService(
             AccountApplicationRepository applicationRepository,
@@ -70,7 +79,25 @@ public class AccountApplicationService {
             AuditLogger auditLogger) {
         this(applicationRepository, productRepository, accountRepository, customerServiceClient,
                 numberGenerator, outboxEventService, nomineeService, idempotencyService, auditLogger,
-                null, null, null);
+                null, null, null, null, null, null);
+    }
+
+    public AccountApplicationService(
+            AccountApplicationRepository applicationRepository,
+            AccountProductRepository productRepository,
+            AccountRepository accountRepository,
+            CustomerServiceClient customerServiceClient,
+            AccountNumberGenerator numberGenerator,
+            OutboxEventService outboxEventService,
+            NomineeService nomineeService,
+            IdempotencyService idempotencyService,
+            AuditLogger auditLogger,
+            IdentityServiceClient identityServiceClient,
+            AccountNomineeRepository nomineeRepository,
+            EncryptionUtil encryptionUtil) {
+        this(applicationRepository, productRepository, accountRepository, customerServiceClient,
+                numberGenerator, outboxEventService, nomineeService, idempotencyService, auditLogger,
+                identityServiceClient, nomineeRepository, encryptionUtil, null, null, null);
     }
 
     @Autowired
@@ -86,7 +113,10 @@ public class AccountApplicationService {
             AuditLogger auditLogger,
             IdentityServiceClient identityServiceClient,
             AccountNomineeRepository nomineeRepository,
-            EncryptionUtil encryptionUtil) {
+            EncryptionUtil encryptionUtil,
+            BranchService branchService,
+            BranchRepository branchRepository,
+            LedgerServiceClient ledgerServiceClient) {
         this.applicationRepository = applicationRepository;
         this.productRepository = productRepository;
         this.accountRepository = accountRepository;
@@ -99,6 +129,9 @@ public class AccountApplicationService {
         this.identityServiceClient = identityServiceClient;
         this.nomineeRepository = nomineeRepository;
         this.encryptionUtil = encryptionUtil;
+        this.branchService = branchService;
+        this.branchRepository = branchRepository;
+        this.ledgerServiceClient = ledgerServiceClient;
     }
 
     @Transactional
@@ -229,12 +262,17 @@ public class AccountApplicationService {
             nomineeRepository.save(nominee);
         }
 
+        Branch resolvedBranch = branchService != null
+                ? branchService.resolveActiveBranch(request.branchId(), request.ifscCode())
+                : null;
+
         AccountApplication application = new AccountApplication();
         application.setApplicationNumber(appNumber);
         application.setCustomerId(customerId);
         application.setIdentitySubject(identitySubject);
         application.setProductId(product.getId());
         application.setProductCode(product.getProductCode());
+        application.setBranchId(resolvedBranch != null ? resolvedBranch.getId() : null);
         application.setInitialFundingAmount(request.initialFundingAmount());
         application.setCurrency(product.getCurrency());
         application.setApplicationStatus(ApplicationStatus.PENDING_APPROVAL);
@@ -360,12 +398,17 @@ public class AccountApplicationService {
         Instant now = Instant.now();
         Instant estimatedCompletion = now.plus(24, ChronoUnit.HOURS);
 
+        Branch resolvedBranch = branchService != null
+                ? branchService.resolveActiveBranch(request.branchId(), request.ifscCode())
+                : null;
+
         AccountApplication application = new AccountApplication();
         application.setApplicationNumber(appNumber);
         application.setCustomerId(customerId);
         application.setIdentitySubject(identitySubject);
         application.setProductId(product.getId());
         application.setProductCode(product.getProductCode());
+        application.setBranchId(resolvedBranch != null ? resolvedBranch.getId() : null);
         application.setInitialFundingAmount(request.initialFundingAmount());
         application.setCurrency(product.getCurrency());
         application.setApplicationStatus(ApplicationStatus.PENDING_APPROVAL);
@@ -576,6 +619,7 @@ public class AccountApplicationService {
         account.setApplicationId(application.getId());
         account.setProductId(product.getId());
         account.setProductCode(product.getProductCode());
+        account.setBranchId(application.getBranchId());
         account.setAccountType(product.getAccountType());
         account.setCurrency(product.getCurrency());
         account.setAccountStatus(AccountStatus.ACTIVE);
@@ -645,6 +689,27 @@ public class AccountApplicationService {
 
         auditLogger.logAudit("APPROVE_APPLICATION", "AccountApplication", application.getApplicationNumber(),
                 approvedBy, "Approved application, created account " + accountId);
+
+        // 4. Credit initial funding amount to Ledger Service after DB commit so the account row is visible
+        BigDecimal initialFunding = application.getInitialFundingAmount();
+        if (ledgerServiceClient != null && initialFunding != null && initialFunding.compareTo(BigDecimal.ZERO) > 0) {
+            final String targetAccountId = savedAccount.getAccountId();
+            final String targetCurrency = savedAccount.getCurrency();
+            final String appNum = application.getApplicationNumber();
+            final String fundingIdempotencyKey = "INIT-FUND-" + appNum;
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        ledgerServiceClient.creditInitialFunding(
+                                targetAccountId, initialFunding, targetCurrency, appNum, fundingIdempotencyKey);
+                    }
+                });
+            } else {
+                ledgerServiceClient.creditInitialFunding(
+                        targetAccountId, initialFunding, targetCurrency, appNum, fundingIdempotencyKey);
+            }
+        }
 
         return new ApplicationApprovalResponse(
                 application.getApplicationNumber(),
@@ -733,6 +798,9 @@ public class AccountApplicationService {
     }
 
     private AccountApplicationResponse toDetailedResponse(AccountApplication app) {
+        Branch branch = (app.getBranchId() != null && branchRepository != null)
+                ? branchRepository.findById(app.getBranchId()).orElse(null)
+                : null;
         return new AccountApplicationResponse(
                 app.getApplicationNumber(),
                 app.getCustomerId(),
@@ -742,7 +810,12 @@ public class AccountApplicationService {
                 app.getInitialFundingAmount(),
                 app.getCurrency(),
                 app.getSubmittedAt(),
-                app.getRejectionReason()
+                app.getRejectionReason(),
+                branch != null ? branch.getId() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getIfscCode() : null,
+                branch != null ? branch.getIfscCode() : null
         );
     }
 }

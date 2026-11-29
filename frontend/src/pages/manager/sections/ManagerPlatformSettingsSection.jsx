@@ -21,7 +21,7 @@ import {
   useToast
 } from '../../../components/ui.jsx';
 import { formatINR } from '../../../lib/format.js';
-import { adminGetSettings, adminUpdateSettings } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 
 export default function ManagerPlatformSettingsSection() {
   const { addToast } = useToast();
@@ -49,7 +49,7 @@ export default function ManagerPlatformSettingsSection() {
     traceData('ManagerPlatformSettings');
     try {
       setLoading(true);
-      const res = await adminGetSettings();
+      const res = await managerService.adminGetSettings();
       setSettings(res);
       if (res.transferRails) {
         setRailsDraft({
@@ -158,7 +158,7 @@ export default function ManagerPlatformSettingsSection() {
         };
       }
 
-      await adminUpdateSettings(updates, saveReason.trim());
+      await managerService.adminUpdateSettings(updates, saveReason.trim());
       addToast('Platform operational settings updated successfully.', 'success');
       setSaveModalOpen(false);
       setPendingDomain(null);

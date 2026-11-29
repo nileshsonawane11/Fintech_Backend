@@ -17,7 +17,7 @@ import LegalLayout, { LegalSection, LegalTable } from "./LegalLayout";
 import { useAuth } from "../../context/AuthContext";
 import { BRAND } from "../../data/products";
 import { SUPPORT_CATEGORIES, getCategoryLabel } from "../../data/supportCategories";
-import { raiseTicket } from "../../services/portalBridge";
+import { notificationService } from "../../services/notificationService";
 
 const SECTIONS = [
   { id: "before-you-escalate", label: "Before you escalate" },
@@ -132,7 +132,7 @@ export default function GrievanceRedressal() {
     setErrorMessage("");
 
     try {
-      const ticket = await raiseTicket(user?.customerId || null, {
+      const ticket = await notificationService.createSupportTicket({
         customerId: user?.customerId || null,
         fullName: form.fullName.trim(),
         customerName: form.fullName.trim(),

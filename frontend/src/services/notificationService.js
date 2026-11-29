@@ -10,6 +10,35 @@ export const notificationService = {
     return apiRequest(`/api/v1/notifications?${query}`);
   },
 
+  async getUnreadCount() {
+    const res = await this.getNotifications({ unreadOnly: true, limit: 50 });
+    const list = Array.isArray(res) ? res : res?.data || res?.content || [];
+    return res?.unreadCount ?? list.filter((n) => !n.read).length;
+  },
+
+  async markRead(notificationId) {
+    return apiRequest(`/api/v1/notifications/${encodeURIComponent(notificationId)}/read`, {
+      method: 'PATCH'
+    });
+  },
+
+  async markAllRead() {
+    return apiRequest('/api/v1/notifications/read-all', {
+      method: 'PATCH'
+    });
+  },
+
+  async listMyTickets() {
+    return apiRequest('/api/v1/support/tickets');
+  },
+
+  async replyTicket(ticketId, payload = {}) {
+    return apiRequest(`/api/v1/support/tickets/${encodeURIComponent(ticketId)}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
   async createSupportTicket({
     category = 'GENERAL',
     subject,

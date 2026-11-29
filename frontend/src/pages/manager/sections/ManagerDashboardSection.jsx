@@ -8,9 +8,7 @@ import {
   Button, Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip, Table,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, productDisplayName, statusLabel } from '../../../lib/format.js';
-import { reportsSummary, listMyDecisions, hasSectionAccess } from '../../../services/managerBridge.js';
-import { listKycCases } from '../../../services/managerBridge.js';
-import { listLoanApplications } from '../../../services/managerBridge.js';
+import { hasSectionAccess, managerService } from '../../../services/managerService.js';
 import { useAuth } from '../../../context/AuthContext.jsx';
 import { getSetting } from '../../../services/api.js';
 
@@ -104,11 +102,12 @@ export default function ManagerDashboardPage() {
       setLoading(true);
       setError('');
       try {
+        const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
         const [sum, kycRows, loanRows, myDecisions] = await Promise.all([
-          reportsSummary(),
-          listKycCases({}),
-          listLoanApplications({}),
-          user?.email ? listMyDecisions(user.email, user.name || user.fullName) : Promise.resolve([]),
+          managerService.getReportsSummary().catch(() => null),
+          managerService.getKycApplications({}).then(toArr).catch(() => []),
+          managerService.getLoanApplications().then(toArr).catch(() => []),
+          user?.email ? managerService.getMyDecisions().then(toArr).catch(() => []) : Promise.resolve([]),
         ]);
         if (cancelled) return;
         setSummary(sum);

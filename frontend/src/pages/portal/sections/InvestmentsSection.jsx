@@ -10,8 +10,8 @@ import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
 import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../../lib/finance.js';
 import { FD, RD, SIP, SSY } from '../../../data/products.js';
-import { listAccounts, getMyProfile } from '../../../services/portalBridge.js';
-import { bookFd, bookRd, listHoldings, openSsy, startSip } from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
+import { customerService } from '../../../services/customerService.js';
 import { investmentService } from '../../../services/investmentService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
 import { getMode } from '../../../lib/serverMode.js';
@@ -118,15 +118,14 @@ function FdForm({ customerId, accounts, profile, onBooked }) {
     setSubmitting(true);
     setFormError('');
     try {
-      const inv = await bookFd(customerId, {
-        accountId,
+      const inv = await investmentService.submitApplication({
+        productCode: 'FD_CLASSIC_001',
         amount: amt,
         tenureMonths,
-        rate,
-        seniorCitizen: isSenior,
-        productName: FD.name,
-        maturityAmount: preview?.maturityValue,
-        maturityDate: (() => { const d = new Date(); d.setMonth(d.getMonth() + tenureMonths); return d.toISOString(); })()
+        fundingAccountId: accountId,
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        immediateBook: true,
       });
       toast({ title: 'Fixed deposit booked', body: `${formatINR(amt)} for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
       onBooked();
@@ -239,15 +238,14 @@ function RdForm({ customerId, accounts, onBooked }) {
     setSubmitting(true);
     setFormError('');
     try {
-      const inv = await bookRd(customerId, {
-        accountId,
-        monthly: m,
-        monthlyAmount: m,
+      const inv = await investmentService.submitApplication({
+        productCode: 'RD_CLASSIC_001',
+        amount: m,
         tenureMonths,
-        rate,
-        productName: RD.name,
-        maturityAmount: preview?.maturityValue,
-        maturityDate: (() => { const d = new Date(); d.setMonth(d.getMonth() + tenureMonths); return d.toISOString(); })()
+        fundingAccountId: accountId,
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        immediateBook: true,
       });
       toast({ title: 'Recurring deposit started', body: `${formatINR(m)} per month for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
       onBooked();
@@ -347,18 +345,16 @@ function SipForm({ customerId, accounts, onBooked }) {
     setSubmitting(true);
     setFormError('');
     try {
-      const inv = await startSip(customerId, {
-        accountId,
-        monthly: m,
-        monthlyAmount: m,
-        rate,
-        productName: SIP.name,
-        fundName,
-        fundCategory: fundName,
+      const inv = await investmentService.submitApplication({
+        productCode: 'SIP_EQUITY_001',
+        amount: m,
         tenureMonths,
+        fundingAccountId: accountId,
+        fundName,
         debitDate: Number(debitDate) || 5,
-        maturityAmount: preview?.maturityValue,
-        maturityDate: new Date(Date.now() + tenureMonths * 30 * 24 * 3600 * 1000).toISOString()
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        immediateBook: true,
       });
       toast({ title: 'SIP started', body: `${formatINR(m)} per month in ${fundName} (Debit day: ${debitDate}). Market-linked — returns are not guaranteed. · Ref ${inv.id}` });
       onBooked();
@@ -490,19 +486,17 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
     setSubmitting(true);
     setFormError('');
     try {
-      const inv = await openSsy(customerId, {
-        accountId,
+      const inv = await investmentService.submitApplication({
+        productCode: 'SSY_GOVT_001',
         amount: amt,
-        annualDeposit: amt,
+        fundingAccountId: accountId,
         childName: childName.trim(),
-        girlChildName: childName.trim(),
         childDob,
         guardianName: guardianName.trim(),
         guardianRelationship,
-        productName: SSY.name,
-        rate,
-        maturityAmount: preview?.maturityValue,
-        maturityDate: (() => { const d = new Date(); d.setFullYear(d.getFullYear() + (SSY.tenureYears || 21)); return d.toISOString(); })()
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        immediateBook: true,
       });
       toast({ title: 'SSY account opened', body: `${formatINR(amt)} deposited for ${childName.trim()} at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
       onBooked();
@@ -598,10 +592,11 @@ export default function InvestmentsPage() {
     let live = true;
     traceData('PortalInvestments');
     setLoading(true);
+    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
     Promise.all([
-      listHoldings(customerId),
-      listAccounts(customerId),
-      getMyProfile(customerId).catch(() => null)
+      investmentService.listMyInvestments().then(toArr),
+      accountService.getAccounts().then(toArr),
+      customerService.getProfile().catch(() => null)
     ])
       .then(([h, a, p]) => {
         if (!live) return;

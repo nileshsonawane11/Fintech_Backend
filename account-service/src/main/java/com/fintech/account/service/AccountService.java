@@ -3,16 +3,20 @@ package com.fintech.account.service;
 import com.fintech.account.client.LedgerServiceClient;
 import com.fintech.account.dto.response.*;
 import com.fintech.account.entity.Account;
+import com.fintech.account.entity.Branch;
 import com.fintech.account.enums.AccountStatus;
 import com.fintech.account.enums.AccountType;
 import com.fintech.account.exception.AccountException;
 import com.fintech.account.repository.AccountRepository;
+import com.fintech.account.repository.BranchRepository;
 import com.fintech.account.security.SecurityUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 @Service
@@ -20,10 +24,19 @@ public class AccountService {
 
     private final AccountRepository accountRepository;
     private final LedgerServiceClient ledgerServiceClient;
+    private final BranchRepository branchRepository;
 
     public AccountService(AccountRepository accountRepository, LedgerServiceClient ledgerServiceClient) {
+        this(accountRepository, ledgerServiceClient, null);
+    }
+
+    @Autowired
+    public AccountService(AccountRepository accountRepository,
+                          LedgerServiceClient ledgerServiceClient,
+                          BranchRepository branchRepository) {
         this.accountRepository = accountRepository;
         this.ledgerServiceClient = ledgerServiceClient;
+        this.branchRepository = branchRepository;
     }
 
     @Transactional(readOnly = true)
@@ -56,6 +69,7 @@ public class AccountService {
         }
 
         BalanceResponse balance = ledgerServiceClient.getAccountBalance(account.getAccountId());
+        Branch branch = resolveBranch(account.getBranchId());
 
         return new AccountDetailResponse(
                 account.getAccountId(),
@@ -65,7 +79,12 @@ public class AccountService {
                 account.getAccountStatus(),
                 account.getCurrency(),
                 account.getOpenedAt(),
-                balance
+                balance,
+                branch != null ? branch.getId() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getIfscCode() : null,
+                branch != null ? branch.getIfscCode() : null
         );
     }
 
@@ -85,7 +104,26 @@ public class AccountService {
         );
     }
 
+    private Branch resolveBranch(java.util.UUID branchId) {
+        if (branchId == null || branchRepository == null) {
+            return null;
+        }
+        return branchRepository.findById(branchId).orElse(null);
+    }
+
     private AccountResponse toResponse(Account account) {
+        BigDecimal balanceAmount = BigDecimal.ZERO;
+        try {
+            BalanceResponse bal = ledgerServiceClient.getAccountBalance(account.getAccountId());
+            if (bal != null) {
+                balanceAmount = bal.availableBalance() != null ? bal.availableBalance()
+                        : (bal.ledgerBalance() != null ? bal.ledgerBalance() : BigDecimal.ZERO);
+            }
+        } catch (Exception ignored) {
+            // Fallback to zero if ledger is temporarily unreachable during list
+        }
+        Branch branch = resolveBranch(account.getBranchId());
+
         return new AccountResponse(
                 account.getAccountId(),
                 SecurityUtils.maskAccountNumber(account.getAccountNumber()),
@@ -93,7 +131,13 @@ public class AccountService {
                 account.getProductCode(),
                 account.getAccountStatus(),
                 account.getCurrency(),
-                account.getOpenedAt()
+                account.getOpenedAt(),
+                balanceAmount,
+                branch != null ? branch.getId() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getIfscCode() : null,
+                branch != null ? branch.getIfscCode() : null
         );
     }
 }

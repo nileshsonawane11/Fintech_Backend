@@ -108,7 +108,7 @@ class InterServiceDiscoveryTest {
 
         LedgerServiceClientImpl client = new LedgerServiceClientImpl(builder, "LEDGER-SERVICE", false);
 
-        server.expect(requestTo("http://LEDGER-SERVICE/api/v1/balances/ACC-1001"))
+        server.expect(requestTo("http://LEDGER-SERVICE/internal/api/v1/accounts/ACC-1001/balance"))
                 .andExpect(method(HttpMethod.GET))
                 .andRespond(withSuccess(
                         "{\"availableBalance\":5000.00,\"ledgerBalance\":5000.00,\"pendingHolds\":0.00,\"currency\":\"INR\"}",

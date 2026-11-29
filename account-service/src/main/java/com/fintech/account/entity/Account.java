@@ -29,6 +29,9 @@ public class Account {
     @Column(name = "application_id")
     private UUID applicationId;
 
+    @Column(name = "branch_id")
+    private UUID branchId;
+
     @Column(name = "product_id", nullable = false)
     private UUID productId;
 
@@ -246,5 +249,13 @@ public class Account {
 
     public void setVersion(Long version) {
         this.version = version;
+    }
+
+    public UUID getBranchId() {
+        return branchId;
+    }
+
+    public void setBranchId(UUID branchId) {
+        this.branchId = branchId;
     }
 }

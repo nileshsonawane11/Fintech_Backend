@@ -5,7 +5,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, BadgeIndianRupee, CheckCircle2, Landmark, Users } from 'lucide-react';
 import { Badge, Button, Card, Field, FormError, Input, PageLoading, SectionHeader, Select, Stepper, Tabs } from '../../../components/ui.jsx';
 import { formatDateTime, formatINR, maskAccount } from '../../../lib/format.js';
-import { RAILS, listAccounts, listBeneficiaries, transfer } from '../../../services/portalBridge.js';
+import { RAILS, accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
 
@@ -34,7 +34,8 @@ export default function TransfersPage() {
   const loadData = () => {
     traceData('PortalTransfers');
     if (!user?.customerId) return;
-    Promise.all([listAccounts(user.customerId), listBeneficiaries(user.customerId)])
+    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+    Promise.all([accountService.getAccounts().then(toArr), accountService.getBeneficiaries().then(toArr)])
       .then(([accs, bens]) => {
         setAccounts(accs);
         setBeneficiaries(bens);
@@ -133,16 +134,30 @@ export default function TransfersPage() {
         ? accountLabel(ownAccount)
         : (destTab === 'BENEFICIARY' && beneficiary ? (beneficiary.beneficiaryName || beneficiary.name) : undefined);
 
-      const result = await transfer({
-        customerId: user.customerId,
-        fromAccountId,
-        destinationType: destTab,
-        destinationId: destTab === 'OWN' ? ownAccountId : beneficiaryId,
-        amount: amountNum,
-        railId,
-        note: note.trim() || undefined,
-        toName: resolvedToName,
-      });
+      let result;
+      if (destTab === 'OWN') {
+        result = await accountService.initiateInternalTransfer({
+          sourceAccountId: fromAccountId,
+          destinationAccountId: ownAccountId,
+          amount: amountNum,
+          remarks: note.trim() || 'Internal Account Transfer',
+        });
+      } else if (railId === 'UPI') {
+        result = await accountService.initiateUpiTransfer({
+          debitAccountId: fromAccountId,
+          beneficiaryId,
+          amount: amountNum,
+          remarks: note.trim() || 'UPI Transfer',
+        });
+      } else {
+        result = await accountService.initiateTransfer({
+          debitAccountId: fromAccountId,
+          beneficiaryId,
+          amount: amountNum,
+          remarks: note.trim() || undefined,
+          transferMode: railId,
+        });
+      }
       setReceipt(result);
       setStep('receipt');
     } catch (e) {

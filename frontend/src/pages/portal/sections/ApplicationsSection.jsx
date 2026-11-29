@@ -6,7 +6,10 @@ import {
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, productDisplayName } from '../../../lib/format.js';
-import { listMyLoanApplications, listMyCardApplications, listMyInvestmentApplications, listAccountApplications } from '../../../services/portalBridge.js';
+import { loanService } from '../../../services/loanService.js';
+import { cardService } from '../../../services/cardService.js';
+import { investmentService } from '../../../services/investmentService.js';
+import { accountService } from '../../../services/accountService.js';
 
 const ctaCls = 'inline-flex items-center justify-center gap-2 rounded-lg bg-bank-primary px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-bank-primary-hover';
 
@@ -34,17 +37,18 @@ export default function ApplicationsPage() {
     let live = true;
     setLoading(true);
     Promise.allSettled([
-      listMyLoanApplications(customerId),
-      listMyCardApplications(customerId),
-      listMyInvestmentApplications(customerId),
-      listAccountApplications({}),
+      loanService.listMyLoanApplications(),
+      cardService.getCardApplications(),
+      investmentService.listMyApplications(),
+      accountService.getApplications({}),
     ]).then(([loanRes, cardRes, invRes, accRes]) => {
       if (!live) return;
-      if (loanRes.status === 'fulfilled') setLoans(newestFirst(loanRes.value, (a) => a.submittedAt || a.appliedAt));
-      if (cardRes.status === 'fulfilled') setCards(newestFirst(cardRes.value, (a) => a.submittedAt || a.appliedAt));
-      if (invRes.status === 'fulfilled') setInvestments(newestFirst(invRes.value, (a) => a.submittedAt || a.appliedAt));
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      if (loanRes.status === 'fulfilled') setLoans(newestFirst(toArr(loanRes.value), (a) => a.submittedAt || a.appliedAt));
+      if (cardRes.status === 'fulfilled') setCards(newestFirst(toArr(cardRes.value), (a) => a.submittedAt || a.appliedAt));
+      if (invRes.status === 'fulfilled') setInvestments(newestFirst(toArr(invRes.value), (a) => a.submittedAt || a.appliedAt));
       if (accRes.status === 'fulfilled') {
-        const mine = (accRes.value || []).filter((a) => a.customerId === customerId);
+        const mine = toArr(accRes.value).filter((a) => !a.customerId || a.customerId === customerId);
         setAccounts(newestFirst(mine, (a) => a.submittedAt || a.appliedAt || a.createdAt));
       }
       const failed = [loanRes, cardRes, invRes, accRes].filter((r) => r.status === 'rejected');
@@ -165,9 +169,11 @@ export default function ApplicationsPage() {
                   <div>
                     <p className="text-sm font-semibold text-ink-900">{app.productName || app.accountType || 'Account application'}</p>
                     <p className="mt-0.5 text-[13px] text-ink-500">
-                      {app.id}
+                      {app.accountApplicationId || app.id}
                       {app.accountType ? ` · ${app.accountType}` : ''}
-                      {app.initialFunding != null ? ` · Initial funding ${formatINR(app.initialFunding)}` : ''}
+                      {(app.initialFundingAmount ?? app.initialFunding) != null ? ` · Initial funding ${formatINR(app.initialFundingAmount ?? app.initialFunding)}` : ''}
+                      {app.ifscCode || app.ifsc ? ` · IFSC ${app.ifscCode || app.ifsc}` : ''}
+                      {app.branchName || app.branch ? ` · ${app.branchName || app.branch}` : ''}
                     </p>
                     <p className="mt-0.5 text-[13px] text-ink-500">Submitted {formatDateTime(app.submittedAt || app.appliedAt || app.createdAt)}</p>
                   </div>

@@ -70,6 +70,45 @@ public class AccountServiceClient {
         }
     }
 
+    public InternalAccountDto getAccountByAccountNumber(String accountNumber) {
+        String correlationId = MDC.get(PaymentConstants.MDC_CORRELATION_ID);
+        try {
+            InternalAccountDto account = restClient.get()
+                    .uri(PaymentConstants.PATH_INTERNAL_ACCOUNT_BY_NUMBER, accountNumber)
+                    .headers(headers -> {
+                        if (correlationId != null) {
+                            headers.set(PaymentConstants.HEADER_CORRELATION_ID, correlationId);
+                        }
+                    })
+                    .retrieve()
+                    .onStatus(HttpStatusCode::is4xxClientError, (req, res) -> {
+                        if (res.getStatusCode().value() == 404) {
+                            throw new ApiException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND",
+                                    "FinBank account not found for account number: " + accountNumber);
+                        }
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "ACCOUNT_LOOKUP_FAILED",
+                                "Account Service rejected lookup for account number: " + accountNumber);
+                    })
+                    .onStatus(HttpStatusCode::is5xxServerError, (req, res) -> {
+                        throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_SERVICE_UNAVAILABLE",
+                                "Account Service returned an error");
+                    })
+                    .body(InternalAccountDto.class);
+
+            if (account == null) {
+                throw new ApiException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND",
+                        "Account not found for account number: " + accountNumber);
+            }
+            return account;
+        } catch (ApiException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.error("Account Service unreachable while fetching accountNumber={}: {}", accountNumber, ex.getMessage());
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "ACCOUNT_SERVICE_UNAVAILABLE",
+                    "Account Service is currently unavailable");
+        }
+    }
+
     public InternalAccountDto validateCustomerAccountEligible(
             String accountId, String expectedIdentitySubject, String expectedCurrency) {
         InternalAccountDto account = getAccount(accountId);

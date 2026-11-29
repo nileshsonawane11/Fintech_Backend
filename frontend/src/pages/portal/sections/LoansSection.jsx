@@ -33,10 +33,9 @@ import {
 import { formatDate, formatINR, formatINRWhole, maskAccount } from '../../../lib/format.js';
 import { LOANS, getLoanBySlug } from '../../../data/products.js';
 import { calculateEMI } from '../../../lib/finance.js';
-import { applyLoan, listMyLoanApplications, listMyLoans } from '../../../services/portalBridge.js';
 import { loanService } from '../../../services/loanService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
-import { listAccounts } from '../../../services/portalBridge.js';
+import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const EMPLOYMENT_TYPES = [
@@ -129,10 +128,11 @@ export default function LoansPage() {
     (async () => {
       traceData('PortalLoans');
       try {
+        const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
         const [accs, apps, myLoans] = await Promise.all([
-          listAccounts(customerId),
-          listMyLoanApplications(customerId),
-          listMyLoans(customerId),
+          accountService.getAccounts().then(toArr),
+          loanService.listMyLoanApplications().then(toArr),
+          loanService.listMyLoans().then(toArr),
         ]);
         if (!live) return;
         const key = JSON.stringify([accs, apps, myLoans]);
@@ -249,21 +249,14 @@ export default function LoansPage() {
     });
     setSubmitting(true);
     try {
-      const app = await applyLoan(customerId, {
-        productSlug: product.slug,
-        productName: product.name,
-        rate: product.rateMin,
-        amount: Number(amount),
+      const app = await loanService.applyForLoan({
+        productCode: product.code || product.slug,
+        requestedAmount: Number(amount),
         tenureMonths: Number(tenure),
         purpose: purpose.trim(),
-        accountId,
-        disbursementAccountId: accountId,
         monthlyIncome: Number(monthlyIncome),
         employmentType,
         employerName: employerName.trim(),
-        existingEmis: Number(existingEmis) || 0,
-        cicConsent: true,
-        mitcConsent: true,
       });
       setSuccessApp(app);
       setApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);

@@ -16,12 +16,9 @@ import {
   useToast,
 } from '../../../components/ui.jsx';
 import {
-  listRoles,
-  createRole,
-  updateRole,
-  deleteRole,
   PERMISSION_CATALOGUE,
-} from '../../../services/managerBridge.js';
+  managerService,
+} from '../../../services/managerService.js';
 import {
   KeyRound,
   ShieldCheck,
@@ -71,7 +68,8 @@ export default function ManagerRolesPermissionsSection() {
     try {
       setLoading(true);
       setError('');
-      const list = await listRoles();
+      const res = await managerService.listRoles();
+      const list = Array.isArray(res) ? res : res?.data || res?.content || [];
       setRoles(list);
       if (!selectedRoleId && list.length > 0) {
         setSelectedRoleId(list[0].id);
@@ -141,7 +139,7 @@ export default function ManagerRolesPermissionsSection() {
     setApplying(true);
     setApplyError('');
     try {
-      await updateRole(
+      await managerService.updateRole(
         selectedRole.id,
         { permissions: stagedPermissions },
         applyReason.trim()
@@ -169,7 +167,7 @@ export default function ManagerRolesPermissionsSection() {
     setCreating(true);
     setCreateError('');
     try {
-      const created = await createRole({
+      const created = await managerService.createRole({
         name: newRoleName.trim(),
         description: newRoleDesc.trim(),
         permissions: newRolePerms,
@@ -196,7 +194,7 @@ export default function ManagerRolesPermissionsSection() {
     setDeleting(true);
     setDeleteError('');
     try {
-      await deleteRole(roleToDelete.id);
+      await managerService.deleteRole(roleToDelete.id);
       toast({
         title: 'Custom Role Deleted',
         body: `Role "${roleToDelete.name}" has been removed from platform governance.`,

@@ -49,13 +49,16 @@ export const accountService = {
   },
 
   // Apply for New Account (Section 4.2)
-  async applyForAccount({ productCode, productName, title, initialFundingAmount, nominee }) {
+  async applyForAccount({ productCode, productName, title, initialFundingAmount, initialFunding, branchId, ifscCode, ifsc, nominee }) {
     const resolvedCode = mapAccountProductCode(productCode, productName || title);
+    const amount = Math.max(0, Number(initialFundingAmount ?? initialFunding) || 0);
     return apiRequest('/api/v1/accounts', {
       method: 'POST',
       body: JSON.stringify({
         productCode: resolvedCode,
-        initialFundingAmount: Math.max(0, Number(initialFundingAmount) || 0),
+        initialFundingAmount: amount,
+        branchId: branchId || undefined,
+        ifscCode: (ifscCode || ifsc || '').trim().toUpperCase() || undefined,
         nominee: normalizeNominee(nominee)
       })
     });
@@ -88,9 +91,21 @@ export const accountService = {
         postalCode: String(data.postalCode || addr.pin || addr.postalCode || '').trim(),
         pan: String(data.pan || data.panNumber || cust.pan || '').trim().toUpperCase(),
         aadhaarNumber: String(data.aadhaarNumber || cust.aadhaarNumber || '123456789012').trim(),
+        branchId: data.branchId || undefined,
+        ifscCode: (data.ifscCode || data.ifsc || '').trim().toUpperCase() || undefined,
         nominee: normalizeNominee(data.nominee)
       })
     });
+  },
+
+  // Branches & IFSC Verification
+  async getBranches() {
+    return apiRequest('/api/v1/branches');
+  },
+
+  async verifyIfsc(ifsc) {
+    const clean = String(ifsc || '').trim().toUpperCase();
+    return apiRequest(`/api/v1/branches/verify?ifsc=${encodeURIComponent(clean)}`);
   },
 
   // List Customer Account Applications
@@ -183,5 +198,51 @@ export const accountService = {
         remarks: remarks || 'UPI Transfer'
       })
     });
+  },
+
+  // Beneficiaries
+  async getBeneficiaries() {
+    return apiRequest('/api/v1/beneficiaries');
+  },
+
+  async addBeneficiary({ name, accountNumber, ifsc, bankName, nickname }) {
+    return apiRequest('/api/v1/beneficiaries', {
+      method: 'POST',
+      body: JSON.stringify({ name, accountNumber, ifsc, bankName, nickname })
+    });
+  },
+
+  async updateBeneficiary(beneficiaryId, { name, accountNumber, ifsc, bankName, nickname }) {
+    return apiRequest(`/api/v1/beneficiaries/${beneficiaryId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ name, accountNumber, ifsc, bankName, nickname })
+    });
+  },
+
+  async deleteBeneficiary(beneficiaryId) {
+    return apiRequest(`/api/v1/beneficiaries/${beneficiaryId}`, {
+      method: 'DELETE'
+    });
   }
 };
+
+export const RAILS = [
+  { id: 'IMPS', label: 'IMPS (Instant)', min: 1, max: 500000, fee: 0, eta: 'Instant' },
+  { id: 'NEFT', label: 'NEFT', min: 1, max: 1000000, fee: 0, eta: 'Within 30 mins' },
+  { id: 'RTGS', label: 'RTGS', min: 200000, max: 10000000, fee: 0, eta: 'Real-time (₹2L+)' },
+  { id: 'UPI', label: 'UPI', min: 1, max: 100000, fee: 0, eta: 'Instant' },
+];
+
+export function statementCsv(account, transactions = []) {
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const header = ['Date', 'Reference', 'Description', 'Type', 'Amount (INR)', 'Balance After (INR)'].join(',');
+  const rows = transactions.map((t) => [
+    esc(t.date || t.createdAt || ''),
+    esc(t.reference || t.id || ''),
+    esc(t.description || t.remarks || ''),
+    esc(t.type || ''),
+    esc(t.amount ?? 0),
+    esc(t.balanceAfter ?? ''),
+  ].join(','));
+  return [header, ...rows].join('\n');
+}

@@ -25,6 +25,8 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     boolean existsByAccountId(String accountId);
 
+    long countByBranchId(UUID branchId);
+
     @Query("SELECT a FROM Account a WHERE " +
            "a.identitySubject = :identitySubject AND " +
            "(:status IS NULL OR a.accountStatus = :status) AND " +

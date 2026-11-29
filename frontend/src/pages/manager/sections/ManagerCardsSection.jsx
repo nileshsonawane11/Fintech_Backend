@@ -6,8 +6,7 @@ import {
   SectionHeader, Select, StatusChip, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, statusLabel } from '../../../lib/format.js';
-import { declineCardApplication, issueCard, listCardApplications } from '../../../services/managerBridge.js';
-import { getCustomerDetail } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { getCardBySlug } from '../../../data/products.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
@@ -103,10 +102,10 @@ export default function ManagerCardsPage() {
   const load = useCallback(async () => {
     traceData('ManagerCardsQueue');
     try {
-      const [all, filtered] = await Promise.all([
-        listCardApplications({}),
-        listCardApplications({ status: tab, query: query.trim() || undefined }),
-      ]);
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      const all = toArr(await managerService.getCardApplications());
+      const q = query.trim().toLowerCase();
+      const filtered = all.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -154,7 +153,7 @@ export default function ManagerCardsPage() {
     let cancelled = false;
     const id = linkedId(detail || {});
     if (detail?.customerId && id) {
-      getCustomerDetail(detail.customerId)
+      managerService.getCustomerDetail(detail.customerId)
         .then(({ accounts }) => {
           if (cancelled) return;
           setLinkedAccount((accounts || []).find((a) => a.id === id) || null);
@@ -217,12 +216,7 @@ export default function ManagerCardsPage() {
           setSubmitting(false);
           return;
         }
-        const res = await issueCard(detail.id, {
-          limit: limitNum,
-          actor: user?.fullName || user?.name || 'Card Ops Officer',
-          actorRole: user?.role || 'ACCOUNT_OPS',
-          actorEmail: user?.email
-        });
+        const res = await managerService.approveCardApplication(detail.id, { limit: limitNum });
         setIssueResult(res);
         setPendingAction(null);
         setRefreshKey((k) => k + 1);
@@ -231,12 +225,8 @@ export default function ManagerCardsPage() {
           body: `Card application ${detail.id} approved with limit ${formatINR(limitNum)}. Card materialized in active ledger.`,
         });
       } else {
-        await declineCardApplication(detail.id, {
-          reasonCode: reasonCode || undefined,
-          note: note.trim() || undefined,
-          actor: user?.fullName || user?.name || 'Card Ops Officer',
-          actorRole: user?.role || 'ACCOUNT_OPS',
-          actorEmail: user?.email
+        await managerService.rejectCardApplication(detail.id, {
+          remarks: note.trim() || reasonCode || 'Card criteria not met'
         });
         setPendingAction(null);
         setRefreshKey((k) => k + 1);

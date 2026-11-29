@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Eye, EyeOff, Search, Users, X } from 'lucide-react';
 import { Button, Card, EmptyState, Input, PageLoading, SectionHeader, StatusChip, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, formatINR, maskAccount, maskPan, productDisplayName, statusLabel } from '../../../lib/format.js';
-import { getCustomerDetail, listCustomers, revealCustomerPan } from '../../../services/managerBridge.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 function downloadCsv(filename, csv) {
@@ -50,7 +50,7 @@ export default function ManagerCustomersPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerCustomersDirectory');
-    listCustomers({ query: query.trim() || undefined })
+    managerService.getCustomers().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((r) => { if (alive) { setRows(r); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load customers.'); });
     return () => { alive = false; };
@@ -60,7 +60,7 @@ export default function ManagerCustomersPage() {
     if (!selectedId) { setDetail(null); return; }
     let alive = true;
     setDetailLoading(true);
-    getCustomerDetail(selectedId)
+    managerService.getCustomerDetail(selectedId)
       .then((d) => { if (alive) setDetail(d); })
       .catch((e) => { if (alive) toast({ tone: 'error', title: 'Could not load customer', body: e.message }); })
       .finally(() => { if (alive) setDetailLoading(false); });
@@ -119,7 +119,7 @@ export default function ManagerCustomersPage() {
                 } else {
                   try {
                     traceForm('CustomerPanReveal', { customerId: c.id, justification: 'Officer verification' });
-                    const res = await revealCustomerPan(c.id);
+                    const res = await managerService.revealCustomerPan(c.id);
                     setRevealed((r) => ({ ...r, [c.id]: res.pan }));
                   } catch (err) {
                     toast({ tone: 'error', title: 'Reveal Failed', body: err?.message || 'Could not reveal PAN.' });

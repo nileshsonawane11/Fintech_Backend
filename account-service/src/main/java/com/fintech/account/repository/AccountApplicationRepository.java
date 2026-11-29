@@ -21,6 +21,8 @@ public interface AccountApplicationRepository extends JpaRepository<AccountAppli
 
     Optional<AccountApplication> findByApplicationNumber(String applicationNumber);
 
+    long countByBranchId(UUID branchId);
+
     boolean existsByIdentitySubjectAndProductCodeAndApplicationStatusIn(
             String identitySubject,
             String productCode,

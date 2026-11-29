@@ -54,6 +54,8 @@ security:
   jwt:
     public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
     issuer: ${JWT_ISSUER:identity-service}
+  internal:
+    secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
 
 app:
   kafka:
@@ -66,7 +68,7 @@ app:
     identity-service:
       service-id: ${IDENTITY_SERVICE_ID:IDENTITY-SERVICE}
     ledger-service:
-      service-id: ${LEDGER_SERVICE_ID:LEDGER-SERVICE}
+      service-id: ${LEDGER_SERVICE_ID:LEDGER-TRANSACTION-SERVICE}
 
 management:
   endpoints:

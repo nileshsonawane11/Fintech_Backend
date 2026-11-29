@@ -76,9 +76,9 @@ public class BalanceController {
         return ResponseEntity.ok(totalBalanceResponse);
     }
 
-    @GetMapping("/ops/api/v1/accounts/{accountId}/balance")
-    @Operation(summary = "Get Account Balance (Operations)", description = "Operations endpoint to inspect any account's balance breakdown")
-    @PreAuthorize("hasAuthority('LEDGER_ACCOUNT_READ') or hasRole('OPERATIONS') or hasRole('ADMIN') or hasRole('MANAGER')")
+    @GetMapping({"/ops/api/v1/accounts/{accountId}/balance", "/internal/api/v1/accounts/{accountId}/balance"})
+    @Operation(summary = "Get Account Balance (Operations / Internal)", description = "Operations and internal endpoint to inspect any account's balance breakdown")
+    @PreAuthorize("hasAuthority('LEDGER_ACCOUNT_READ') or hasAuthority('LEDGER_BALANCE_READ_INTERNAL') or hasRole('OPERATIONS') or hasRole('ADMIN') or hasRole('MANAGER') or hasRole('INTERNAL') or hasRole('SYSTEM')")
     public ResponseEntity<BalanceResponse> getOpsAccountBalance(
             @Parameter(description = "Account ID") @PathVariable String accountId) {
         BalanceResponse response = balanceService.getAccountBalance(accountId, null, true);

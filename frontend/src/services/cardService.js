@@ -58,5 +58,13 @@ export const cardService = {
       method: 'PUT',
       body: JSON.stringify(controls)
     });
+  },
+
+  // Pay Credit Card Bill
+  async payCard(cardId, { accountId, amount }) {
+    return apiRequest(`/api/v1/cards/${cardId}/pay`, {
+      method: 'POST',
+      body: JSON.stringify({ accountId, amount: Number(amount) })
+    });
   }
 };

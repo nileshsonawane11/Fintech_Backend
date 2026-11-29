@@ -4,7 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, CreditCard, Download, FileText, Landmark, Layers, Plus, SearchX } from 'lucide-react';
 import { Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader, StatusChip, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
-import { getAccount, listAccounts, listMyCards, listTransactions, statementCsv } from '../../../services/portalBridge.js';
+import { accountService, statementCsv } from '../../../services/accountService.js';
+import { cardService } from '../../../services/cardService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
@@ -54,17 +55,17 @@ export default function AccountDetailPage({ accountId }) {
   const loadAccountAndCards = useCallback(() => {
     let alive = true;
     traceData('PortalAccountDetail');
-    getAccount(id)
+    accountService.getAccountDetails(id)
       .then((acc) => { if (alive) setAccount(acc); })
       .catch((e) => { if (alive) setAccountError(e.message || 'Account not found.'); });
 
     if (user?.customerId) {
-      listMyCards(user.customerId)
-        .then((cardList) => { if (alive) setCards(cardList || []); })
+      cardService.getCards()
+        .then((res) => { const cardList = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setCards(cardList); })
         .catch(() => {});
 
-      listAccounts(user.customerId)
-        .then((accList) => { if (alive) setAllAccounts(accList || []); })
+      accountService.getAccounts()
+        .then((res) => { const accList = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setAllAccounts(accList); })
         .catch(() => {});
     }
     return () => { alive = false; };
@@ -77,8 +78,8 @@ export default function AccountDetailPage({ accountId }) {
   const loadTransactions = useCallback(() => {
     let alive = true;
     setTxnError('');
-    listTransactions(id, { from: from || undefined, to: to || undefined })
-      .then((rows) => { if (alive) setTransactions(rows); })
+    accountService.getTransactions(id, { from: from || undefined, to: to || undefined })
+      .then((res) => { const rows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setTransactions(rows); })
       .catch((e) => { if (alive) { setTxnError(e.message || 'We could not load transactions.'); setTransactions([]); } });
     return () => { alive = false; };
   }, [id, from, to]);
@@ -216,7 +217,13 @@ export default function AccountDetailPage({ accountId }) {
         <div className="mt-4 flex flex-wrap gap-x-10 gap-y-3 border-t border-ink-100 pt-4">
           <div>
             <p className="text-xs text-ink-500">Available balance</p>
-            <p className="tnum mt-0.5 font-sans text-2xl font-semibold text-midnight-950">{formatINR(account.balance)}</p>
+            <p className="tnum mt-0.5 font-sans text-2xl font-semibold text-midnight-950">
+              {formatINR(
+                typeof account.balance === 'object' && account.balance !== null
+                  ? (account.balance.availableBalance ?? account.balance.ledgerBalance ?? 0)
+                  : (account.balance ?? 0)
+              )}
+            </p>
           </div>
           <div>
             <p className="text-xs text-ink-500">Opened</p>
