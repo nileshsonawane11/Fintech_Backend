@@ -157,16 +157,16 @@ export const accountService = {
   },
 
   // Initiate External Bank Transfer (NEFT / IMPS / RTGS)
-  async initiateTransfer({ debitAccountId, beneficiaryId, amount, remarks, transferMode = 'IMPS' }) {
-    return apiRequest('/api/v1/payments/transfers', {
+  async initiateTransfer({ sourceAccountId, destinationAccountId, amount, remarks, reference }) {
+    return apiRequest('/api/v1/transfers', {
       method: 'POST',
       body: JSON.stringify({
-        debitAccountId,
-        beneficiaryId,
+        sourceAccountId,
+        destinationAccountId,
         amount: Number(amount),
         currency: 'INR',
-        remarks,
-        transferMode
+        remarks: remarks || 'Internal Account Transfer',
+        reference
       })
     });
   },

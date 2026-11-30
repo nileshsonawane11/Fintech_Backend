@@ -19,7 +19,7 @@ export const ACCOUNT_LABELS = {
 
 export function accountLabel(account) {
   if (!account) return '—';
-  return ACCOUNT_LABELS[account.type] || account.productName || 'FinEdge Account';
+  return ACCOUNT_LABELS[account.accountType] || account.productCode || 'FinEdge Account';
 }
 
 export default function AccountsPage() {
@@ -115,7 +115,7 @@ export default function AccountsPage() {
             );
 
             return (
-              <Card key={account.id} className="flex flex-col justify-between h-full px-5 py-5 transition-colors hover:border-midnight-300">
+              <Card key={account.accountId} className="flex flex-col justify-between h-full px-5 py-5 transition-colors hover:border-midnight-300">
                 <div>
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
@@ -142,10 +142,10 @@ export default function AccountsPage() {
                       <dt className="text-ink-500">Opened</dt>
                       <dd className="font-medium text-ink-800">{formatDate(account.openedAt)}</dd>
                     </div>
-                    {account.branch && (
+                    {account.branchName && (
                       <div className="col-span-2">
                         <dt className="text-ink-500">Branch</dt>
-                        <dd className="font-medium text-ink-800">{account.branch}</dd>
+                        <dd className="font-medium text-ink-800">{account.branchName}</dd>
                       </div>
                     )}
                   </dl>
@@ -196,7 +196,7 @@ export default function AccountsPage() {
 
                 <div className="mt-5 border-t border-ink-100 pt-3">
                   <Link
-                    to={`/portal/accounts/${account.id}`}
+                    to={`/portal/accounts/${account.accountId}`}
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-midnight-800 hover:text-midnight-600"
                   >
                     View statement <ArrowRight className="h-4 w-4" aria-hidden />

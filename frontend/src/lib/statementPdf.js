@@ -16,7 +16,7 @@ const ROW_ALT = [246, 247, 249];
 // jsPDF's built-in fonts have no ₹ glyph — render amounts as "Rs. 1,000.00".
 const money = (v) => formatINR(v).replace('₹', 'Rs. ');
 
-const signed = (t) => (t.type === 'CREDIT' ? 1 : -1) * (Number(t.amount) || 0);
+const signed = (t) => (t.direction === 'CREDIT' ? 1 : -1) * (Number(t.amount) || 0);
 
 /**
  * Build and download a statement PDF for one account.
@@ -30,10 +30,10 @@ export async function downloadStatementPdf({ account, transactions, customerName
   const rows = [...(transactions || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const first = rows[0];
   const last = rows[rows.length - 1];
-  const opening = first && typeof first.balance === 'number' ? first.balance - signed(first) : null;
-  const closing = last && typeof last.balance === 'number' ? last.balance : null;
-  const totalDebit = rows.filter((t) => t.type === 'DEBIT').reduce((s, t) => s + (Number(t.amount) || 0), 0);
-  const totalCredit = rows.filter((t) => t.type === 'CREDIT').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const opening = first && typeof first.runningBalance === 'number' ? first.runningBalance - signed(first) : null;
+  const closing = last && typeof last.runningBalance === 'number' ? last.runningBalance : null;
+  const totalDebit = rows.filter((t) => t.direction === 'DEBIT').reduce((s, t) => s + (Number(t.amount) || 0), 0);
+  const totalCredit = rows.filter((t) => t.direction === 'CREDIT').reduce((s, t) => s + (Number(t.amount) || 0), 0);
 
   // ---- Header band ----
   doc.setFillColor(...MIDNIGHT);
@@ -64,10 +64,10 @@ export async function downloadStatementPdf({ account, transactions, customerName
     y += 5.6;
   };
   if (customerName) line('Account holder', customerName);
-  line('Account number', `${maskAccount(account.accountNumber)} (${account.accountNumber || '—'})`);
-  line('Account type', account.productName || statusLabel(account.type));
+  line('Account number', `${account.accountNumber || '—'}`);
+  line('Account type', account.productCode || statusLabel(account.accountType));
   if (account.ifsc) line('IFSC', account.ifsc);
-  if (first && last) line('Statement period', `${formatDate(first.date)} to ${formatDate(last.date)}`);
+  if (first && last) line('Statement period', `${formatDate(first.valueDate)} to ${formatDate(last.valueDate)}`);
   if (opening !== null) line('Opening balance', money(opening));
   if (closing !== null) line('Closing balance', money(closing));
 
@@ -108,15 +108,15 @@ export async function downloadStatementPdf({ account, transactions, customerName
     }
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(...INK);
-    doc.text(formatDate(t.date), cols.date, y);
+    doc.text(formatDate(t.valueDate), cols.date, y);
     doc.text(descLines, cols.desc, y);
     doc.setTextColor(...INK_SOFT);
-    doc.text(String(t.reference || '—'), cols.ref, y);
+    doc.text(String(t.referenceNumber || '—'), cols.ref, y);
     doc.setTextColor(...INK);
-    if (t.type === 'DEBIT') doc.text(money(t.amount), cols.debit, y, { align: 'right' });
-    if (t.type === 'CREDIT') doc.text(money(t.amount), cols.credit, y, { align: 'right' });
+    if (t.direction === 'DEBIT') doc.text(money(t.amount), cols.debit, y, { align: 'right' });
+    if (t.direction === 'CREDIT') doc.text(money(t.amount), cols.credit, y, { align: 'right' });
     doc.setFont('helvetica', 'bold');
-    doc.text(typeof t.balance === 'number' ? money(t.balance) : '—', cols.balance, y, { align: 'right' });
+    doc.text(typeof t.runningBalance === 'number' ? money(t.runningBalance) : '—', cols.balance, y, { align: 'right' });
     doc.setFont('helvetica', 'normal');
     y += rowH;
   });

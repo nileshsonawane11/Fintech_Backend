@@ -85,7 +85,7 @@ export default function TransfersPage() {
 
   const amountNum = Number(amount);
   const amountValid = amount !== '' && Number.isFinite(amountNum) && amountNum > 0;
-  const totalDebit = amountValid ? Math.round((amountNum + rail.charge) * 100) / 100 : 0;
+  const totalDebit = amountValid ? Math.round((amountNum + rail.fee) * 100) / 100 : 0;
 
   const validate = () => {
     const next = {};
@@ -93,7 +93,7 @@ export default function TransfersPage() {
     if (destTab === 'BENEFICIARY' && !beneficiary) next.beneficiaryId = 'Choose a beneficiary.';
     if (destTab === 'OWN') {
       if (!ownAccount) next.ownAccountId = 'Choose one of your other accounts.';
-      else if (ownAccount.id === fromAccountId) next.ownAccountId = 'Choose a different account from the source.';
+      else if (ownAccount.accountId === fromAccountId) next.ownAccountId = 'Choose a different account from the source.';
     }
 
     // Rail eligibility validation
@@ -122,7 +122,7 @@ export default function TransfersPage() {
       customerId: user.customerId,
       fromAccountId,
       destinationType: destTab,
-      destinationId: destTab === 'OWN' ? ownAccountId : beneficiaryId,
+      destinationId: destTab === 'OWN' ? ownAccountId : beneficiary.beneficiaryAccountId,
       amount: amountNum,
       railId,
       note: note.trim() || undefined,
@@ -151,8 +151,8 @@ export default function TransfersPage() {
         });
       } else {
         result = await accountService.initiateTransfer({
-          debitAccountId: fromAccountId,
-          beneficiaryId,
+          sourceAccountId: fromAccountId,
+          destinationAccountId: beneficiary.beneficiaryAccountId,
           amount: amountNum,
           remarks: note.trim() || undefined,
           transferMode: railId,
@@ -305,7 +305,7 @@ export default function TransfersPage() {
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="text-ink-500">Charges</dt>
-              <dd className="tnum font-medium text-ink-900">{rail.charge ? formatINR(rail.charge) : 'Free'}</dd>
+              <dd className="tnum font-medium text-ink-900">{rail.fee ? formatINR(rail.fee) : 'Free'}</dd>
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="font-semibold text-ink-800">Total debit</dt>
@@ -433,7 +433,7 @@ export default function TransfersPage() {
                         {r.simulated && <Badge tone="warning">Simulation</Badge>}
                       </span>
                       <span className="tnum mt-1 block text-[13px] text-ink-500">
-                        {r.charge ? `Charge ${formatINR(r.charge)}` : 'No charge'} · Limit {formatINR(r.limit)} per transfer
+                        {r.fee ? `Charge ${formatINR(r.fee)}` : 'No charge'} · Limit {formatINR(r.limit)} per transfer
                       </span>
                       {!isEligible && (
                         <span className="mt-1 block text-xs text-ink-500 font-medium">
@@ -452,7 +452,7 @@ export default function TransfersPage() {
                 label="Amount"
                 required
                 error={errors.amount}
-                hint={fromAccount ? `Available balance ${formatINR(fromAccount.balance)}${rail.charge ? ` · ${rail.id} charge ${formatINR(rail.charge)}` : ''}` : undefined}
+                hint={fromAccount ? `Available balance ${formatINR(fromAccount.balance)}${rail.fee ? ` · ${rail.id} charge ${formatINR(rail.fee)}` : ''}` : undefined}
               >
                 <div className="relative">
                   <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-semibold text-ink-500" aria-hidden>
@@ -479,7 +479,7 @@ export default function TransfersPage() {
             {amountValid && !errors.amount && (
               <p className="tnum rounded-lg bg-porcelain-100 px-3.5 py-2.5 text-[13px] text-ink-700">
                 Total debit from your account: <span className="font-semibold text-midnight-950">{formatINR(totalDebit)}</span>
-                {rail.charge > 0 && <span> (amount {formatINR(amountNum)} + charge {formatINR(rail.charge)})</span>}
+                {rail.fee > 0 && <span> (amount {formatINR(amountNum)} + charge {formatINR(rail.fee)})</span>}
               </p>
             )}
 

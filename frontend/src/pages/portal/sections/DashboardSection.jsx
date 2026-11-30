@@ -30,7 +30,7 @@ const ACCOUNT_TYPE_LABELS = {
 
 function typeLabel(type) {
   if (!type) return 'Account';
-  return ACCOUNT_TYPE_LABELS[type] || String(type).charAt(0) + String(type).slice(1).toLowerCase();
+  return ACCOUNT_TYPE_LABELS[type] + " (" + String(type).charAt(0) + String(type).slice(1).toLowerCase() + ")" || String(type).charAt(0) + String(type).slice(1).toLowerCase();
 }
 
 function greeting() {
@@ -339,7 +339,7 @@ export default function DashboardPage() {
       // Current calendar month window
       const now = new Date();
       const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const inMonth = allTxns.filter(t => String(t.date).slice(0, 7) === currentYearMonth);
+      const inMonth = allTxns.filter(t => String(t.valueDate).slice(0, 7) === currentYearMonth);
       setMonthTxns(inMonth);
 
       if (profile?.kycCase) {
@@ -383,11 +383,12 @@ export default function DashboardPage() {
   const now = new Date();
   const currentMonthLabel = now.toLocaleString('en-IN', { month: 'long', year: 'numeric' });
   const monthCredits = monthTxns
-    .filter((t) => t.type === 'CREDIT')
+    .filter((t) => t.direction === 'CREDIT')
     .reduce((sum, t) => sum + Number(t.amount || 0), 0);
   const monthDebits = monthTxns
-    .filter((t) => t.type === 'DEBIT')
+    .filter((t) => t.direction === 'DEBIT')
     .reduce((sum, t) => sum + Number(t.amount || 0), 0);
+
 
   // Real deposits snapshot from holdings
   const totalHoldingsPrincipal = holdings.reduce(
@@ -412,12 +413,12 @@ export default function DashboardPage() {
   const hasObligations = Boolean(upcomingLoan || maturingDeposits.length > 0 || activeSips.length > 0);
 
   const filteredTxns = recentTxns.filter((t) => {
-    if (txnFilter === 'CREDIT' && t.type !== 'CREDIT') return false;
-    if (txnFilter === 'DEBIT' && t.type !== 'DEBIT') return false;
+    if (txnFilter === 'CREDIT' && t.direction !== 'CREDIT') return false;
+    if (txnFilter === 'DEBIT' && t.direction !== 'DEBIT') return false;
     if (txnSearch.trim()) {
       const q = txnSearch.toLowerCase();
       const descMatch = (t.description || '').toLowerCase().includes(q);
-      const refMatch = (t.reference || t.referenceNumber || '').toLowerCase().includes(q);
+      const refMatch = (t.referenceNumber || t.reference || '').toLowerCase().includes(q);
       const amtMatch = String(t.amount || '').includes(q);
       return descMatch || refMatch || amtMatch;
     }
@@ -584,7 +585,7 @@ export default function DashboardPage() {
               className="mt-6 flex items-center gap-3 border-t border-ink-100 pt-4 text-ink-800 transition-colors hover:text-bank-primary"
             >
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-ink-900">{typeLabel(primaryAccount.type)}</span>
+                <span className="block truncate text-sm font-semibold text-ink-900">{typeLabel(primaryAccount.accountType)}</span>
                 <span className="tnum block text-[13px] text-ink-500">{maskAccount(primaryAccount.accountNumber)}</span>
               </span>
               <span className="tnum text-sm font-bold text-bank-primary">{money(primaryAccount.balance)}</span>
@@ -727,7 +728,7 @@ export default function DashboardPage() {
           <Card className="divide-y divide-ink-100 overflow-hidden shadow-sm">
             {accounts.map((a) => (
               <Link
-                key={a.id}
+                key={a.accountId}
                 to={`/portal/accounts/${a.accountId}`}
                 className="flex items-center gap-3 px-4 py-4 transition-colors hover:bg-midnight-50/60 sm:px-5"
               >
@@ -735,7 +736,7 @@ export default function DashboardPage() {
                   <Wallet className="h-5 w-5" />
                 </div>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold text-ink-900">{typeLabel(a.type)}</span>
+                  <span className="block truncate text-sm font-semibold text-ink-900">{typeLabel(a.accountType)}</span>
                   <span className="tnum block text-[13px] text-ink-500">
                     {maskAccount(a.accountNumber)} {a.openedAt ? `· Opened ${formatDate(a.openedAt)}` : ''}
                   </span>
@@ -871,10 +872,10 @@ export default function DashboardPage() {
               </div>
             ) : (
               <div className="divide-y divide-ink-100">
-                {filteredTxns.map((t) => {
-                  const isCredit = t.type === 'CREDIT';
+                {filteredTxns.map((t, idx) => {
+                  const isCredit = t.direction === 'CREDIT';
                   return (
-                    <div key={t.id || `${t.accountId}-${t.reference}-${t.date}`} className="flex items-center gap-3 px-4 py-3.5 sm:px-5 hover:bg-midnight-50/40 transition-colors">
+                    <div key={idx || `${t.accountId}-${t.reference}-${t.valueDate}`} className="flex items-center gap-3 px-4 py-3.5 sm:px-5 hover:bg-midnight-50/40 transition-colors">
                       <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${isCredit ? 'bg-success-50 text-success-600' : 'bg-ink-100 text-ink-600'}`}>
                         {isCredit
                           ? <ArrowDownLeft className="h-4 w-4" aria-hidden />
@@ -883,7 +884,7 @@ export default function DashboardPage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold text-ink-900">{t.description}</span>
                         <span className="block text-[13px] text-ink-500">
-                          {formatDate(t.date)} · <span className="font-mono">{t.reference || 'TXN-SIM'}</span> · {typeLabel(t.account?.type)}
+                          {formatDate(t.valueDate)} · <span className="font-mono">{t.referenceNumber || 'TXN-SIM'}</span> · {typeLabel(t.account?.accountType)}
                         </span>
                       </span>
                       <div className="text-right">
@@ -919,10 +920,10 @@ export default function DashboardPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-ink-900">
-                        {productDisplayName(app) || app.productName || 'FinEdge Facility'}
+                        {productDisplayName(app) || app.productCode || 'FinEdge Facility'}
                       </p>
                       <p className="tnum mt-0.5 text-[13px] text-ink-500">
-                        {formatINR(app.amount)} · Submitted {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
+                        {showBalance ? formatINR(app.initialFundingAmount) : "•••••"} · Submitted {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
                       </p>
                     </div>
                     <StatusChip status={app.status} />

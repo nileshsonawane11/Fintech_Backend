@@ -57,7 +57,8 @@ public class TransferService {
                 request.sourceAccountId(), request.destinationAccountId(), request.amount(), request.currency(), customerSubject);
 
         // 1. Idempotency check
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+        boolean hasIdempotencyKey = idempotencyKey != null && !idempotencyKey.isBlank();
+        if (hasIdempotencyKey) {
             Optional<TransferResponse> cached = idempotencyService.checkIdempotency(
                     idempotencyKey, "TRANSFER", request, TransferResponse.class);
             if (cached.isPresent()) {
@@ -65,67 +66,74 @@ public class TransferService {
             }
         }
 
-        // 2. Validate amount
-        if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Transfer amount must be strictly positive");
+        try {
+            // 2. Validate amount
+            if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
+                throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Transfer amount must be strictly positive");
+            }
+
+            if (request.sourceAccountId().equalsIgnoreCase(request.destinationAccountId())) {
+                throw LedgerException.badRequest("INVALID_DESTINATION_ACCOUNT", "Source and destination accounts must be distinct");
+            }
+
+            // 3. Resolve source account & verify ownership via Account Service
+            AccountDetailsDto sourceAccount = accountServiceClient.validateAccountEligible(request.sourceAccountId(), request.currency());
+
+            if (customerSubject != null && !customerSubject.isBlank()) {
+                accountServiceClient.validateCustomerOwnership(request.sourceAccountId(), customerSubject);
+            }
+
+            // 4. Resolve destination account & verify eligibility via Account Service
+            AccountDetailsDto destAccount = accountServiceClient.validateAccountEligible(request.destinationAccountId(), request.currency());
+
+            // 5. Build double-entry posting:
+            // Debit: Source Account (reduces Customer liability)
+            // Credit: Destination Account (increases Customer liability)
+            String narrative = request.remarks() != null && !request.remarks().isBlank()
+                    ? request.remarks()
+                    : "Transfer to " + request.destinationAccountId();
+
+            List<PostingEntryItem> entries = List.of(
+                    new PostingEntryItem(request.sourceAccountId(), EntryType.DEBIT, request.amount(), narrative, request.reference()),
+                    new PostingEntryItem(request.destinationAccountId(), EntryType.CREDIT, request.amount(), narrative, request.reference())
+            );
+
+            LedgerPostingResponse postingResponse = postingEngine.post(
+                    TransactionType.TRANSFER,
+                    request.currency(),
+                    correlationId != null ? correlationId : UUID.randomUUID().toString(),
+                    narrative,
+                    request.reference(),
+                    idempotencyKey,
+                    customerSubject,
+                    "LEDGER-SERVICE",
+                    entries
+            );
+
+            TransferResponse transferResponse = new TransferResponse(
+                    postingResponse.transactionId(),
+                    postingResponse.status(),
+                    TransactionType.TRANSFER,
+                    request.amount(),
+                    request.currency(),
+                    request.sourceAccountId(),
+                    request.destinationAccountId(),
+                    request.reference() != null ? request.reference() : "REF-" + postingResponse.transactionId(),
+                    postingResponse.postedAt()
+            );
+
+            // Record idempotency success within the same transaction
+            if (hasIdempotencyKey) {
+                idempotencyService.recordSuccess(idempotencyKey, null, 201, transferResponse);
+            }
+
+            return transferResponse;
+        } catch (RuntimeException | Error ex) {
+            if (hasIdempotencyKey) {
+                idempotencyService.recordFailure(idempotencyKey);
+            }
+            throw ex;
         }
-
-        if (request.sourceAccountId().equalsIgnoreCase(request.destinationAccountId())) {
-            throw LedgerException.badRequest("INVALID_DESTINATION_ACCOUNT", "Source and destination accounts must be distinct");
-        }
-
-        // 3. Resolve source account & verify ownership via Account Service
-        AccountDetailsDto sourceAccount = accountServiceClient.validateAccountEligible(request.sourceAccountId(), request.currency());
-
-        if (customerSubject != null && !customerSubject.isBlank()) {
-            accountServiceClient.validateCustomerOwnership(request.sourceAccountId(), customerSubject);
-        }
-
-        // 4. Resolve destination account & verify eligibility via Account Service
-        AccountDetailsDto destAccount = accountServiceClient.validateAccountEligible(request.destinationAccountId(), request.currency());
-
-        // 5. Build double-entry posting:
-        // Debit: Source Account (reduces Customer liability)
-        // Credit: Destination Account (increases Customer liability)
-        String narrative = request.remarks() != null && !request.remarks().isBlank()
-                ? request.remarks()
-                : "Transfer to " + request.destinationAccountId();
-
-        List<PostingEntryItem> entries = List.of(
-                new PostingEntryItem(request.sourceAccountId(), EntryType.DEBIT, request.amount(), narrative, request.reference()),
-                new PostingEntryItem(request.destinationAccountId(), EntryType.CREDIT, request.amount(), narrative, request.reference())
-        );
-
-        LedgerPostingResponse postingResponse = postingEngine.post(
-                TransactionType.TRANSFER,
-                request.currency(),
-                correlationId != null ? correlationId : UUID.randomUUID().toString(),
-                narrative,
-                request.reference(),
-                idempotencyKey,
-                customerSubject,
-                "LEDGER-SERVICE",
-                entries
-        );
-
-        TransferResponse transferResponse = new TransferResponse(
-                postingResponse.transactionId(),
-                postingResponse.status(),
-                TransactionType.TRANSFER,
-                request.amount(),
-                request.currency(),
-                request.sourceAccountId(),
-                request.destinationAccountId(),
-                request.reference() != null ? request.reference() : "REF-" + postingResponse.transactionId(),
-                postingResponse.postedAt()
-        );
-
-        // Record idempotency success
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyService.recordSuccess(idempotencyKey, null, 201, transferResponse);
-        }
-
-        return transferResponse;
     }
 
     @Transactional(readOnly = true)

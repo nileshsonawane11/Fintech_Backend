@@ -46,77 +46,117 @@ public class IdempotencyService {
         }
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public <T> Optional<T> checkIdempotency(String idempotencyKey, String operation, Object requestPayload, Class<T> responseType) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return Optional.empty();
         }
 
         String requestHash = computeHash(requestPayload);
-        Optional<IdempotencyRecord> recordOpt = idempotencyRepository.findByIdempotencyKey(idempotencyKey);
+        Instant now = Instant.now();
+        Instant expiresAt = now.plusSeconds(86400);
 
-        if (recordOpt.isPresent()) {
-            IdempotencyRecord record = recordOpt.get();
+        int inserted = idempotencyRepository.insertIfAbsent(
+                UUID.randomUUID(),
+                idempotencyKey,
+                operation,
+                requestHash,
+                ProcessingStatus.PROCESSING.name(),
+                now,
+                expiresAt
+        );
 
-            if (!record.getRequestHash().equals(requestHash)) {
-                log.warn("Idempotency key {} reused with different payload", idempotencyKey);
-                throw LedgerException.idempotencyKeyReused("Idempotency key has already been used with a different request payload");
-            }
+        if (inserted == 1) {
+            return Optional.empty();
+        }
 
-            if (record.getProcessingStatus() == ProcessingStatus.PROCESSING) {
+        IdempotencyRecord record = idempotencyRepository.findByIdempotencyKey(idempotencyKey)
+                .orElseThrow(() -> new IllegalStateException("Idempotency record missing after conflict for key: " + idempotencyKey));
+
+        return handleExistingRecord(record, idempotencyKey, requestHash, expiresAt, responseType);
+    }
+
+    private <T> Optional<T> handleExistingRecord(IdempotencyRecord record,
+                                                 String idempotencyKey,
+                                                 String requestHash,
+                                                 Instant expiresAt,
+                                                 Class<T> responseType) {
+        if (!record.getRequestHash().equals(requestHash)) {
+            log.warn("Idempotency key {} reused with different payload", idempotencyKey);
+            throw LedgerException.idempotencyKeyReused("Idempotency key has already been used with a different request payload");
+        }
+
+        return switch (record.getProcessingStatus()) {
+            case PROCESSING -> {
                 log.warn("Concurrent request detected for idempotency key {}", idempotencyKey);
                 throw LedgerException.conflict("CONCURRENT_REQUEST", "A request with this idempotency key is currently in progress");
             }
-
-            if (record.getProcessingStatus() == ProcessingStatus.COMPLETED && record.getResponseBody() != null) {
+            case COMPLETED -> {
+                if (record.getResponseBody() == null || record.getResponseBody().isBlank()) {
+                    throw LedgerException.conflict("IDEMPOTENCY_RESPONSE_UNAVAILABLE",
+                            "Request has already completed, but the cached response is unavailable");
+                }
                 log.info("Returning cached response for idempotency key: {}", idempotencyKey);
                 try {
-                    return Optional.of(objectMapper.readValue(record.getResponseBody(), responseType));
+                    yield Optional.of(objectMapper.readValue(record.getResponseBody(), responseType));
                 } catch (Exception ex) {
-                    log.error("Failed to deserialize cached idempotency response: {}", ex.getMessage());
+                    log.error("Failed to deserialize cached idempotency response for key {}: {}", idempotencyKey, ex.getMessage());
+                    throw new IllegalStateException("Failed to deserialize cached idempotency response", ex);
                 }
             }
-        } else {
-            // Save initial in-progress record
-            IdempotencyRecord record = new IdempotencyRecord(
-                    UUID.randomUUID(),
-                    idempotencyKey,
-                    operation,
-                    requestHash,
-                    Instant.now().plusSeconds(86400)
-            );
-            idempotencyRepository.save(record);
-        }
-
-        return Optional.empty();
+            case FAILED -> {
+                int claimed = idempotencyRepository.claimFailedRecord(idempotencyKey, requestHash, expiresAt);
+                if (claimed == 1) {
+                    log.info("Reclaimed failed idempotency record for safe retry, key={}", idempotencyKey);
+                    yield Optional.empty();
+                }
+                IdempotencyRecord latest = idempotencyRepository.findByIdempotencyKey(idempotencyKey)
+                        .orElseThrow(() -> new IllegalStateException("Idempotency record missing during retry claim for key: " + idempotencyKey));
+                if (latest.getProcessingStatus() == ProcessingStatus.COMPLETED && latest.getResponseBody() != null) {
+                    try {
+                        yield Optional.of(objectMapper.readValue(latest.getResponseBody(), responseType));
+                    } catch (Exception ex) {
+                        throw new IllegalStateException("Failed to deserialize cached idempotency response", ex);
+                    }
+                }
+                throw LedgerException.conflict("CONCURRENT_REQUEST", "A retry for this idempotency key is currently in progress");
+            }
+        };
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED)
     public void recordSuccess(String idempotencyKey, UUID resourceId, int statusCode, Object responseBody) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return;
         }
 
         try {
-            Optional<IdempotencyRecord> recordOpt = idempotencyRepository.findByIdempotencyKey(idempotencyKey);
-            IdempotencyRecord record = recordOpt.orElseGet(() -> {
-                IdempotencyRecord r = new IdempotencyRecord();
-                r.setIdempotencyKey(idempotencyKey);
-                r.setOperation("UNKNOWN");
-                r.setRequestHash("N/A");
-                return r;
-            });
-
-            record.setResourceId(resourceId);
-            record.setResponseStatus(statusCode);
-            record.setProcessingStatus(ProcessingStatus.COMPLETED);
-            if (responseBody != null) {
-                record.setResponseBody(objectMapper.writeValueAsString(responseBody));
+            String serializedBody = responseBody != null ? objectMapper.writeValueAsString(responseBody) : null;
+            int updated = idempotencyRepository.markCompleted(idempotencyKey, resourceId, statusCode, serializedBody);
+            if (updated == 0) {
+                log.warn("No idempotency record found to mark COMPLETED for key: {}", idempotencyKey);
+            } else {
+                log.info("Idempotency record completed for key: {}", idempotencyKey);
             }
-            idempotencyRepository.save(record);
-            log.info("Idempotency record completed for key: {}", idempotencyKey);
         } catch (Exception ex) {
             log.error("Failed to record idempotency success for key {}: {}", idempotencyKey, ex.getMessage());
+            throw new IllegalStateException("Failed to persist idempotency completion state", ex);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordFailure(String idempotencyKey) {
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            return;
+        }
+
+        try {
+            int updated = idempotencyRepository.markFailed(idempotencyKey);
+            if (updated > 0) {
+                log.info("Idempotency record marked FAILED for key: {}", idempotencyKey);
+            }
+        } catch (Exception ex) {
+            log.error("Failed to mark idempotency record FAILED for key {}: {}", idempotencyKey, ex.getMessage());
         }
     }
 }
