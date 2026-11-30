@@ -29,8 +29,12 @@ public record AccountResponse(
             AccountStatus status,
             String currency,
             Instant openedAt,
-            BigDecimal balance) {
+            BigDecimal balance,
+            UUID branchId,
+            String branchName,
+            String branch,
+            String ifsc) {
         this(accountId, accountNumber, accountType, productCode, status, currency, openedAt,
-                balance, null, null, null, null, null);
+                balance, branchId, branchName, branch, null, ifsc);
     }
 }

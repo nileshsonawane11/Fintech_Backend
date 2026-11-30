@@ -345,7 +345,7 @@ export default function SupportPage() {
               <Select value={txnRef} onChange={(e) => setTxnRef(e.target.value)}>
                 <option value="">No specific transaction</option>
                 {accountGroups.map((g) => (
-                  <optgroup key={g.account.id} label={`${g.account.productName || g.account.type} (ending in ${String(g.account.accountNumber || '').slice(-4)})`}>
+                  <optgroup key={g.account.accountId} label={`${g.account.productName || g.account.type} (ending in ${String(g.account.accountNumber || '').slice(-4)})`}>
                     {g.transactions.map((t) => (
                       <option key={t.id} value={t.reference || t.id}>
                         {formatDate(t.date)} · {t.description} · {formatINR(t.amount)} · {t.reference || t.id}

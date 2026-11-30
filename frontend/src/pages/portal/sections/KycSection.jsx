@@ -324,8 +324,11 @@ export default function KycPage() {
     }
   }
 
-  const addressText = customer.address
-    ? [customer.address.line1, customer.address.line2, customer.address.city, customer.address.state, customer.address.pin].filter(Boolean).join(', ')
+  const cutomerAddressesCount = customer?.customerAddress.length;
+  const customerRecentAddress = customer?.customerAddress[cutomerAddressesCount-1];
+
+  const addressText = customerRecentAddress
+      ? [customerRecentAddress.addressLine1, customerRecentAddress.addressLine2, customerRecentAddress.city, customerRecentAddress.state, customerRecentAddress.postalCode].filter(Boolean).join(', ')
     : '';
 
   return (
@@ -378,8 +381,8 @@ export default function KycPage() {
           <dl>
             <Row label="Full name">{customer.fullName || '—'}</Row>
             <Row label="PAN">{maskPan(customer.pan)}</Row>
-            <Row label="Date of birth">{customer.dob ? formatDate(customer.dob) : '—'}</Row>
-            <Row label="Mobile">{customer.mobile || '—'}</Row>
+            <Row label="Date of birth">{customer.dateOfBirth ? formatDate(customer.dateOfBirth) : '—'}</Row>
+            <Row label="Mobile">{customer.mobileNumber || '—'}</Row>
             <Row label="Email">{customer.email || '—'}</Row>
             <Row label="Address">{addressText || '—'}</Row>
             <Row label="Occupation">{customer.occupation || '—'}</Row>

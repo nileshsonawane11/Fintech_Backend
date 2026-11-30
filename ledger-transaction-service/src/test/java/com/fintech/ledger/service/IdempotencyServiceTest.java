@@ -52,13 +52,19 @@ class IdempotencyServiceTest {
     @Test
     @DisplayName("Idempotency Test: New key creates PROCESSING record and returns empty")
     void checkIdempotency_whenNewKey_shouldCreateRecordAndReturnEmpty() {
-        when(idempotencyRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.empty());
+        when(idempotencyRepository.insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class)))
+                .thenReturn(1);
 
         Optional<TransferResponse> result = idempotencyService.checkIdempotency(
                 "key-1", "TRANSFER", requestPayload, TransferResponse.class);
 
         assertTrue(result.isEmpty());
-        verify(idempotencyRepository).save(any(IdempotencyRecord.class));
+        verify(idempotencyRepository).insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class));
+        verify(idempotencyRepository, never()).findByIdempotencyKey(any());
     }
 
     @Test
@@ -72,6 +78,10 @@ class IdempotencyServiceTest {
         record.setResponseStatus(201);
         record.setResponseBody(objectMapper.writeValueAsString(cachedResponse));
 
+        when(idempotencyRepository.insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class)))
+                .thenReturn(0);
         when(idempotencyRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.of(record));
 
         Optional<TransferResponse> result = idempotencyService.checkIdempotency(
@@ -86,6 +96,10 @@ class IdempotencyServiceTest {
     void checkIdempotency_whenKeyReusedWithDifferentPayload_shouldThrowConflict() {
         IdempotencyRecord record = new IdempotencyRecord(UUID.randomUUID(), "key-1", "TRANSFER", "different-hash-1234", Instant.now().plusSeconds(3600));
 
+        when(idempotencyRepository.insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class)))
+                .thenReturn(0);
         when(idempotencyRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.of(record));
 
         LedgerException ex = assertThrows(LedgerException.class, () ->
@@ -100,11 +114,35 @@ class IdempotencyServiceTest {
         IdempotencyRecord record = new IdempotencyRecord(UUID.randomUUID(), "key-1", "TRANSFER", computedHash, Instant.now().plusSeconds(3600));
         record.setProcessingStatus(ProcessingStatus.PROCESSING);
 
+        when(idempotencyRepository.insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class)))
+                .thenReturn(0);
         when(idempotencyRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.of(record));
 
         LedgerException ex = assertThrows(LedgerException.class, () ->
                 idempotencyService.checkIdempotency("key-1", "TRANSFER", requestPayload, TransferResponse.class));
 
         assertEquals("CONCURRENT_REQUEST", ex.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("Idempotency Test: Failed record with matching payload is reclaimed for safe retry")
+    void checkIdempotency_whenFailedWithSamePayload_shouldClaimAndReturnEmpty() {
+        IdempotencyRecord record = new IdempotencyRecord(UUID.randomUUID(), "key-1", "TRANSFER", computedHash, Instant.now().plusSeconds(3600));
+        record.setProcessingStatus(ProcessingStatus.FAILED);
+
+        when(idempotencyRepository.insertIfAbsent(
+                any(UUID.class), eq("key-1"), eq("TRANSFER"), eq(computedHash),
+                eq(ProcessingStatus.PROCESSING.name()), any(Instant.class), any(Instant.class)))
+                .thenReturn(0);
+        when(idempotencyRepository.findByIdempotencyKey("key-1")).thenReturn(Optional.of(record));
+        when(idempotencyRepository.claimFailedRecord(eq("key-1"), eq(computedHash), any(Instant.class))).thenReturn(1);
+
+        Optional<TransferResponse> result = idempotencyService.checkIdempotency(
+                "key-1", "TRANSFER", requestPayload, TransferResponse.class);
+
+        assertTrue(result.isEmpty());
+        verify(idempotencyRepository).claimFailedRecord(eq("key-1"), eq(computedHash), any(Instant.class));
     }
 }

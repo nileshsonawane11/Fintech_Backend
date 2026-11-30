@@ -78,9 +78,45 @@ export default function AccountDetailPage({ accountId }) {
   const loadTransactions = useCallback(() => {
     let alive = true;
     setTxnError('');
-    accountService.getTransactions(id, { from: from || undefined, to: to || undefined })
-      .then((res) => { const rows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setTransactions(rows); })
-      .catch((e) => { if (alive) { setTxnError(e.message || 'We could not load transactions.'); setTransactions([]); } });
+
+    accountService.getTransactions(id, {
+      from: from || undefined,
+      to: to || undefined,
+    })
+        .then((res) => {
+          const rows = Array.isArray(res)
+              ? res
+              : Array.isArray(res?.data)
+                  ? res.data
+                  : Array.isArray(res?.content)
+                      ? res.content
+                      : [];
+
+          let balance = 0;
+
+          const calculatedRows = [...rows]
+              .sort((a, b) => new Date(a.valueDate) - new Date(b.valueDate))
+              .map((t) => {
+                const amount = Number(t.amount || 0);
+
+                balance += t.direction === 'CREDIT'
+                    ? amount
+                    : t.direction === 'DEBIT'
+                        ? -amount
+                        : 0;
+
+                return { ...t, runningBalance: balance };
+              });
+
+          if (alive) setTransactions(calculatedRows);
+        })
+        .catch((e) => {
+          if (alive) {
+            setTxnError(e.message || 'We could not load transactions.');
+            setTransactions([]);
+          }
+        });
+
     return () => { alive = false; };
   }, [id, from, to]);
 
@@ -162,7 +198,7 @@ export default function AccountDetailPage({ accountId }) {
   const totalAllAccounts = (allAccounts || []).reduce((sum, a) => sum + Number(a.balance || 0), 0);
 
   const columns = [
-    { key: 'date', label: 'Date', render: (t) => <span className="whitespace-nowrap">{formatDate(t.date)}</span> },
+    { key: 'valueDate', label: 'Date', render: (t) => <span className="whitespace-nowrap">{formatDate(t.valueDate)}</span> },
     {
       key: 'description',
       label: 'Description',
@@ -173,10 +209,10 @@ export default function AccountDetailPage({ accountId }) {
         </span>
       ),
     },
-    { key: 'reference', label: 'Reference', render: (t) => <span className="tnum text-[13px] text-ink-600">{t.reference || '—'}</span> },
-    { key: 'debit', label: 'Debit', align: 'right', render: (t) => (t.type === 'DEBIT' ? <span className="tnum">{formatINR(t.amount)}</span> : <span className="text-ink-300">—</span>) },
-    { key: 'credit', label: 'Credit', align: 'right', render: (t) => (t.type === 'CREDIT' ? <span className="tnum text-success-600">{formatINR(t.amount)}</span> : <span className="text-ink-300">—</span>) },
-    { key: 'balance', label: 'Balance', align: 'right', render: (t) => <span className="tnum font-medium">{t.balance != null ? formatINR(t.balance) : '—'}</span> },
+    { key: 'referenceNumber', label: 'Reference', render: (t) => <span className="tnum text-[13px] text-ink-600">{t.referenceNumber || '—'}</span> },
+    { key: 'debit', label: 'Debit', align: 'right', render: (t) => (t.direction === 'DEBIT' ? <span className="tnum">{t.direction === "DEBIT" ? formatINR(t.amount) : '0'}</span> : <span className="text-ink-300">—</span>) },
+    { key: 'credit', label: 'Credit', align: 'right', render: (t) => (t.direction === 'CREDIT' ? <span className="tnum text-success-600">{t.direction === "CREDIT" ? formatINR(t.amount) : '0'}</span> : <span className="text-ink-300">—</span>) },
+    { key: 'balance', label: 'Balance', align: 'right', render: (t) => <span className="tnum font-medium">{t.runningBalance != null ? formatINR(t.runningBalance) : '—'}</span> },
   ];
 
   return (
@@ -207,7 +243,7 @@ export default function AccountDetailPage({ accountId }) {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">{accountLabel(account)}</p>
-            <h1 className="tnum mt-1 font-sans text-2xl font-semibold text-midnight-950">{maskAccount(account.accountNumber)}</h1>
+            <h1 className="tnum mt-1 font-sans text-2xl font-semibold text-midnight-950">{account.accountNumber}</h1>
             <p className="tnum mt-1 text-[13px] text-ink-500">
               Account {account.accountNumber || '—'}{account.ifsc ? ` · IFSC ${account.ifsc}` : ''}{account.branch ? ` · ${account.branch}` : ''}
             </p>

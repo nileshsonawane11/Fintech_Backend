@@ -52,7 +52,8 @@ public class WithdrawalService {
                 request.accountId(), request.amount(), request.currency(), request.withdrawalMethod(), customerSubject);
 
         // 1. Idempotency check
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+        boolean hasIdempotencyKey = idempotencyKey != null && !idempotencyKey.isBlank();
+        if (hasIdempotencyKey) {
             Optional<WithdrawalResponse> cached = idempotencyService.checkIdempotency(
                     idempotencyKey, "WITHDRAWAL", request, WithdrawalResponse.class);
             if (cached.isPresent()) {
@@ -60,68 +61,75 @@ public class WithdrawalService {
             }
         }
 
-        // 2. Validate amount
-        if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Withdrawal amount must be strictly positive");
+        try {
+            // 2. Validate amount
+            if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
+                throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Withdrawal amount must be strictly positive");
+            }
+
+            // 3. Resolve customer account & verify ownership through Account Service
+            AccountDetailsDto account = accountServiceClient.validateAccountEligible(request.accountId(), request.currency());
+
+            if (customerSubject != null && !customerSubject.isBlank()) {
+                accountServiceClient.validateCustomerOwnership(request.accountId(), customerSubject);
+            }
+
+            // 4. Double-entry posting:
+            // Debit: Customer Account (reduces Customer liability)
+            // Credit: Bank Cash / Settlement
+            String targetBankAccountId = (request.withdrawalMethod() == WithdrawalMethod.ATM || request.withdrawalMethod() == WithdrawalMethod.CASH)
+                    ? "LA-BANK-CASH-" + request.currency()
+                    : "LA-BANK-SETTLEMENT-" + request.currency();
+
+            String narrative = request.remarks() != null && !request.remarks().isBlank()
+                    ? request.remarks()
+                    : "Withdrawal via " + request.withdrawalMethod();
+
+            String referenceNumber = "WDL-" + System.currentTimeMillis();
+
+            List<PostingEntryItem> entries = List.of(
+                    new PostingEntryItem(request.accountId(), EntryType.DEBIT, request.amount(), narrative, referenceNumber),
+                    new PostingEntryItem(targetBankAccountId, EntryType.CREDIT, request.amount(), narrative, referenceNumber)
+            );
+
+            TransactionType txType = (request.withdrawalMethod() == WithdrawalMethod.ATM || request.withdrawalMethod() == WithdrawalMethod.CASH)
+                    ? TransactionType.CASH_WITHDRAWAL : TransactionType.WITHDRAWAL;
+
+            LedgerPostingResponse postingResponse = postingEngine.post(
+                    txType,
+                    request.currency(),
+                    correlationId != null ? correlationId : UUID.randomUUID().toString(),
+                    narrative,
+                    referenceNumber,
+                    idempotencyKey,
+                    customerSubject,
+                    "LEDGER-SERVICE",
+                    entries
+            );
+
+            WithdrawalResponse response = new WithdrawalResponse(
+                    postingResponse.transactionId(),
+                    request.accountId(),
+                    request.amount(),
+                    request.currency(),
+                    request.withdrawalMethod(),
+                    referenceNumber,
+                    TransactionStatus.SUCCESS,
+                    postingResponse.postedAt(),
+                    postingResponse.postedAt()
+            );
+
+            if (hasIdempotencyKey) {
+                idempotencyService.recordSuccess(idempotencyKey, null, 201, response);
+            }
+
+            return response;
+        } catch (RuntimeException | Error ex) {
+            if (hasIdempotencyKey) {
+                idempotencyService.recordFailure(idempotencyKey);
+            }
+            throw ex;
         }
-
-        // 3. Resolve customer account & verify ownership through Account Service
-        AccountDetailsDto account = accountServiceClient.validateAccountEligible(request.accountId(), request.currency());
-
-        if (customerSubject != null && !customerSubject.isBlank()) {
-            accountServiceClient.validateCustomerOwnership(request.accountId(), customerSubject);
-        }
-
-        // 4. Double-entry posting:
-        // Debit: Customer Account (reduces Customer liability)
-        // Credit: Bank Cash / Settlement
-        String targetBankAccountId = (request.withdrawalMethod() == WithdrawalMethod.ATM || request.withdrawalMethod() == WithdrawalMethod.CASH)
-                ? "LA-BANK-CASH-" + request.currency()
-                : "LA-BANK-SETTLEMENT-" + request.currency();
-
-        String narrative = request.remarks() != null && !request.remarks().isBlank()
-                ? request.remarks()
-                : "Withdrawal via " + request.withdrawalMethod();
-
-        String referenceNumber = "WDL-" + System.currentTimeMillis();
-
-        List<PostingEntryItem> entries = List.of(
-                new PostingEntryItem(request.accountId(), EntryType.DEBIT, request.amount(), narrative, referenceNumber),
-                new PostingEntryItem(targetBankAccountId, EntryType.CREDIT, request.amount(), narrative, referenceNumber)
-        );
-
-        TransactionType txType = (request.withdrawalMethod() == WithdrawalMethod.ATM || request.withdrawalMethod() == WithdrawalMethod.CASH)
-                ? TransactionType.CASH_WITHDRAWAL : TransactionType.WITHDRAWAL;
-
-        LedgerPostingResponse postingResponse = postingEngine.post(
-                txType,
-                request.currency(),
-                correlationId != null ? correlationId : UUID.randomUUID().toString(),
-                narrative,
-                referenceNumber,
-                idempotencyKey,
-                customerSubject,
-                "LEDGER-SERVICE",
-                entries
-        );
-
-        WithdrawalResponse response = new WithdrawalResponse(
-                postingResponse.transactionId(),
-                request.accountId(),
-                request.amount(),
-                request.currency(),
-                request.withdrawalMethod(),
-                referenceNumber,
-                TransactionStatus.SUCCESS,
-                postingResponse.postedAt(),
-                postingResponse.postedAt()
-        );
-
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyService.recordSuccess(idempotencyKey, null, 201, response);
-        }
-
-        return response;
     }
 
     @Transactional(readOnly = true)

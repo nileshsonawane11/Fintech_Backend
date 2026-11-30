@@ -53,7 +53,7 @@ public class AccountService {
                     BalanceResponse balance = ledgerServiceClient
                             .getAccountBalance(acc.accountId());
 
-                    System.out.println();
+                    Branch branchResponse = branchRepository.findById(acc.branchId()).get();
 
                     return new AccountResponse(
                             acc.accountId(),
@@ -63,7 +63,11 @@ public class AccountService {
                             acc.status(),
                             acc.currency(),
                             acc.openedAt(),
-                            balance.availableBalance()
+                            balance.availableBalance(),
+                            branchResponse.getId(),
+                            branchResponse.getBranchName(),
+                            branchResponse.getBranchCode(),
+                            branchResponse.getIfscCode()
                     );
                 })
                 .toList();
@@ -91,7 +95,7 @@ public class AccountService {
 
         return new AccountDetailResponse(
                 account.getAccountId(),
-                SecurityUtils.maskAccountNumber(account.getAccountNumber()),
+                account.getAccountNumber(),
                 account.getAccountType(),
                 account.getProductCode(),
                 account.getAccountStatus(),
@@ -144,7 +148,7 @@ public class AccountService {
 
         return new AccountResponse(
                 account.getAccountId(),
-                SecurityUtils.maskAccountNumber(account.getAccountNumber()),
+                account.getAccountNumber(),
                 account.getAccountType(),
                 account.getProductCode(),
                 account.getAccountStatus(),

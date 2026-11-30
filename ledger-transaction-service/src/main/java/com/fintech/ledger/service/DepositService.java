@@ -53,7 +53,8 @@ public class DepositService {
                 request.accountId(), request.amount(), request.currency(), request.depositMethod(), customerSubject);
 
         // 1. Idempotency check
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
+        boolean hasIdempotencyKey = idempotencyKey != null && !idempotencyKey.isBlank();
+        if (hasIdempotencyKey) {
             Optional<DepositResponse> cached = idempotencyService.checkIdempotency(
                     idempotencyKey, "DEPOSIT", request, DepositResponse.class);
             if (cached.isPresent()) {
@@ -61,102 +62,109 @@ public class DepositService {
             }
         }
 
-        // 2. Validate amount
-        if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
-            throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Deposit amount must be strictly positive");
-        }
+        try {
+            // 2. Validate amount
+            if (request.amount() == null || request.amount().compareTo(BigDecimal.ZERO) <= 0) {
+                throw LedgerException.badRequest("INVALID_TRANSACTION_AMOUNT", "Deposit amount must be strictly positive");
+            }
 
-        // 3. Resolve customer account & validate eligibility through Account Service
-        AccountDetailsDto account = accountServiceClient.validateAccountEligible(request.accountId(), request.currency());
+            // 3. Resolve customer account & validate eligibility through Account Service
+            AccountDetailsDto account = accountServiceClient.validateAccountEligible(request.accountId(), request.currency());
 
-        // Validate customer ownership if customer subject provided
-        if (customerSubject != null && !customerSubject.isBlank()) {
-            accountServiceClient.validateCustomerOwnership(request.accountId(), customerSubject);
-        }
+            // Validate customer ownership if customer subject provided
+            if (customerSubject != null && !customerSubject.isBlank()) {
+                accountServiceClient.validateCustomerOwnership(request.accountId(), customerSubject);
+            }
 
-        // 4. Cash and Cheque require authorized operational processing
-        boolean requiresOpsVerification = (request.depositMethod() == DepositMethod.CASH || request.depositMethod() == DepositMethod.CHEQUE);
+            // 4. Cash and Cheque require authorized operational processing
+            boolean requiresOpsVerification = (request.depositMethod() == DepositMethod.CASH || request.depositMethod() == DepositMethod.CHEQUE);
 
-        if (requiresOpsVerification) {
-            String publicTxId = "TXN-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
-            LedgerTransaction tx = new LedgerTransaction();
-            tx.setTransactionId(publicTxId);
-            tx.setTransactionType(request.depositMethod() == DepositMethod.CASH ? TransactionType.CASH_DEPOSIT : TransactionType.DEPOSIT);
-            tx.setTransactionStatus(TransactionStatus.PENDING);
-            tx.setReferenceNumber(request.referenceNumber() != null ? request.referenceNumber() : "DEP-" + System.currentTimeMillis());
-            tx.setIdempotencyKey(idempotencyKey);
-            tx.setCorrelationId(correlationId);
-            tx.setCurrency(request.currency());
-            tx.setTotalDebit(request.amount());
-            tx.setTotalCredit(request.amount());
-            tx.setNarrative("Pending deposit verification: " + request.depositMethod());
-            tx.setInitiatedBy(customerSubject != null ? customerSubject : "CUSTOMER");
-            tx.setSourceService("LEDGER-SERVICE");
-            tx.setValueDate(LocalDate.now());
-            tx.setInitiatedAt(Instant.now());
-            tx = transactionRepository.save(tx);
+            if (requiresOpsVerification) {
+                String publicTxId = "TXN-" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
+                LedgerTransaction tx = new LedgerTransaction();
+                tx.setTransactionId(publicTxId);
+                tx.setTransactionType(request.depositMethod() == DepositMethod.CASH ? TransactionType.CASH_DEPOSIT : TransactionType.DEPOSIT);
+                tx.setTransactionStatus(TransactionStatus.PENDING);
+                tx.setReferenceNumber(request.referenceNumber() != null ? request.referenceNumber() : "DEP-" + System.currentTimeMillis());
+                tx.setIdempotencyKey(idempotencyKey);
+                tx.setCorrelationId(correlationId);
+                tx.setCurrency(request.currency());
+                tx.setTotalDebit(request.amount());
+                tx.setTotalCredit(request.amount());
+                tx.setNarrative("Pending deposit verification: " + request.depositMethod());
+                tx.setInitiatedBy(customerSubject != null ? customerSubject : "CUSTOMER");
+                tx.setSourceService("LEDGER-SERVICE");
+                tx.setValueDate(LocalDate.now());
+                tx.setInitiatedAt(Instant.now());
+                tx = transactionRepository.save(tx);
+
+                DepositResponse response = new DepositResponse(
+                        tx.getTransactionId(),
+                        request.accountId(),
+                        request.amount(),
+                        request.currency(),
+                        request.depositMethod(),
+                        tx.getReferenceNumber(),
+                        TransactionStatus.PENDING,
+                        tx.getCreatedAt(),
+                        null
+                );
+
+                if (hasIdempotencyKey) {
+                    idempotencyService.recordSuccess(idempotencyKey, tx.getId(), 202, response);
+                }
+                return response;
+            }
+
+            // Direct bank transfer / initial funding posting:
+            // Debit: LA-BANK-SETTLEMENT-INR
+            // Credit: Customer Account (request.accountId)
+            String bankSettlementAccountId = "LA-BANK-SETTLEMENT-" + request.currency();
+            String narrative = "Deposit via " + request.depositMethod() + " (" + (request.referenceNumber() != null ? request.referenceNumber() : "") + ")";
+
+            List<PostingEntryItem> entries = List.of(
+                    new PostingEntryItem(bankSettlementAccountId, EntryType.DEBIT, request.amount(), narrative, request.referenceNumber()),
+                    new PostingEntryItem(request.accountId(), EntryType.CREDIT, request.amount(), narrative, request.referenceNumber())
+            );
+
+            TransactionType txType = request.depositMethod() == DepositMethod.INITIAL_FUNDING
+                    ? TransactionType.INITIAL_FUNDING : TransactionType.DEPOSIT;
+
+            LedgerPostingResponse postingResponse = postingEngine.post(
+                    txType,
+                    request.currency(),
+                    correlationId != null ? correlationId : UUID.randomUUID().toString(),
+                    narrative,
+                    request.referenceNumber(),
+                    idempotencyKey,
+                    customerSubject,
+                    "LEDGER-SERVICE",
+                    entries
+            );
 
             DepositResponse response = new DepositResponse(
-                    tx.getTransactionId(),
+                    postingResponse.transactionId(),
                     request.accountId(),
                     request.amount(),
                     request.currency(),
                     request.depositMethod(),
-                    tx.getReferenceNumber(),
-                    TransactionStatus.PENDING,
-                    tx.getCreatedAt(),
-                    null
+                    request.referenceNumber(),
+                    TransactionStatus.SUCCESS,
+                    postingResponse.postedAt(),
+                    postingResponse.postedAt()
             );
 
-            if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-                idempotencyService.recordSuccess(idempotencyKey, tx.getId(), 202, response);
+            if (hasIdempotencyKey) {
+                idempotencyService.recordSuccess(idempotencyKey, null, 201, response);
             }
+
             return response;
+        } catch (RuntimeException | Error ex) {
+            if (hasIdempotencyKey) {
+                idempotencyService.recordFailure(idempotencyKey);
+            }
+            throw ex;
         }
-
-        // Direct bank transfer / initial funding posting:
-        // Debit: LA-BANK-SETTLEMENT-INR
-        // Credit: Customer Account (request.accountId)
-        String bankSettlementAccountId = "LA-BANK-SETTLEMENT-" + request.currency();
-        String narrative = "Deposit via " + request.depositMethod() + " (" + (request.referenceNumber() != null ? request.referenceNumber() : "") + ")";
-
-        List<PostingEntryItem> entries = List.of(
-                new PostingEntryItem(bankSettlementAccountId, EntryType.DEBIT, request.amount(), narrative, request.referenceNumber()),
-                new PostingEntryItem(request.accountId(), EntryType.CREDIT, request.amount(), narrative, request.referenceNumber())
-        );
-
-        TransactionType txType = request.depositMethod() == DepositMethod.INITIAL_FUNDING
-                ? TransactionType.INITIAL_FUNDING : TransactionType.DEPOSIT;
-
-        LedgerPostingResponse postingResponse = postingEngine.post(
-                txType,
-                request.currency(),
-                correlationId != null ? correlationId : UUID.randomUUID().toString(),
-                narrative,
-                request.referenceNumber(),
-                idempotencyKey,
-                customerSubject,
-                "LEDGER-SERVICE",
-                entries
-        );
-
-        DepositResponse response = new DepositResponse(
-                postingResponse.transactionId(),
-                request.accountId(),
-                request.amount(),
-                request.currency(),
-                request.depositMethod(),
-                request.referenceNumber(),
-                TransactionStatus.SUCCESS,
-                postingResponse.postedAt(),
-                postingResponse.postedAt()
-        );
-
-        if (idempotencyKey != null && !idempotencyKey.isBlank()) {
-            idempotencyService.recordSuccess(idempotencyKey, null, 201, response);
-        }
-
-        return response;
     }
 
     @Transactional(readOnly = true)
