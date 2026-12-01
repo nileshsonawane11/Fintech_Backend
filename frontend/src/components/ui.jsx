@@ -359,24 +359,24 @@ export function Stepper({ steps, horizontalOnMobile = false }) {
         <li key={step.id || step.label || i} className="relative flex flex-1 gap-3 pb-5 last:pb-0 sm:flex-col sm:gap-0 sm:pb-0">
           {i < steps.length - 1 && (
             <>
-              <span className={`absolute left-3.5 top-7 h-[calc(100%-24px)] w-0.5 sm:hidden ${step.state === 'done' ? 'bg-bank-primary' : 'bg-line'}`} aria-hidden />
-              <span className={`absolute left-7 top-3.5 hidden h-0.5 w-[calc(100%-28px)] sm:block ${step.state === 'done' ? 'bg-bank-primary' : 'bg-line'}`} aria-hidden />
+              <span className={`absolute left-3.5 top-7 h-[calc(100%-24px)] w-0.5 sm:hidden ${step.state === 'done' ? 'bg-bank-primary' : 'bg-green-700'}`} aria-hidden />
+              <span className={`absolute left-7 top-3.5 hidden h-0.5 w-[calc(100%-28px)] sm:block ${step.state === 'done' ? 'bg-bank-primary' : 'bg-green-700'}`} aria-hidden />
             </>
           )}
           <span
             className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold ${
               step.state === 'done'
-                ? 'border-bank-primary bg-bank-primary text-white'
+                ? 'border-bank-primary bg-bank-primary text-green-700'
                 : step.state === 'current'
                   ? 'border-bank-primary bg-bank-primary-light text-bank-primary ring-2 ring-bank-primary-border'
-                  : 'border-line bg-white text-ink-400'
+                  : 'border-line bg-green-700 text-white'
             }`}
             aria-current={step.state === 'current' ? 'step' : undefined}
           >
             {step.state === 'done' ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : i + 1}
           </span>
           <span className="sm:mt-2 sm:pr-3">
-            <span className={`block text-[13px] font-semibold ${step.state === 'upcoming' ? 'text-ink-400' : 'text-ink-800'}`}>{step.label}</span>
+            <span className={`block text-[13px] font-semibold ${step.state === 'upcoming' ? 'text-ink-400' : 'text-green-700'}`}>{step.label? step.label : step.newStatus.charAt(0) + step.newStatus.slice(1).toLowerCase()}</span>
             {step.date && <span className="block text-xs text-ink-500">{step.date}</span>}
           </span>
         </li>

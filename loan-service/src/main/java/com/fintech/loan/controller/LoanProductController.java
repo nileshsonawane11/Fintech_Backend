@@ -1,6 +1,7 @@
 package com.fintech.loan.controller;
 
 import com.fintech.loan.dto.response.DynamicOfferResponses.DynamicOfferResponse;
+import com.fintech.loan.dto.response.LoanProductDetailListResponse;
 import com.fintech.loan.dto.response.LoanProductListResponse;
 import com.fintech.loan.dto.response.LoanProductResponses.*;
 import com.fintech.loan.service.LoanProductService;
@@ -24,10 +25,11 @@ public class LoanProductController {
 
     @GetMapping
     @Operation(summary = "List Active Loan Products", description = "List all active loan products, optionally filtered by loan category/type")
-    public ResponseEntity<LoanProductListResponse> listProducts(
+    public ResponseEntity<LoanProductDetailListResponse> listProducts(
             @RequestParam(required = false) String loanType) {
         return ResponseEntity.ok(loanProductService.getProducts(loanType));
     }
+
 
     @GetMapping("/{productCode}")
     @Operation(summary = "Get Loan Product Details", description = "Retrieve full active loan product details by product code")
