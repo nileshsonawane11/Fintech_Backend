@@ -27,6 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -43,8 +44,17 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:fintech_ledger;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
-@ActiveProfiles("test")
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:fintech_ledger;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+        "spring.datasource.driver-class-name=org.h2.Driver",
+        "spring.datasource.username=sa",
+        "spring.datasource.password=",
+        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "spring.flyway.enabled=false",
+        "eureka.client.enabled=false",
+        "eureka.client.register-with-eureka=false",
+        "eureka.client.fetch-registry=false"
+})
 class TransferIdempotencyIntegrationTest {
 
     private static final String SRC_ACCOUNT = "ACC-SRC-1001";
@@ -69,7 +79,7 @@ class TransferIdempotencyIntegrationTest {
     @Autowired
     private LedgerBalanceSnapshotRepository snapshotRepository;
 
-    @Autowired
+    @MockitoSpyBean
     private OutboxEventRepository outboxEventRepository;
 
     @MockitoBean
@@ -262,9 +272,11 @@ class TransferIdempotencyIntegrationTest {
                 SRC_ACCOUNT, DST_ACCOUNT, new BigDecimal("1200.00"), "INR", "Retryable", "REF-007");
 
         // Simulate transient Account Service failure on first attempt
-        when(accountServiceClient.getActiveHoldAmount(SRC_ACCOUNT))
+        AccountDetailsDto dstDto = new AccountDetailsDto(
+                DST_ACCOUNT, "XXXX2002", "CUST-2", "other-subject", "SAVINGS", "SAVINGS", "INR", "ACTIVE", Instant.now());
+        when(accountServiceClient.validateAccountEligible(DST_ACCOUNT, "INR"))
                 .thenThrow(LedgerException.serviceUnavailable("Account Service temporary timeout"))
-                .thenReturn(BigDecimal.ZERO);
+                .thenReturn(dstDto);
 
         LedgerException firstEx = assertThrows(LedgerException.class, () ->
                 transferService.initiateTransfer(request, CUSTOMER_SUBJECT, key, "corr-1"));
@@ -293,11 +305,12 @@ class TransferIdempotencyIntegrationTest {
         TransferRequest request = new TransferRequest(
                 SRC_ACCOUNT, DST_ACCOUNT, new BigDecimal("800.00"), "INR", "Rollback test", "REF-008");
 
-        doThrow(new DataAccessResourceFailureException("Simulated DB failure during balance check"))
-                .when(accountServiceClient).getActiveHoldAmount(SRC_ACCOUNT);
+        doThrow(new DataAccessResourceFailureException("Simulated DB failure during outbox persistence"))
+                .when(outboxEventRepository).save(any());
 
-        assertThrows(DataAccessResourceFailureException.class, () ->
+        RuntimeException thrown = assertThrows(RuntimeException.class, () ->
                 transferService.initiateTransfer(request, CUSTOMER_SUBJECT, key, "corr-1"));
+        assertInstanceOf(DataAccessResourceFailureException.class, thrown.getCause());
 
         IdempotencyRecord record = idempotencyRepository.findByIdempotencyKey(key).orElseThrow();
         assertNotEquals(ProcessingStatus.COMPLETED, record.getProcessingStatus());

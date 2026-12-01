@@ -7,9 +7,14 @@ import com.fintech.ledger.exception.LedgerException;
 import com.fintech.ledger.repository.IdempotencyRecordRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -26,10 +31,24 @@ public class IdempotencyService {
 
     private final IdempotencyRecordRepository idempotencyRepository;
     private final ObjectMapper objectMapper;
+    private final TransactionTemplate requiresNewTxTemplate;
 
     public IdempotencyService(IdempotencyRecordRepository idempotencyRepository, ObjectMapper objectMapper) {
+        this(idempotencyRepository, objectMapper, null);
+    }
+
+    @Autowired
+    public IdempotencyService(IdempotencyRecordRepository idempotencyRepository,
+                              ObjectMapper objectMapper,
+                              PlatformTransactionManager transactionManager) {
         this.idempotencyRepository = idempotencyRepository;
         this.objectMapper = objectMapper;
+        if (transactionManager != null) {
+            this.requiresNewTxTemplate = new TransactionTemplate(transactionManager);
+            this.requiresNewTxTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        } else {
+            this.requiresNewTxTemplate = null;
+        }
     }
 
     public String computeHash(Object request) {
@@ -46,7 +65,6 @@ public class IdempotencyService {
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public <T> Optional<T> checkIdempotency(String idempotencyKey, String operation, Object requestPayload, Class<T> responseType) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             return Optional.empty();
@@ -56,24 +74,39 @@ public class IdempotencyService {
         Instant now = Instant.now();
         Instant expiresAt = now.plusSeconds(86400);
 
-        int inserted = idempotencyRepository.insertIfAbsent(
-                UUID.randomUUID(),
-                idempotencyKey,
-                operation,
-                requestHash,
-                ProcessingStatus.PROCESSING.name(),
-                now,
-                expiresAt
-        );
+        Optional<IdempotencyRecord> existingOpt = executeInRequiresNew(() -> idempotencyRepository.findByIdempotencyKey(idempotencyKey));
+        if (existingOpt.isPresent()) {
+            return handleExistingRecord(existingOpt.get(), idempotencyKey, requestHash, expiresAt, responseType);
+        }
 
-        if (inserted == 1) {
+        boolean inserted = tryInsertProcessingRecord(idempotencyKey, operation, requestHash, expiresAt);
+        if (inserted) {
             return Optional.empty();
         }
 
-        IdempotencyRecord record = idempotencyRepository.findByIdempotencyKey(idempotencyKey)
+        IdempotencyRecord record = executeInRequiresNew(() -> idempotencyRepository.findByIdempotencyKey(idempotencyKey))
                 .orElseThrow(() -> new IllegalStateException("Idempotency record missing after conflict for key: " + idempotencyKey));
 
         return handleExistingRecord(record, idempotencyKey, requestHash, expiresAt, responseType);
+    }
+
+    private boolean tryInsertProcessingRecord(String idempotencyKey, String operation, String requestHash, Instant expiresAt) {
+        try {
+            return Boolean.TRUE.equals(executeInRequiresNew(() -> {
+                IdempotencyRecord record = new IdempotencyRecord(
+                        UUID.randomUUID(),
+                        idempotencyKey,
+                        operation,
+                        requestHash,
+                        expiresAt
+                );
+                idempotencyRepository.saveAndFlush(record);
+                return Boolean.TRUE;
+            }));
+        } catch (DataIntegrityViolationException ex) {
+            log.debug("Concurrent idempotency insert detected for key {}", idempotencyKey);
+            return false;
+        }
     }
 
     private <T> Optional<T> handleExistingRecord(IdempotencyRecord record,
@@ -105,12 +138,12 @@ public class IdempotencyService {
                 }
             }
             case FAILED -> {
-                int claimed = idempotencyRepository.claimFailedRecord(idempotencyKey, requestHash, expiresAt);
+                int claimed = executeInRequiresNew(() -> idempotencyRepository.claimFailedRecord(idempotencyKey, requestHash, expiresAt));
                 if (claimed == 1) {
                     log.info("Reclaimed failed idempotency record for safe retry, key={}", idempotencyKey);
                     yield Optional.empty();
                 }
-                IdempotencyRecord latest = idempotencyRepository.findByIdempotencyKey(idempotencyKey)
+                IdempotencyRecord latest = executeInRequiresNew(() -> idempotencyRepository.findByIdempotencyKey(idempotencyKey))
                         .orElseThrow(() -> new IllegalStateException("Idempotency record missing during retry claim for key: " + idempotencyKey));
                 if (latest.getProcessingStatus() == ProcessingStatus.COMPLETED && latest.getResponseBody() != null) {
                     try {
@@ -122,6 +155,13 @@ public class IdempotencyService {
                 throw LedgerException.conflict("CONCURRENT_REQUEST", "A retry for this idempotency key is currently in progress");
             }
         };
+    }
+
+    private <R> R executeInRequiresNew(java.util.function.Supplier<R> action) {
+        if (requiresNewTxTemplate != null) {
+            return requiresNewTxTemplate.execute(status -> action.get());
+        }
+        return action.get();
     }
 
     @Transactional(propagation = Propagation.REQUIRED)

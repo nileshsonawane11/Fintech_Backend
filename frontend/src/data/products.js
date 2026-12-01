@@ -1,6 +1,5 @@
 import { FACTORY_SITE_CONTENT } from './factoryContent.js';
 import { FINEDGE_RATES_CONFIG } from './ratesConfig.js';
-
 export { FINEDGE_RATES_CONFIG };
 
 export const getBrandSupport = () => ({
@@ -8,6 +7,8 @@ export const getBrandSupport = () => ({
   email: FACTORY_SITE_CONTENT.footer.supportEmail,
   hours: FACTORY_SITE_CONTENT.footer.supportHours,
 });
+
+const BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
 
 // ============================================================================
 // FinEdge Bank — product catalogue (single source of truth for the public site)
@@ -481,413 +482,88 @@ export const FACTORY_ACCOUNTS = [
 // processingFee: { pct } is a % of the sanctioned amount, bounded by min/max.
 // ---------------------------------------------------------------------------
 
-export const FACTORY_LOANS = [
-  {
-    slug: 'home-loan',
-    category: 'loan',
-    loanType: 'HOME',
-    name: 'FinEdge Home Loan',
-    tagline: 'For purchase, construction or extension of a home',
-    overview:
-      'A long-tenure mortgage loan for buying a ready property, constructing on your own plot, or extending an existing home. Interest is on a monthly reducing balance, with no prepayment charge on floating-rate loans.',
-    rateMin: 8.35,
-    rateMax: 10.15,
-    minAmount: 500000,
-    maxAmount: 50000000,
-    tenureMinMonths: 60,
-    tenureMaxMonths: 360,
-    maxLtvPct: 85,
-    fundingBasis: 'asset / property value',
-    processingFee: { pct: 0.4, min: 5000, max: 25000, note: 'Plus applicable taxes' },
-    charges: [
-      { service: 'Processing fee', fee: '0.40% of the sanctioned amount (minimum ₹5,000, maximum ₹25,000)' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil (floating-rate loans to individual borrowers)' },
-      { service: 'Late EMI payment', fee: '2% per month on overdue EMI amount (penal charge)' },
-      { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
-    ],
-    eligibility: {
-      ageMin: 21,
-      ageMax: 65,
-      minMonthlyIncome: 40000,
-      creditScoreMin: 700,
-      employment: ['Salaried', 'Self-employed professional', 'Self-employed business'],
-      note: 'Loan must close by age 70 or retirement age, whichever is earlier.',
-    },
-    documents: [
-      'PAN and Aadhaar of all applicants',
-      'Last 6 months’ bank statements',
-      'Salary slips (3 months) or ITRs (2 years) for self-employed',
-      'Property documents: agreement to sell, title deed, approved plan',
-      'Photographs of all applicants',
-    ],
-    features: [
-      'Up to 85% of the property value',
-      'Tenure up to 30 years with step-up EMI options in the first 5 years',
-      'Balance transfer from another lender with top-up facility',
-      'No prepayment or foreclosure charge on floating-rate loans',
-    ],
-    faqs: [
-      {
-        q: 'How is my EMI calculated?',
-        a: 'EMI is calculated on the monthly reducing balance at your sanctioned rate. Use the EMI calculator on this site — it uses the standard amortisation formula.',
-      },
-      {
-        q: 'Can I prepay part of the loan?',
-        a: 'Yes. Part-prepayments of any amount are allowed on floating-rate loans without charge, and your tenure (or EMI, if you choose) reduces accordingly.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
+const response = await fetch(`${BASE_URL}/api/v1/loans/products`, {
+  method: 'GET',
+  headers: {
+    'Content-Type': 'application/json',
   },
-  {
-    slug: 'business-loan',
-    category: 'loan',
-    loanType: 'BUSINESS',
-    name: 'FinEdge Business Growth Loan',
-    tagline: 'Unsecured working capital and expansion funding for SMEs',
-    overview:
-      'An unsecured term loan for established businesses — inventory, equipment, a new outlet, or bridging a receivables gap. Pricing depends on turnover, vintage and credit profile.',
-    rateMin: 10.9,
-    rateMax: 15.5,
-    minAmount: 100000,
-    maxAmount: 20000000,
-    tenureMinMonths: 12,
-    tenureMaxMonths: 84,
-    maxLtvPct: null,
-    fundingBasis: null,
-    processingFee: { pct: 1.0, min: 10000, max: null, note: 'Plus applicable taxes (no upper cap)' },
-    charges: [
-      { service: 'Processing fee', fee: '1.00% of the sanctioned amount (minimum ₹10,000, no upper cap)' },
-      { service: 'Prepayment / Foreclosure', fee: '2.00% of outstanding principal + applicable taxes' },
-      { service: 'Late EMI payment', fee: '2% per month on overdue EMI amount' },
-      { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
-    ],
-    eligibility: {
-      ageMin: 21,
-      ageMax: 65,
-      minMonthlyIncome: null,
-      minAnnualTurnover: 2500000,
-      minBusinessVintageYears: 2,
-      creditScoreMin: 700,
-      employment: ['Self-employed business', 'Partnership firm', 'Private limited company'],
-      note: 'Applicant business must show profit in at least one of the last two financial years.',
-    },
-    documents: [
-      'PAN of the business and promoters',
-      'GST returns for the last 12 months',
-      'ITRs and audited financials for 2 years',
-      'Bank statements for the last 12 months',
-      'Business registration and address proof',
-    ],
-    features: [
-      'Unsecured — no collateral for eligible profiles',
-      'Disbursal against a simple digital agreement flow',
-      'Transparent annual turnover and vintage-based underwriting',
-    ],
-    faqs: [
-      {
-        q: 'Does my business need to be profitable?',
-        a: 'It must show profit in at least one of the last two financial years.',
-      },
-      {
-        q: 'How fast is approval?',
-        a: 'Applications move through an officer review queue; decisions are typically communicated within 3 to 5 business days.',
-      },
-      {
-        q: 'Is an overdraft or revolving facility available?',
-        a: 'An overdraft-style revolving drawdown facility for repeat borrowers with established repayment track records is available upon separate credit assessment.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
+});
+
+if (!response.ok) {
+  throw new Error(`Failed to fetch loan products: ${response.status}`);
+}
+
+const result = await response.json();
+
+// Direct API response becomes FACTORY_LOANS.
+export const FACTORY_LOANS = (result.data || []).map((product) => ({
+  productCode: product.productCode,
+  slug: product.productCode.toLowerCase().replaceAll('_', '-'),
+  category: 'loan',
+  loanType: product.loanCategory,
+  name: product.productName,
+  currency: product.currency,
+
+  minAmount: product.minimumLoanAmount,
+  maxAmount: product.maximumLoanAmount,
+
+  rateMin: product.minimumInterestRate,
+  rateMax: product.maximumInterestRate,
+
+  tenureMinMonths: product.minTenureMonths,
+  tenureMaxMonths: product.maxTenureMonths,
+
+  interestType: product.interestCalculationMethod,
+  secured: product.secured,
+  tagline: product.shortDescription,
+  overview:product.detailedDescription,
+  maxLtvPct: product.maximumLTVPercentage,
+  fundingBasis: 'asset / property value',
+  processingFee: { pct: product?.feesAndCharges?.processingFeeValue || 0.4, min: product?.feesAndCharges?.minimumProcessingFee || 5000, max: product.feesAndCharges?.maximumProcessingFee || 25000, note: 'Plus applicable taxes' },
+  charges: [
+    { service: 'Processing fee', fee: '0.40% of the sanctioned amount (minimum ₹5,000, maximum ₹25,000)' },
+    { service: 'Prepayment / Foreclosure', fee: 'Nil (floating-rate loans to individual borrowers)' },
+    { service: 'Late EMI payment', fee: '2% per month on overdue EMI amount (penal charge)' },
+    { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
+  ],
+  eligibility: {
+    ageMin: product?.eligibilityRules?.min_age || 18,
+    ageMax: product?.eligibilityRules?.max_age || 60,
+    minMonthlyIncome: product?.minimumMonthlyIncome || 50000,
+    creditScoreMin: product?.eligibilityRules?.min_credit_score || 500,
+    employment: product?.employmentTypes || [],
+    note: `Loan must close by age ${product?.eligibilityRules?.max_age || 60} or retirement age, whichever is earlier.`,
   },
-  {
-    slug: 'agriculture-loan',
-    category: 'loan',
-    loanType: 'AGRICULTURE',
-    name: 'FinEdge Krishi Agriculture Loan',
-    tagline: 'Crop, equipment and allied-activity finance for farmers',
-    overview:
-      'Seasonal crop loans, farm-equipment finance and allied activities such as dairy, poultry and fisheries. Crop-loan pricing follows the concessional band, with interest subvention for prompt repayment as noted below.',
-    rateMin: 6.85,
-    rateMax: 9.25,
-    minAmount: 25000,
-    maxAmount: 5000000,
-    tenureMinMonths: 12,
-    tenureMaxMonths: 84,
-    maxLtvPct: null,
-    fundingBasis: null,
-    processingFee: { pct: 0.25, min: 0, max: 2500, note: 'Waived for crop loans up to ₹3 lakh' },
-    charges: [
-      { service: 'Processing fee', fee: '0.25% of the sanctioned amount (minimum Nil, maximum ₹2,500)' },
-      { service: 'Processing fee waiver', fee: 'Nil for crop loans up to ₹3,00,000' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil' },
-      { service: 'Late payment / Overdue interest', fee: '2% per month on overdue amount after due date' },
-      { service: 'Cheque / Mandate bounce', fee: '₹250 per instance' },
-    ],
-    eligibility: {
-      ageMin: 18,
-      ageMax: 70,
-      minMonthlyIncome: null,
-      creditScoreMin: null,
-      employment: ['Individual farmers', 'Self-help groups', 'Joint liability groups', 'Farmer producer organisations'],
-      note: 'Land records or a tenancy agreement for the cultivated land are required.',
+  documents: product.requiredDocuments || [],
+  //     [
+  //   'PAN and Aadhaar of all applicants',
+  //   'Last 6 months’ bank statements',
+  //   'Salary slips (3 months) or ITRs (2 years) for self-employed',
+  //   'Property documents: agreement to sell, title deed, approved plan',
+  //   'Photographs of all applicants',
+  // ],
+  features: product.eligibleLoanPurposes || [],
+  //     [
+  //   'Up to 85% of the property value',
+  //   'Tenure up to 30 years with step-up EMI options in the first 5 years',
+  //   'Balance transfer from another lender with top-up facility',
+  //   'No prepayment or foreclosure charge on floating-rate loans',
+  // ],
+  faqs: [
+    {
+      q: 'How is my EMI calculated?',
+      a: 'EMI is calculated on the monthly reducing balance at your sanctioned rate. Use the EMI calculator on this site — it uses the standard amortisation formula.',
     },
-    documents: [
-      'Land records (Khata / 7-12 extract or state equivalent)',
-      'Aadhaar and PAN of the applicant',
-      'Crop sown / activity certificate from the local authority, where applicable',
-      'Quotation for equipment, if financing machinery',
-      'Bank statements or passbook for the last 12 months',
-    ],
-    features: [
-      'Crop loans up to ₹3 lakh in the concessional 6.85% band',
-      'Prompt-repayment interest subvention of 2% p.a.',
-      'Repayment schedules aligned to harvest cycles for crop loans',
-      'Kisan-style revolving limit for repeat seasonal borrowing',
-    ],
-    faqs: [
-      {
-        q: 'What is the interest subvention?',
-        a: 'Farmers who repay crop loans on time receive a 2% p.a. interest subvention, bringing the effective crop-loan rate down from 6.85%.',
-      },
-      {
-        q: 'Can tenant farmers apply?',
-        a: 'Yes — a registered tenancy agreement or local-authority certificate for the cultivated land is accepted.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
-  },
-  {
-    slug: 'vehicle-loan',
-    category: 'loan',
-    loanType: 'VEHICLE',
-    name: 'FinEdge Vehicle Loan',
-    tagline: 'New and used cars and two-wheelers, up to 90% on-road funding',
-    overview:
-      'Finance for new and pre-owned cars (up to 5 years old) and two-wheelers. The vehicle is hypothecated to the bank until the loan closes.',
-    rateMin: 8.9,
-    rateMax: 11.75,
-    minAmount: 100000,
-    maxAmount: 10000000,
-    tenureMinMonths: 12,
-    tenureMaxMonths: 84,
-    maxLtvPct: 90,
-    fundingBasis: 'on-road price',
-    processingFee: { pct: 0.5, min: 2500, max: 15000, note: 'Plus applicable taxes' },
-    charges: [
-      { service: 'Processing fee', fee: '0.50% of the sanctioned amount (minimum ₹2,500, maximum ₹15,000)' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil for floating-rate individual borrowers' },
-      { service: 'Late EMI payment', fee: '2% per month on overdue EMI amount' },
-      { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
-    ],
-    eligibility: {
-      ageMin: 21,
-      ageMax: 65,
-      minMonthlyIncome: 30000,
-      creditScoreMin: 680,
-      employment: ['Salaried', 'Self-employed professional', 'Self-employed business'],
-      note: 'Used vehicles must be under 5 years old at application and under 10 years at loan end.',
+    {
+      q: 'Can I prepay part of the loan?',
+      a: 'Yes. Part-prepayments of any amount are allowed on floating-rate loans without charge, and your tenure (or EMI, if you choose) reduces accordingly.',
     },
-    documents: [
-      'PAN and Aadhaar',
-      'Income proof: salary slips (3 months) or ITR (1 year)',
-      'Bank statements for the last 6 months',
-      'Proforma invoice / valuation report for the vehicle',
-    ],
-    features: [
-      'Up to 90% of on-road price for new vehicles',
-      'Tenure up to 7 years',
-      'Optional bundled insurance financing in the loan amount',
-    ],
-    faqs: [
-      {
-        q: 'Can I sell the car before the loan ends?',
-        a: 'The vehicle is hypothecated to the bank; you would first close or transfer the loan so the hypothecation can be removed from the registration.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
-  },
-  {
-    slug: 'gold-loan',
-    category: 'loan',
-    lifePhoto: {
-      src: '/images/detail-gold-loan-family-1200.webp',
-      srcSet: '/images/detail-gold-loan-family-400.webp 400w, /images/detail-gold-loan-family-800.webp 800w, /images/detail-gold-loan-family-1200.webp 1200w',
-      alt: 'A family sitting together at home reviewing documents',
-      caption: 'Documents reviewed at home, together.',
-      width: 1200,
-      height: 800,
-    },
-    loanType: 'GOLD',
-    name: 'FinEdge Gold Loan',
-    tagline: 'Instant liquidity against gold jewellery, up to 75% of value',
-    overview:
-      'A secured loan against pledged gold jewellery or ornaments. Valuation is done at the branch, the gold is stored in the bank’s vault, and the loan is repayable as a bullet payment or in instalments within the tenure.',
-    rateMin: 8.6,
-    rateMax: 11.0,
-    minAmount: 10000,
-    maxAmount: 7500000,
-    tenureMinMonths: 3,
-    tenureMaxMonths: 36,
-    maxLtvPct: 75,
-    fundingBasis: 'appraised gold value',
-    processingFee: { pct: 0.3, min: 500, max: 5000, note: 'Valuation charges included' },
-    charges: [
-      { service: 'Processing fee', fee: '0.30% of the sanctioned amount (minimum ₹500, maximum ₹5,000)' },
-      { service: 'Valuation & assay charges', fee: 'Nil (included in processing fee)' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil (no penalty for early closure)' },
-      { service: 'Overdue interest', fee: '2% per month on overdue interest/principal after maturity' },
-      { service: 'Renewal fee', fee: 'Nil' },
-    ],
-    acceptedKaratRange: { min: 18, max: 22 },
-    acceptedPurities: ['22K (91.6% purity)', '20K (83.3% purity)', '18K (75.0% purity)'],
-    acceptedItemTypes: ['Jewellery / Ornaments', 'Minted Coins (up to 50g)'],
-    eligibility: {
-      ageMin: 18,
-      ageMax: 75,
-      minMonthlyIncome: null,
-      creditScoreMin: null,
-      employment: ['Any individual who owns the gold pledged'],
-      note: 'Only gold jewellery/ornaments of 18–22 karat purity are accepted; gold coins above 50 g and bullion are not accepted.',
-    },
-    documents: [
-      'Aadhaar and PAN (PAN required for loans above ₹5 lakh)',
-      'Two passport-size photographs',
-      'The gold jewellery being pledged, for valuation',
-    ],
-    features: [
-      'Up to 75% of the appraised gold value',
-      'No income or credit-score requirement',
-      'Bullet repayment or EMI options; part-release of gold against part-payment',
-      'Vault storage with insurance cover while pledged',
-    ],
-    faqs: [
-      {
-        q: 'How is my gold valued?',
-        a: 'A trained appraiser weighs and tests the jewellery at the branch in your presence, and the value is computed at the day’s reference rate for the measured purity.',
-      },
-      {
-        q: 'What if I cannot repay on time?',
-        a: 'You can renew the loan by paying accrued interest before maturity. Unpaid loans eventually lead to auction of the pledged gold after due notice, as per the loan agreement.',
-      },
-      {
-        q: 'Can I choose bullet repayment?',
-        a: 'Yes. You can choose bullet repayment (pay principal + interest at the end) or regular monthly EMIs. Partial release of ornaments is permitted upon proportionate principal repayment.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
-  },
-  {
-    slug: 'loan-against-property',
-    category: 'loan',
-    loanType: 'LAP',
-    name: 'FinEdge Loan Against Property',
-    tagline: 'Borrow against your residential or commercial property',
-    overview:
-      'A secured term loan or overdraft against a self-owned residential or commercial property, for business expansion, education, medical needs or debt consolidation.',
-    rateMin: 9.15,
-    rateMax: 12.4,
-    minAmount: 500000,
-    maxAmount: 30000000,
-    tenureMinMonths: 12,
-    tenureMaxMonths: 180,
-    maxLtvPct: 60,
-    fundingBasis: 'asset / property value',
-    processingFee: { pct: 0.75, min: 10000, max: 50000, note: 'Plus legal and valuation charges at actuals' },
-    charges: [
-      { service: 'Processing fee', fee: '0.75% of the sanctioned amount (minimum ₹10,000, maximum ₹50,000)' },
-      { service: 'Legal & valuation charges', fee: 'At actuals (typically ₹5,000 – ₹10,000 based on property location)' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil for individual floating-rate borrowers; 2% on outstanding for business entities' },
-      { service: 'Late EMI payment', fee: '2% per month on overdue EMI amount' },
-      { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
-    ],
-    eligibility: {
-      ageMin: 24,
-      ageMax: 65,
-      minMonthlyIncome: 50000,
-      creditScoreMin: 700,
-      employment: ['Salaried', 'Self-employed professional', 'Self-employed business'],
-      note: 'Property must have a clear, marketable title; loan closes by age 70.',
-    },
-    documents: [
-      'PAN and Aadhaar of all applicants',
-      'Income proof: salary slips / ITRs as applicable',
-      'Complete title-deed chain of the property (13 years)',
-      'Approved building plan and latest property-tax receipt',
-      'Bank statements for the last 12 months',
-    ],
-    features: [
-      'Up to 60% of the property value',
-      'Long tenure up to 15 years',
-      'Overdraft variant available for business owners',
-      'Top-up facility on existing LAP after 12 months of clean repayment',
-    ],
-    faqs: [
-      {
-        q: 'Can I use the money for any purpose?',
-        a: 'Yes, for any lawful purpose other than speculation. The end-use declaration in the application is part of the loan agreement.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
-  },
-  {
-    slug: 'education-loan',
-    category: 'loan',
-    loanType: 'EDUCATION',
-    name: 'FinEdge Education Loan',
-    tagline: 'For studies in India and abroad — repay after your course',
-    overview:
-      'Covers tuition, hostel, travel and equipment for approved courses in India and overseas. A moratorium covering the course period plus 12 months applies before EMIs begin.',
-    rateMin: 9.4,
-    rateMax: 12.85,
-    minAmount: 100000,
-    maxAmount: 15000000,
-    tenureMinMonths: 12,
-    tenureMaxMonths: 180,
-    maxLtvPct: null,
-    fundingBasis: null,
-    collateralThresholdAmount: 750000,
-    processingFee: { pct: 0.5, min: 0, max: 10000, note: 'No processing fee for loans up to ₹20 lakh' },
-    charges: [
-      { service: 'Processing fee', fee: '0.50% of the sanctioned amount (maximum ₹10,000)' },
-      { service: 'Processing fee waiver', fee: 'Nil for all loans up to ₹20,00,000' },
-      { service: 'Prepayment / Foreclosure', fee: 'Nil (no prepayment penalty anytime)' },
-      { service: 'Late payment charge', fee: '2% per month on overdue amount after moratorium period' },
-      { service: 'Cheque / EMI bounce', fee: '₹400 per instance' },
-    ],
-    eligibility: {
-      ageMin: 16,
-      ageMax: 35,
-      minMonthlyIncome: null,
-      creditScoreMin: null,
-      employment: ['Students with a confirmed admission offer', 'Co-applicant (parent/guardian) with regular income'],
-      note: 'Collateral is required above ₹7.5 lakh; a parent/guardian co-applicant is mandatory.',
-    },
-    documents: [
-      'Admission letter and fee structure from the institution',
-      'Academic records of the student',
-      'PAN and Aadhaar of student and co-applicant',
-      'Co-applicant income proof and bank statements',
-      'Collateral documents, where applicable',
-    ],
-    features: [
-      'Moratorium: course period + 12 months before EMI starts',
-      'Covers tuition, living expenses, travel and a laptop/equipment allowance',
-      'Interest during moratorium can be serviced monthly or capitalised (your choice at sanction)',
-      'No prepayment charge',
-    ],
-    faqs: [
-      {
-        q: 'When do I start repaying?',
-        a: 'EMIs begin after the moratorium — your course duration plus 12 months — or 6 months after you start working, whichever is earlier.',
-      },
-      {
-        q: 'Is collateral always needed?',
-        a: 'No. Loans up to ₹7.5 lakh are collateral-free with a co-applicant; above that, collateral or a third-party guarantee is required.',
-      },
-    ],
-    howToApply: STANDARD_APPLY_STEPS,
-  },
-];
+  ],
+  howToApply: STANDARD_APPLY_STEPS,
+}));
+
+export default FACTORY_LOANS;
+
 export const FACTORY_CARDS = [
   {
     slug: 'edge-cashback-credit',
