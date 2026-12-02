@@ -323,14 +323,22 @@ public class RepaymentScheduleService {
         String id = s.getInstallmentId() != null
                 ? s.getInstallmentId()
                 : "INST-" + s.getLoanAccountId() + "-" + s.getInstallmentNumber();
+        BigDecimal total = s.getTotalAmount() != null ? s.getTotalAmount() : BigDecimal.ZERO;
+        BigDecimal charges = s.getChargesAmount() != null ? s.getChargesAmount() : BigDecimal.ZERO;
+        BigDecimal paid = s.getPaidAmount() != null ? s.getPaidAmount() : BigDecimal.ZERO;
+        BigDecimal remaining = s.getRemainingAmount() != null
+                ? s.getRemainingAmount()
+                : total.add(charges).subtract(paid).max(BigDecimal.ZERO);
         return new InstallmentDto(
                 id,
                 s.getInstallmentNumber(),
                 s.getDueDate(),
                 s.getPrincipalAmount(),
                 s.getInterestAmount(),
-                s.getTotalAmount(),
-                s.getPaidAmount(),
+                total,
+                paid,
+                charges,
+                remaining,
                 s.getStatus().name()
         );
     }

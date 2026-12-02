@@ -80,7 +80,7 @@ const SECTION_TITLES = {
 
 export const PortalDashboardPage = () => {
   const { user, logout } = useAuth();
-  const dbTick = useDbTick(20000);
+  const dbTick = useDbTick();
   const navigate = useNavigate();
   const { isDemo } = useServerMode();
   const location = useLocation();
@@ -89,11 +89,14 @@ export const PortalDashboardPage = () => {
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [asyncUnread, setAsyncUnread] = useState(0);
 
-  // Sync unread badge with notificationService
+  const pathname = location.pathname.replace(/\/$/, '');
+  const tabParam = searchParams.get('tab');
+
+  // Sync unread badge with notificationService on section change or mutation
   useEffect(() => {
     if (!user?.customerId) return;
     notificationService.getUnreadCount().then((c) => setAsyncUnread(c || 0)).catch(() => {});
-  }, [user?.customerId, dbTick]);
+  }, [user?.customerId, pathname, tabParam, dbTick]);
 
   const unreadN = asyncUnread;
 
@@ -153,8 +156,6 @@ export const PortalDashboardPage = () => {
   };
 
   // Determine active section from URL path or ?tab= query
-  const pathname = location.pathname.replace(/\/$/, '');
-  const tabParam = searchParams.get('tab');
 
   let activeSection = 'overview';
   let accountDetailId = null;
@@ -210,7 +211,7 @@ export const PortalDashboardPage = () => {
           </div>
         )}
 
-        <nav className="mt-4 flex-1 space-y-1 overflow-y-auto" aria-label="Customer portal">
+        <nav className="mt-4 flex-1 min-h-0 space-y-1 overflow-y-auto [scrollbar-width:thin]" aria-label="Customer portal">
           {NAV.map((n) => {
             const isItemActive = (n.end && activeSection === 'overview') || (!n.end && activeSection === n.tab);
             return (

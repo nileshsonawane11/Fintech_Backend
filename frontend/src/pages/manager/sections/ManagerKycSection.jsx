@@ -1,7 +1,7 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ChevronLeft, ChevronRight, FileText, Search, SearchX, X,
+  CheckCircle2, ChevronLeft, ChevronRight, Eye, FileText, Search, SearchX, X, XCircle,
 } from 'lucide-react';
 import {
   Button, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader,
@@ -83,6 +83,9 @@ export default function ManagerKycPage() {
   const [confirmDecision, setConfirmDecision] = useState(null);
   const [confirmError, setConfirmError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [docActionBusy, setDocActionBusy] = useState({});
+  const [previewDoc, setPreviewDoc] = useState(null);
+  const [previewLoadingRef, setPreviewLoadingRef] = useState('');
 
   const loadList = useCallback(async () => {
     traceData('ManagerKycQueue');
@@ -148,9 +151,81 @@ export default function ManagerKycPage() {
 
   const closeDrawer = () => {
     if (submitting) return;
+    closePreviewModal();
     setDrawerCase(null);
     resetDecisionForm();
     setDrawerError('');
+  };
+
+  const closePreviewModal = () => {
+    if (previewDoc?.isObjectUrl && previewDoc?.url) {
+      URL.revokeObjectURL(previewDoc.url);
+    }
+    setPreviewDoc(null);
+  };
+
+  const handleViewDocument = async (doc) => {
+    const refId = doc?.documentReferenceId;
+    if (!refId) {
+      toast({ title: 'Document unavailable', body: 'No document reference ID is attached to this record.', tone: 'error' });
+      return;
+    }
+    setPreviewLoadingRef(refId);
+    try {
+      const preview = await managerService.fetchKycDocumentPreview(refId);
+      setPreviewDoc({
+        name: doc.fileName || doc.name || doc.documentType || 'KYC Document',
+        type: doc.documentType || doc.type || '',
+        url: preview.url,
+        mimeType: preview.mimeType || doc.contentType || '',
+        isObjectUrl: preview.isObjectUrl,
+      });
+    } catch (err) {
+      toast({
+        title: 'Could not load document',
+        body: err?.message || 'Unable to fetch document file for preview.',
+        tone: 'error',
+      });
+    } finally {
+      setPreviewLoadingRef('');
+    }
+  };
+
+  const handleDocumentDecision = async (doc, action) => {
+    const refId = doc?.documentReferenceId;
+    if (!refId || isAuditor) return;
+    setDocActionBusy((prev) => ({ ...prev, [refId]: action }));
+    try {
+      const updated = action === 'VERIFY'
+        ? await managerService.verifyKycDocument(refId)
+        : await managerService.rejectKycDocument(refId);
+      const nextStatus = updated?.status || (action === 'VERIFY' ? 'VALIDATED' : 'REJECTED');
+      const patchDocs = (list) => (list || []).map((item) => (
+        item.documentReferenceId === refId
+          ? { ...item, status: nextStatus, state: nextStatus }
+          : item
+      ));
+      setDrawerCase((prev) => (prev ? { ...prev, documents: patchDocs(prev.documents) } : prev));
+      setRows((prev) => prev.map((c) => (c.id === drawerCase?.id ? { ...c, documents: patchDocs(c.documents) } : c)));
+      setAllCases((prev) => prev.map((c) => (c.id === drawerCase?.id ? { ...c, documents: patchDocs(c.documents) } : c)));
+      toast({
+        title: action === 'VERIFY' ? 'Document verified' : 'Document rejected',
+        body: `${doc.fileName || doc.name || refId} marked as ${statusLabel(nextStatus)}.`,
+        tone: action === 'VERIFY' ? 'success' : 'info',
+      });
+    } catch (err) {
+      toast({
+        title: 'Document update failed',
+        body: err?.message || 'Could not update document status.',
+        tone: 'error',
+      });
+    } finally {
+      setDocActionBusy((prev) => {
+        const next = { ...prev };
+        delete next[refId];
+        return next;
+      });
+    }
   };
 
   useEffect(() => {
@@ -345,16 +420,21 @@ export default function ManagerKycPage() {
 
       {drawerCase && (
         <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={`KYC case ${drawerCase.id}`}>
-          <div className="absolute inset-0 bg-midnight-950/60" onClick={closeDrawer} aria-hidden />
-          <aside className="absolute right-0 top-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[540px] flex-col bg-white shadow-modal overflow-hidden">
-            <div className="sticky top-0 z-10 shrink-0 flex items-start justify-between gap-3 border-b border-ink-100 bg-white px-5 py-4">
+          <div className="absolute inset-0 bg-midnight-950/60 backdrop-blur-[1px]" onClick={closeDrawer} aria-hidden />
+          <aside className="absolute right-0 top-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-5xl flex-col bg-porcelain-50 shadow-modal overflow-hidden">
+            <div className="sticky top-0 z-10 shrink-0 flex items-start justify-between gap-4 border-b border-ink-100 bg-white px-6 py-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">KYC case</p>
-                <h2 className="mt-0.5 flex flex-wrap items-center gap-2 text-lg font-semibold text-midnight-950">
-                  {drawerCase.id}
+                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">KYC Verification Dossier</p>
+                <h2 className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xl font-semibold text-midnight-950">
+                  <span>{drawerCase.id}</span>
                   <StatusChip status={drawerCase.status} />
+                  {(drawerCase.riskCategory || customer?.riskCategory) && (
+                    <span className="rounded-full border border-ink-200 bg-porcelain-100 px-2.5 py-0.5 text-xs font-semibold text-ink-700">
+                      Risk: {drawerCase.riskCategory || customer?.riskCategory}
+                    </span>
+                  )}
                 </h2>
-                <p className="mt-0.5 text-[13px] text-ink-500">
+                <p className="mt-1 text-xs text-ink-500">
                   Submitted {formatDateTime(drawerCase.submittedAt)} · Age {ageOf(drawerCase.submittedAt)}
                 </p>
               </div>
@@ -367,110 +447,205 @@ export default function ManagerKycPage() {
               </button>
             </div>
 
-            <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5 [scrollbar-width:thin]">
-              {drawerError && <FormError message={drawerError} />}
-              {drawerLoading && <p className="text-sm text-ink-500" role="status">Loading full case…</p>}
+            <div className="flex-1 overflow-y-auto px-6 py-5 [scrollbar-width:thin]">
+              {drawerError && <div className="mb-4"><FormError message={drawerError} /></div>}
+              {drawerLoading && <p className="mb-4 text-sm text-ink-500" role="status">Loading full case…</p>}
 
-              <section aria-label="Customer summary">
-                <h3 className="mb-3 text-sm font-semibold text-ink-700">Customer</h3>
-                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-                  {[
-                    ['Full name', customer?.fullName || '—'],
-                    ['Customer ID (CIF)', customer?.id || drawerCase.customerId || '—'],
-                    ['Email', customer?.email || '—'],
-                    ['Mobile', customer?.mobile || '—'],
-                    ['PAN', maskPan(customer?.pan)],
-                    ['Date of birth', formatDate(customer?.dob)],
-                    ['Risk category', drawerCase.riskCategory || customer?.riskCategory || '—'],
-                    ['Occupation', customer?.occupation || '—'],
-                    ['Annual income', customer?.annualIncome ? formatINR(customer.annualIncome) : '—'],
-                  ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt className="text-xs font-medium text-ink-500">{label}</dt>
-                      <dd className="mt-0.5 break-words text-sm font-medium text-ink-900">{value}</dd>
+              <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+                {/* Left Column: Customer Summary + History */}
+                <div className="space-y-5 lg:col-span-5">
+                  <section aria-label="Customer summary" className="rounded-xl border border-ink-100 bg-white p-5 shadow-xs">
+                    <div className="mb-4 flex items-center justify-between border-b border-ink-100 pb-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-ink-900">Applicant Profile</h3>
+                        <p className="text-xs text-ink-500">CIF: {customer?.id || drawerCase.customerId || '—'}</p>
+                      </div>
                     </div>
-                  ))}
-                  <div className="sm:col-span-2">
-                    <dt className="text-xs font-medium text-ink-500">Address</dt>
-                    <dd className="mt-0.5 text-sm font-medium text-ink-900">{formatAddress(customer)}</dd>
-                  </div>
-                </dl>
-              </section>
+                    <dl className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
+                      {[
+                        ['Full name', customer?.fullName || '—'],
+                        ['PAN', maskPan(customer?.pan)],
+                        ['Email', customer?.email || '—'],
+                        ['Mobile', customer?.mobile || '—'],
+                        ['Date of birth', formatDate(customer?.dob)],
+                        ['Occupation', customer?.occupation || '—'],
+                        ['Annual income', customer?.annualIncome ? formatINR(customer.annualIncome) : '—'],
+                        ['Risk category', drawerCase.riskCategory || customer?.riskCategory || '—'],
+                      ].map(([label, value]) => (
+                        <div key={label}>
+                          <dt className="text-xs font-medium text-ink-500">{label}</dt>
+                          <dd className="mt-0.5 break-words text-sm font-medium text-ink-900">{value}</dd>
+                        </div>
+                      ))}
+                      <div className="sm:col-span-2 pt-1 border-t border-ink-100">
+                        <dt className="text-xs font-medium text-ink-500">Registered Address</dt>
+                        <dd className="mt-0.5 text-sm font-medium text-ink-900">{formatAddress(customer)}</dd>
+                      </div>
+                    </dl>
+                  </section>
 
-              <section aria-label="Documents">
-                <h3 className="mb-3 text-sm font-semibold text-ink-700">Documents</h3>
-                <p className="mb-3 rounded-lg border border-warning-600/25 bg-warning-50 px-3 py-2.5 text-[13px] leading-relaxed text-ink-700">
-                  Document verification is a simulation in this prototype — no external registry or document check was performed.
-                </p>
-                {(drawerCase.documents || []).length === 0 ? (
-                  <EmptyState icon={FileText} title="No documents recorded" body="This case carries no document list in the prototype store." />
-                ) : (
-                  <ul className="space-y-2">
-                    {drawerCase.documents.map((doc, i) => (
-                      <li key={`${doc.name}-${i}`} className="flex items-center justify-between gap-3 rounded-lg border border-ink-100 px-3.5 py-3">
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <FileText className="h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
-                          <span className="min-w-0">
-                            <span className="block truncate text-sm font-medium text-ink-900">{doc.name || '—'}</span>
-                            {doc.type && <span className="block text-xs text-ink-500">{doc.type}</span>}
-                          </span>
-                        </span>
-                        <StatusChip status={doc.state || 'PENDING'} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
+                  <section aria-label="Case history" className="rounded-xl border border-ink-100 bg-white p-5 shadow-xs">
+                    <h3 className="mb-3 text-sm font-semibold text-ink-900">Case History</h3>
+                    {(drawerCase.history || []).length === 0 ? (
+                      <p className="text-sm text-ink-500">No history entries recorded yet.</p>
+                    ) : (
+                      <ol className="space-y-0 border-l-2 border-ink-100 pl-4">
+                        {drawerCase.history.map((entry, i) => (
+                          <li key={i} className="relative pb-4 last:pb-0">
+                            <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-bank-primary" aria-hidden />
+                            <p className="text-sm font-semibold text-ink-900">
+                              {statusLabel(entry.action)} <span className="font-normal text-ink-500">· {entry.actor || '—'}</span>
+                            </p>
+                            <p className="text-xs text-ink-500">{formatDateTime(entry.at)}</p>
+                            {entry.note && <p className="mt-0.5 text-[13px] leading-relaxed text-ink-600">{entry.note}</p>}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+                </div>
 
-              <section aria-label="Case history">
-                <h3 className="mb-3 text-sm font-semibold text-ink-700">History</h3>
-                {(drawerCase.history || []).length === 0 ? (
-                  <p className="text-sm text-ink-500">—</p>
-                ) : (
-                  <ol className="space-y-0 border-l-2 border-ink-100 pl-4">
-                    {drawerCase.history.map((entry, i) => (
-                      <li key={i} className="relative pb-4 last:pb-0">
-                        <span className="absolute -left-[21px] top-1.5 h-2 w-2 rounded-full bg-bank-primary" aria-hidden />
-                        <p className="text-sm font-semibold text-ink-900">
-                          {statusLabel(entry.action)} <span className="font-normal text-ink-500">· {entry.actor || '—'}</span>
+                {/* Right Column: Uploaded Documents & Manual Verification */}
+                <div className="lg:col-span-7">
+                  <section aria-label="Documents" className="rounded-xl border border-ink-100 bg-white p-5 shadow-xs">
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-ink-100 pb-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-ink-900">
+                          Submitted Documents ({(drawerCase.documents || []).length})
+                        </h3>
+                        <p className="text-xs text-ink-500">
+                          Inspect each uploaded document and manually verify or reject it.
                         </p>
-                        <p className="text-xs text-ink-500">{formatDateTime(entry.at)}</p>
-                        {entry.note && <p className="mt-0.5 text-[13px] leading-relaxed text-ink-600">{entry.note}</p>}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
+                      </div>
+                      {(drawerCase.documents || []).length > 0 && (
+                        <div className="flex items-center gap-2 text-xs font-medium">
+                          <span className="rounded-full bg-success-50 px-2.5 py-0.5 text-success-700">
+                            {(drawerCase.documents || []).filter((d) => (d.status || d.state) === 'VALIDATED').length} Verified
+                          </span>
+                          <span className="rounded-full bg-danger-50 px-2.5 py-0.5 text-danger-700">
+                            {(drawerCase.documents || []).filter((d) => (d.status || d.state) === 'REJECTED').length} Rejected
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {(drawerCase.documents || []).length === 0 ? (
+                      <EmptyState icon={FileText} title="No documents recorded" body="No KYC documents have been uploaded for this case yet." />
+                    ) : (
+                      <ul className="space-y-3">
+                        {drawerCase.documents.map((doc, i) => {
+                          const docName = doc.fileName || doc.name || '—';
+                          const docType = doc.documentType || doc.type || '';
+                          const docStatus = doc.status || doc.state || 'PENDING';
+                          const refId = doc.documentReferenceId;
+                          const busyAction = refId ? docActionBusy[refId] : null;
+                          const isViewing = refId && previewLoadingRef === refId;
+                          const sizeLabel = doc.contentSizeBytes
+                            ? `${Math.max(1, Math.round(doc.contentSizeBytes / 1024))} KB`
+                            : null;
+                          return (
+                            <li key={refId || `${docName}-${i}`} className="rounded-xl border border-ink-200/80 bg-porcelain-50/60 p-4 space-y-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <span className="flex min-w-0 items-start gap-3">
+                                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white border border-ink-200 text-midnight-700">
+                                    <FileText className="h-4 w-4" aria-hidden />
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-sm font-semibold text-ink-900">{docName}</span>
+                                    <span className="mt-0.5 block text-xs text-ink-500">
+                                      {[docType ? statusLabel(docType) : null, sizeLabel, doc.uploadedAt ? formatDateTime(doc.uploadedAt) : null].filter(Boolean).join(' · ') || 'Document'}
+                                    </span>
+                                    {refId && (
+                                      <span className="mt-0.5 block font-mono text-[11px] text-ink-400 truncate">
+                                        Ref: {refId}
+                                      </span>
+                                    )}
+                                  </span>
+                                </span>
+                                <StatusChip status={docStatus} />
+                              </div>
+                              {refId && (
+                                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-ink-200/70">
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={isViewing}
+                                    disabled={Boolean(busyAction)}
+                                    onClick={() => handleViewDocument(doc)}
+                                  >
+                                    <Eye className="h-3.5 w-3.5 mr-1.5" aria-hidden />
+                                    View Document
+                                  </Button>
+                                  {!isAuditor && (
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        variant="primary"
+                                        loading={busyAction === 'VERIFY'}
+                                        disabled={Boolean(busyAction) || docStatus === 'VALIDATED'}
+                                        onClick={() => handleDocumentDecision(doc, 'VERIFY')}
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" aria-hidden />
+                                        {docStatus === 'VALIDATED' ? 'Verified' : 'Verify'}
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="danger"
+                                        loading={busyAction === 'REJECT'}
+                                        disabled={Boolean(busyAction) || docStatus === 'REJECTED'}
+                                        onClick={() => handleDocumentDecision(doc, 'REJECT')}
+                                      >
+                                        <XCircle className="h-3.5 w-3.5 mr-1.5" aria-hidden />
+                                        {docStatus === 'REJECTED' ? 'Rejected' : 'Reject'}
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </section>
+                </div>
+              </div>
             </div>
 
             {canDecide ? (
-              <div className="sticky bottom-0 z-10 shrink-0 space-y-3 border-t border-ink-100 bg-porcelain-50 px-5 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-                <Field label="Reason code" hint="Required for Reject and Request Info." error={decisionError || undefined}>
-                  <Select value={reasonCode} onChange={(e) => { setReasonCode(e.target.value); setDecisionError(''); }} error={decisionError || undefined}>
-                    <option value="">Select a reason code</option>
-                    {REASON_CODES.map((code) => (
-                      <option key={code} value={code}>{statusLabel(code)}</option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Remarks">
-                  <Textarea
-                    rows={2}
-                    value={remarks}
-                    onChange={(e) => setRemarks(e.target.value)}
-                    placeholder="Remarks recorded in the case history and audit log."
-                  />
-                </Field>
-                <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={closeDrawer}>Close</Button>
-                  <Button variant="danger" className="flex-1" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('REJECTED')}>Reject</Button>
-                  <Button variant="secondary" className="flex-1" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('INFO_REQUIRED')}>Request Info</Button>
-                  <Button variant="primary" className="flex-1" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('APPROVED')}>Approve</Button>
+              <div className="sticky bottom-0 z-10 shrink-0 border-t border-ink-200 bg-white px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12 md:items-end">
+                  <div className="md:col-span-4">
+                    <Field label="Reason code" hint="Required for Reject and Request Info." error={decisionError || undefined}>
+                      <Select value={reasonCode} onChange={(e) => { setReasonCode(e.target.value); setDecisionError(''); }} error={decisionError || undefined}>
+                        <option value="">Select a reason code</option>
+                        {REASON_CODES.map((code) => (
+                          <option key={code} value={code}>{statusLabel(code)}</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </div>
+                  <div className="md:col-span-4">
+                    <Field label="Remarks">
+                      <Textarea
+                        rows={1}
+                        value={remarks}
+                        onChange={(e) => setRemarks(e.target.value)}
+                        placeholder="Remarks recorded in audit log..."
+                      />
+                    </Field>
+                  </div>
+                  <div className="flex flex-wrap gap-2 md:col-span-4 md:justify-end">
+                    <Button variant="secondary" onClick={closeDrawer}>Close</Button>
+                    <Button variant="danger" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('REJECTED')}>Reject</Button>
+                    <Button variant="secondary" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('INFO_REQUIRED')}>Request Info</Button>
+                    <Button variant="primary" disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => requestDecision('APPROVED')}>Approve</Button>
+                  </div>
                 </div>
-                {isAuditor && <p className="text-xs text-ink-500 text-center">Auditor clearance is read-only — decision controls are disabled.</p>}
+                {isAuditor && <p className="mt-2 text-xs text-ink-500 text-center">Auditor clearance is read-only — decision controls are disabled.</p>}
               </div>
             ) : (
-              <div className="sticky bottom-0 z-10 shrink-0 border-t border-ink-100 bg-porcelain-50 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="sticky bottom-0 z-10 shrink-0 border-t border-ink-200 bg-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-ink-600">
                   This case has already been decided ({statusLabel(drawerCase.status)}). Its history above is the record of that decision.
                 </p>
@@ -512,6 +687,34 @@ export default function ManagerKycPage() {
             This is written to the audit log and the customer&apos;s KYC status updates immediately in this prototype.
           </p>
           <FormError message={confirmError} />
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(previewDoc)}
+        onClose={closePreviewModal}
+        title={`KYC Document: ${previewDoc?.name || ''}`}
+        wide
+      >
+        <div className="flex flex-col items-center justify-center p-2 min-h-[360px]">
+          {previewDoc?.mimeType?.startsWith('image/') ? (
+            <img
+              src={previewDoc.url}
+              alt={previewDoc.name}
+              className="max-h-[70vh] max-w-full rounded border border-ink-100 object-contain shadow-xs"
+            />
+          ) : (
+            <iframe
+              src={previewDoc?.url}
+              title={previewDoc?.name || 'KYC Document'}
+              className="h-[70vh] w-full rounded border border-ink-100 bg-white"
+            />
+          )}
+        </div>
+        <div className="mt-4 flex justify-end">
+          <Button variant="secondary" onClick={closePreviewModal}>
+            Close
+          </Button>
         </div>
       </Modal>
     </div>

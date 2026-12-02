@@ -49,6 +49,9 @@ public class CardResponse {
     @Schema(description = "Card operational status (ACTIVE, BLOCKED)", example = "ACTIVE")
     private String status;
 
+    @Schema(description = "Block type when card is blocked (TEMPORARY or PERMANENT)", example = "TEMPORARY")
+    private String blockType;
+
     @Schema(description = "Identifier of the linked funding account", example = "ACC-1001")
     private String linkedAccountId;
 
@@ -162,6 +165,9 @@ public class CardResponse {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public String getBlockType() { return blockType; }
+    public void setBlockType(String blockType) { this.blockType = blockType; }
 
     public String getLinkedAccountId() { return linkedAccountId; }
     public void setLinkedAccountId(String linkedAccountId) { this.linkedAccountId = linkedAccountId; }

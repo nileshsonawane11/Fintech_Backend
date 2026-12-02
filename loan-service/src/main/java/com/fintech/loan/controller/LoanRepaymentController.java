@@ -183,6 +183,16 @@ public class LoanRepaymentController {
         return ResponseEntity.status(status).body(response);
     }
 
+    @PostMapping("/{loanAccountId}/repayments/razorpay/confirm")
+    @Operation(summary = "Confirm Verified Razorpay Loan Repayment")
+    public ResponseEntity<RepaymentResponse> confirmRazorpayRepayment(
+            @PathVariable String loanAccountId,
+            @Valid @RequestBody RazorpayRepaymentConfirmRequest request) {
+        RepaymentResponse response = repaymentService.confirmRazorpayRepayment(
+                loanAccountId, request, SecurityUtils.getAuthenticatedSubject());
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/{loanAccountId}/repayments")
     @Operation(summary = "List Loan Repayments")
     public ResponseEntity<PagedResponse<RepaymentResponse>> listRepayments(

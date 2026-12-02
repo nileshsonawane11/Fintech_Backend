@@ -1,0 +1,2 @@
+ALTER TABLE cards
+    ADD COLUMN IF NOT EXISTS block_type VARCHAR(20);

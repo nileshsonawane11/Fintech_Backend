@@ -240,24 +240,39 @@ public class LoanRepaymentService {
     private RepaymentResponse processInternalAccountRepayment(
             LoanAccount loan, LoanRepayment repayment, LoanRepaymentAttempt attempt, String requestedRepaymentAccountId) {
 
-        LoanRepaymentAccount repAccount = repaymentAccountService.resolveActiveRepaymentAccount(
-                loan.getLoanAccountId(), requestedRepaymentAccountId);
-        repayment.setRepaymentAccountId(repAccount.getRepaymentAccountId());
+        String externalAccountId;
+        String displayAccountLabel;
+
+        if (requestedRepaymentAccountId != null && !requestedRepaymentAccountId.isBlank()) {
+            externalAccountId = requestedRepaymentAccountId.trim();
+            repayment.setRepaymentAccountId(externalAccountId);
+            displayAccountLabel = externalAccountId;
+        } else if (loan.getDisbursementAccountId() != null && !loan.getDisbursementAccountId().isBlank()) {
+            externalAccountId = loan.getDisbursementAccountId();
+            repayment.setRepaymentAccountId(externalAccountId);
+            displayAccountLabel = externalAccountId;
+        } else {
+            LoanRepaymentAccount repAccount = repaymentAccountService.resolveActiveRepaymentAccount(
+                    loan.getLoanAccountId(), null);
+            repayment.setRepaymentAccountId(repAccount.getRepaymentAccountId());
+            externalAccountId = repAccount.getExternalAccountId();
+            displayAccountLabel = repAccount.getMaskedAccountNumber();
+        }
 
         // Validate source account ownership, status, and available balance
         accountServiceClient.validateRepaymentAccount(
-                repAccount.getExternalAccountId(),
+                externalAccountId,
                 loan.getIdentitySubject(),
                 loan.getCustomerId(),
                 loan.getCurrency()
         );
 
-        LedgerBalanceDto balanceDto = ledgerServiceClient.getAccountBalance(repAccount.getExternalAccountId());
+        LedgerBalanceDto balanceDto = ledgerServiceClient.getAccountBalance(externalAccountId);
         BigDecimal available = balanceDto.availableBalance() != null
                 ? balanceDto.availableBalance() : balanceDto.ledgerBalance();
         if (available == null || available.compareTo(repayment.getAmount()) < 0) {
             return failRepayment(loan, repayment, attempt, "INSUFFICIENT_BALANCE",
-                    "Insufficient available balance in repayment account " + repAccount.getMaskedAccountNumber(),
+                    "Insufficient available balance in repayment account " + displayAccountLabel,
                     HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
@@ -267,7 +282,7 @@ public class LoanRepaymentService {
 
         MultiLinePostingRequest ledgerRequest = buildRepaymentLedgerRequest(
                 repayment,
-                repAccount.getExternalAccountId(),
+                externalAccountId,
                 preview
         );
 
@@ -414,6 +429,57 @@ public class LoanRepaymentService {
                 repayment.getRepaymentId()
         );
         return mapper.toRepaymentResponse(repayment);
+    }
+
+    @Transactional
+    public RepaymentResponse confirmRazorpayRepayment(
+            String loanAccountId,
+            com.fintech.loan.dto.request.RepaymentRequests.RazorpayRepaymentConfirmRequest request,
+            String actorSubject) {
+        LoanAccount loan = loanAccountRepository.findWithLockByLoanAccountId(loanAccountId)
+                .orElseThrow(() -> ApiException.notFound("LOAN_ACCOUNT_NOT_FOUND",
+                        "Loan account not found: " + loanAccountId));
+        if (!accessHelper.isOwner(loan, actorSubject)) {
+            throw ApiException.forbidden("ACCESS_DENIED", "You do not own loan account: " + loanAccountId);
+        }
+        if (!"ACTIVE".equalsIgnoreCase(loan.getStatus())) {
+            throw ApiException.unprocessable("LOAN_NOT_ACTIVE",
+                    "Repayments are only allowed on ACTIVE loans. Current status: " + loan.getStatus());
+        }
+
+        Optional<LoanRepayment> existingOpt = repaymentRepository.findByPaymentReference(request.paymentId())
+                .or(() -> repaymentRepository.findByRepaymentReference(request.paymentId()));
+        if (existingOpt.isPresent()) {
+            return processExternalCollectionOutcome(
+                    request.paymentId(), "CAPTURED", request.razorpayPaymentId(), null, null);
+        }
+
+        BigDecimal payAmount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        String repaymentId = "RPM-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+        LoanRepayment repayment = new LoanRepayment();
+        repayment.setRepaymentId(repaymentId);
+        repayment.setRepaymentReference(request.paymentId());
+        repayment.setPaymentReference(request.paymentId());
+        repayment.setIdempotencyKey("RZP-" + request.paymentId());
+        repayment.setLoanAccountId(loan.getLoanAccountId());
+        repayment.setCustomerId(loan.getCustomerId());
+        repayment.setIdentitySubject(loan.getIdentitySubject());
+        repayment.setInstallmentId(request.installmentId());
+        repayment.setRepaymentType(RepaymentType.EMI);
+        repayment.setPaymentMethod(RepaymentMethod.UPI);
+        repayment.setAmount(payAmount);
+        repayment.setCurrency(request.currency() != null && !request.currency().isBlank() ? request.currency() : loan.getCurrency());
+        repayment.setRepaymentStatus(RepaymentStatus.PENDING);
+        repayment.setAutoCollection(false);
+        repayment = repaymentRepository.save(repayment);
+
+        AllocationBreakdown preview = allocationService.previewEmiAllocation(loan, request.installmentId(), payAmount);
+        MultiLinePostingRequest ledgerReq = buildRepaymentLedgerRequest(
+                repayment, LoanConstants.LEDGER_SYSTEM_SETTLEMENT_INR, preview);
+        LedgerPostingResponseDto ledgerResp = ledgerServiceClient.postBatch("RZP-LOAN-" + request.paymentId(), ledgerReq);
+        repayment.setLedgerTransactionReference(ledgerResp.transactionId());
+        repayment.setTransactionReference(request.razorpayPaymentId() != null ? request.razorpayPaymentId() : ledgerResp.transactionId());
+        return finalizeSettledRepayment(loan, repayment);
     }
 
     @Transactional

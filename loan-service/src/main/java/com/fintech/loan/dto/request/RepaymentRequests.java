@@ -45,6 +45,17 @@ public final class RepaymentRequests {
             String vpaOrInstrumentRef
     ) {}
 
+    public record RazorpayRepaymentConfirmRequest(
+            @NotBlank(message = "Payment ID is required")
+            String paymentId,
+            String razorpayPaymentId,
+            @NotNull(message = "Amount is required")
+            @DecimalMin(value = "0.01", message = "Repayment amount must be positive")
+            BigDecimal amount,
+            String currency,
+            String installmentId
+    ) {}
+
     public record PrepaymentQuoteRequest(
             @NotNull(message = "Prepayment amount is required")
             @DecimalMin(value = "1.00", message = "Prepayment amount must be at least 1.00")

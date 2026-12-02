@@ -11,6 +11,9 @@ public class BlockCardRequest {
     @Schema(description = "Optional additional remarks or operator audit note", example = "Card blocked by customer request via web portal")
     private String remarks;
 
+    @Schema(description = "Block type: TEMPORARY or PERMANENT", example = "TEMPORARY")
+    private String blockType;
+
     public String getReason() {
         return (reason == null || reason.isBlank()) ? "CUSTOMER_REQUEST" : reason;
     }
@@ -18,4 +21,7 @@ public class BlockCardRequest {
 
     public String getRemarks() { return remarks; }
     public void setRemarks(String remarks) { this.remarks = remarks; }
+
+    public String getBlockType() { return blockType; }
+    public void setBlockType(String blockType) { this.blockType = blockType; }
 }

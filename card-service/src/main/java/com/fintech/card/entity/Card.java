@@ -51,6 +51,9 @@ public class Card {
     @Column(name = "block_remarks")
     private String blockRemarks;
 
+    @Column(name = "block_type", length = 20)
+    private String blockType;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -103,6 +106,9 @@ public class Card {
 
     public String getBlockRemarks() { return blockRemarks; }
     public void setBlockRemarks(String blockRemarks) { this.blockRemarks = blockRemarks; }
+
+    public String getBlockType() { return blockType; }
+    public void setBlockType(String blockType) { this.blockType = blockType; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }
