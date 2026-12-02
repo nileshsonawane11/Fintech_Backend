@@ -1,3 +1,8 @@
+# Ignore uploaded customer KYC documents
+customer-service/data/kyc-documents/
+
+# Ignore uploaded investment documents
+investment-service/data/investment-documents/
 target/
 /node_modules
 !.mvn/wrapper/maven-wrapper.jar

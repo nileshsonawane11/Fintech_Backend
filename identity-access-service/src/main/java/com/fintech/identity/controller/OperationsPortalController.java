@@ -10,7 +10,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/operations")
-@PreAuthorize("hasRole('OPERATIONS')")
+@PreAuthorize("hasAnyRole('OPERATIONS', 'ADMIN')")
 public class OperationsPortalController {
 
     @GetMapping("/customers")

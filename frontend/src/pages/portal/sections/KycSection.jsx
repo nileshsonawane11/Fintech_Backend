@@ -187,7 +187,15 @@ export default function KycPage() {
       customerService.getProfile().catch(() => null),
       customerService.getKycStatus().catch(() => null),
       customerService.getKycDocuments().catch(() => []),
-    ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
+    ]).then(([profile, kyc, documents]) => {
+      const docsArr = Array.isArray(documents) ? documents : documents?.data || documents?.content || [];
+      return {
+        customer: profile,
+        kyc,
+        kycCase: kyc ? { ...kyc, id: kyc.kycCaseId || kyc.id, documents: docsArr } : (docsArr.length ? { documents: docsArr } : null),
+        documents: docsArr,
+      };
+    })
       .then((res) => { if (live) { setData(res); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your KYC record.'); })
       .finally(() => { if (live) setLoading(false); });
@@ -523,6 +531,72 @@ export default function KycPage() {
     setFormError('');
 
     try {
+      const resolvedDocs = { ...docs };
+      for (const d of DOC_TYPES) {
+        if (!resolvedDocs[d.type]?.documentReferenceId && stagedDocs[d.type]) {
+          const st = stagedDocs[d.type];
+          const uploaded = await customerService.uploadDocumentMultipart({
+            documentType: customerService.mapDocumentType(d.type),
+            documentName: st.name,
+            file: st.file,
+          });
+          resolvedDocs[d.type] = {
+            name: st.name,
+            state: 'UPLOADED',
+            dataUrl: st.dataUrl,
+            size: st.size,
+            documentReferenceId: uploaded?.documentReferenceId || uploaded?.id || '',
+            documentType: uploaded?.documentType || customerService.mapDocumentType(d.type),
+          };
+        }
+      }
+
+      const documentReferences = DOC_TYPES
+        .map((d) => {
+          const item = resolvedDocs[d.type];
+          const docRefId = item?.documentReferenceId || '';
+          if (!docRefId) return null;
+          return {
+            documentType: item?.documentType || customerService.mapDocumentType(d.type),
+            documentReferenceId: docRefId,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 5);
+
+      if (documentReferences.length === 0) {
+        const existingDocs = await customerService.getKycDocuments().catch(() => []);
+        const list = Array.isArray(existingDocs) ? existingDocs : existingDocs?.data || [];
+        for (const item of list.slice(0, 5)) {
+          if (item?.documentReferenceId) {
+            documentReferences.push({
+              documentType: item.documentType || customerService.mapDocumentType(item.type || 'IDENTITY_PROOF'),
+              documentReferenceId: item.documentReferenceId,
+            });
+          }
+        }
+      }
+
+      const payload = {
+        fullName: form.fullName.trim(),
+        dateOfBirth: form.dob,
+        gender: ['MALE', 'FEMALE', 'OTHER'].includes(form.gender) ? form.gender : 'MALE',
+        pan: form.pan.trim().toUpperCase(),
+        aadhaarConsent: Boolean(consent),
+        occupation: toOccupationEnum(form.occupation),
+        annualIncomeRange: toAnnualIncomeRange(form.annualIncome),
+        address: {
+          addressLine1: form.line1.trim(),
+          addressLine2: '',
+          city: form.city.trim(),
+          state: form.state.trim(),
+          postalCode: form.pin.trim(),
+          country: 'INDIA',
+          addressType: 'CURRENT',
+        },
+        documentReferences,
+      };
+      setDocs(resolvedDocs);
       await customerService.submitKyc(payload);
       setJustSubmitted(true);
       setEditing(false);

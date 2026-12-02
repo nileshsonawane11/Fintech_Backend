@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -53,11 +53,13 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
   );
 
   // Part 1(a): A logged-in user visiting /portal/login is redirected to their portal dashboard
+  const submittingRef = useRef(false);
   useEffect(() => {
     if (isSessionExpired) {
       if (logout) logout();
       return;
     }
+    if (submittingRef.current) return;
     if (user && user.customerId) {
       const dest = searchParams.get('redirect') || location.state?.from?.pathname || location.state?.from || '/portal';
       navigate(dest, { replace: true });
@@ -158,6 +160,7 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
     traceForm('CustomerLogin', { identifier: trimmedId, password: targetPwd, role: 'CUSTOMER' });
 
     setLoading(true);
+    submittingRef.current = true;
     try {
       const result = await login(trimmedId, targetPwd);
       if (result?.mfaRequired) {
@@ -172,6 +175,7 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
       const msg = err?.detail || err?.error?.message || err?.errors?.[0]?.message || err?.message || err?.title || 'No account found for these credentials on this sign-in. Check the details, or use the other sign-in if you have the other account type.';
       setError(msg);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };

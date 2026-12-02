@@ -17,8 +17,9 @@ const TAB_DEFS = [
 ];
 
 export default function ManagerTicketsPage() {
-  useDbTick();
+  const dbTick = useDbTick();
   const { managerUser, user: custUser } = useAuth();
+  const { toast } = useToast();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const actor = user?.fullName || user?.name || 'Customer Support Specialist';
@@ -38,7 +39,7 @@ export default function ManagerTicketsPage() {
       .then((rows) => { setTickets(rows); setError(''); })
       .catch((e) => setError(e.message || 'Could not load tickets.'));
   };
-  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [dbTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const counts = useMemo(() => {
     const map = { ALL: tickets?.length || 0 };
@@ -153,7 +154,7 @@ export default function ManagerTicketsPage() {
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-ink-900">{t.subject || '—'}</span>
                     <span className="block text-[13px] text-ink-500">
-                      {t.customer?.fullName || '—'} · {t.id} · {getCategoryLabel(t.category)} · Raised {formatDate(t.createdAt)}
+                      {t.customer?.fullName || t.customerId || '—'} · {t.id} · {getCategoryLabel(t.category)} · Raised {formatDate(t.createdAt)}
                     </span>
                   </span>
                   <StatusChip status={t.status} />
@@ -172,7 +173,7 @@ export default function ManagerTicketsPage() {
               <div className="min-w-0">
                 <h3 className="truncate text-base font-semibold text-midnight-950">{selected.subject || '—'}</h3>
                 <p className="mt-0.5 text-xs text-ink-500">
-                  {selected.customer?.fullName || '—'} · {selected.id} · {getCategoryLabel(selected.category)} · Raised {formatDate(selected.createdAt)}
+                  {selected.customer?.fullName || selected.customerId || '—'} · {selected.id} · {getCategoryLabel(selected.category)} · Raised {formatDate(selected.createdAt)}
                 </p>
                 <div className="mt-2"><StatusChip status={selected.status} /></div>
               </div>

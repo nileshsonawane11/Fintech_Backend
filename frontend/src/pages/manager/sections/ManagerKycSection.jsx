@@ -9,7 +9,7 @@ import {
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
-import { useAuth } from '../../../context/AuthContext.jsx';
+import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const PAGE_SIZE = 10;
 const PENDING_STATUSES = ['PENDING', 'UNDER_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'];
@@ -64,6 +64,7 @@ export default function ManagerKycPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
+  const dbTick = useDbTick();
 
   const [allCases, setAllCases] = useState([]);
   const [rows, setRows] = useState([]);
@@ -85,7 +86,7 @@ export default function ManagerKycPage() {
 
   const loadList = useCallback(async () => {
     traceData('ManagerKycQueue');
-    setLoading(true);
+    if (allCases.length === 0) setLoading(true);
     setLoadError('');
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
@@ -102,7 +103,7 @@ export default function ManagerKycPage() {
     }
   }, [activeTab, query]);
 
-  useEffect(() => { loadList(); }, [loadList]);
+  useEffect(() => { loadList(); }, [loadList, dbTick]);
 
   const counts = TAB_DEFS.reduce((acc, tab) => {
     if (tab.id === 'ALL') {

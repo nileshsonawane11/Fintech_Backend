@@ -13,6 +13,7 @@ import com.fintech.customer.repository.CustomerProfileRepository;
 import com.fintech.customer.repository.KycCaseRepository;
 import com.fintech.customer.security.FieldEncryptionService;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -42,7 +43,6 @@ public class CustomerProfileService {
         this.encryptionService = encryptionService;
     }
 
-    @Transactional
     public CustomerProfileResponse getCurrentCustomer(Jwt jwt) {
 
         if (jwt == null || jwt.getSubject() == null
@@ -60,7 +60,12 @@ public class CustomerProfileService {
                 .orElseGet(() -> {
                     String customerId = "CUS-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
                     CustomerProfile created = CustomerProfile.create(customerId, subject);
-                    return customerProfileRepository.save(created);
+                    try {
+                        return customerProfileRepository.save(created);
+                    } catch (DataIntegrityViolationException ex) {
+                        return customerProfileRepository.findByIdentitySubject(subject)
+                                .orElseThrow(() -> ex);
+                    }
                 });
 
         List<CustomerAddress> customerAddress = customerAddressRepository.findAllByCustomerProfile_Id(profile.getId());

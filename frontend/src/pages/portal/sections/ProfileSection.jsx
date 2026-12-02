@@ -6,7 +6,7 @@ import {
   SectionHeader, Select, StatusChip, useToast,
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
-import { formatDate, formatDateTime, maskPan } from '../../../lib/format.js';
+import { formatDate, formatDateTime, maskPan, statusLabel } from '../../../lib/format.js';
 import { customerService } from '../../../services/customerService.js';
 import { authService } from '../../../services/authService.js';
 import { traceForm } from '../../../lib/trace.js';
@@ -40,12 +40,13 @@ function Row({ label, children }) {
 
 export default function ProfilePage() {
   const { user, logout } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const { toast } = useToast();
   const navigate = useNavigate();
   const customerId = user?.customerId;
 
   const [customer, setCustomer] = useState(null);
+  const [kycData, setKycData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
@@ -66,11 +67,11 @@ export default function ProfilePage() {
       customerService.getKycStatus().catch(() => null),
       customerService.getKycDocuments().catch(() => []),
     ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
-      .then((res) => { if (live) { setCustomer(res.customer); setLoadError(''); } })
+      .then((res) => { if (live) { setCustomer(res.customer); setKycData(res.kyc); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your profile.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId]);
+  }, [customerId, dbTick]);
 
   if (loading) return <PageLoading />;
 
@@ -78,9 +79,15 @@ export default function ProfilePage() {
   const initials = displayName !== '—'
     ? displayName.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
     : '?';
-  const addressText = customer?.address
-    ? [customer.address.line1, customer.address.line2, customer.address.city, customer.address.state, customer.address.pin].filter(Boolean).join(', ')
+  const addrObj = Array.isArray(customer?.customerAddress) && customer.customerAddress.length > 0
+    ? customer.customerAddress[0]
+    : customer?.address;
+  const addressText = addrObj
+    ? (typeof addrObj === 'string'
+        ? addrObj
+        : [addrObj.addressLine1 || addrObj.line1, addrObj.addressLine2 || addrObj.line2, addrObj.city, addrObj.state, addrObj.postalCode || addrObj.pin].filter(Boolean).join(', '))
     : '';
+  const effectiveKycStatus = kycData?.status || customer?.kycStatus || 'NOT_SUBMITTED';
   const lastLogin = user?.lastLogin || user?.lastLoginAt;
 
   async function handlePasswordSubmit(e) {
@@ -165,7 +172,7 @@ export default function ProfilePage() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <StatusChip status={customer?.kycStatus || 'VERIFIED'} />
+            <StatusChip status={effectiveKycStatus} />
           </div>
         </div>
       </Card>
@@ -180,8 +187,11 @@ export default function ProfilePage() {
           <Row label="Date of birth">{customer?.dateOfBirth ? formatDate(customer.dateOfBirth) : '—'}</Row>
           <Row label="Primary email">{customer?.email || user?.email}</Row>
           <Row label="Registered mobile">{customer?.mobileNumber || user?.mobileNumber}</Row>
-          <Row label="PAN">{customer?.panNumber ? maskPan(customer.panNumber) : '—'}</Row>
-          <Row label="Aadhaar status">{customer?.aadhaarNumber ? 'Verified (via OTP)' : 'Not linked'}</Row>
+          <Row label="PAN">{(customer?.pan || customer?.panNumber) ? maskPan(customer.pan || customer.panNumber) : '—'}</Row>
+          <Row label="Aadhaar status">{(customer?.aadhar || customer?.aadhaarNumber) ? 'Verified (linked)' : 'Not linked'}</Row>
+          <Row label="Gender">{customer?.gender ? statusLabel(customer.gender) : '—'}</Row>
+          <Row label="KYC status"><StatusChip status={effectiveKycStatus} /></Row>
+          <Row label="Risk category">{customer?.riskCategory ? statusLabel(customer.riskCategory) : '—'}</Row>
           <Row label="Registered address">{addressText || '—'}</Row>
           <Row label="Last signed in">{lastLogin ? formatDateTime(lastLogin) : '—'}</Row>
         </dl>

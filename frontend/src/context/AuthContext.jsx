@@ -1,11 +1,11 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { authService } from '../services/authService';
 import { customerService } from '../services/customerService';
 import { accountService } from '../services/accountService';
 import { cardService } from '../services/cardService';
 import { loanService } from '../services/loanService';
 import { investmentService } from '../services/investmentService';
-import {getAccessToken, getManagerToken, setTokens} from '../services/api';
+import { getAccessToken, getManagerToken, setTokens, FINEDGE_TAB_ID, invalidateApiReadCache } from '../services/api';
 
 const AuthContext = createContext();
 
@@ -49,9 +49,12 @@ export const AuthProvider = ({ children }) => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
 
+  const userRef = useRef(user);
+  userRef.current = user;
+
   // Sync Customer Financial Data
   const refreshCustomerData = useCallback(async () => {
-    if (!user && !getAccessToken()) return;
+    if (!userRef.current && !getAccessToken()) return;
     try {
       const [profData, accsData, cardsData] = await Promise.all([
         customerService.getProfile().catch(() => null),
@@ -98,27 +101,32 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {
       // Quiet fallback
     }
+  }, []);
+
+  const activeCustomerId = user?.customerId || null;
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    if (user) {
+      localStorage.setItem('finedge_demo_user', JSON.stringify(user));
+      if (user.customerId) {
+        localStorage.setItem('finedge_session_customer_id', user.customerId);
+      }
+    } else {
+      localStorage.removeItem('finedge_demo_user');
+      localStorage.removeItem('finedge_session_customer_id');
+    }
   }, [user]);
 
   useEffect(() => {
-    if (user) {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('finedge_demo_user', JSON.stringify(user));
-        if (user.customerId) {
-          localStorage.setItem('finedge_session_customer_id', user.customerId);
-        }
-      }
+    if (activeCustomerId) {
       refreshCustomerData();
     } else {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem('finedge_demo_user');
-        localStorage.removeItem('finedge_session_customer_id');
-      }
       setAccounts([]);
       setCards([]);
       setProfile(null);
     }
-  }, [user, refreshCustomerData]);
+  }, [activeCustomerId, refreshCustomerData]);
 
   useEffect(() => {
     if (managerUser) {
@@ -256,13 +264,26 @@ export const AuthProvider = ({ children }) => {
         };
       }
 
+      const resolvedRole = role || recordRole;
+      const roleMeta = {
+        ADMIN: { title: 'System Administrator', department: 'Platform Administration' },
+        BANK_MANAGER: { title: 'Branch Manager', department: 'Branch Management' },
+        MANAGER: { title: 'Branch Manager', department: 'Branch Management' },
+        KYC_OFFICER: { title: 'KYC Verification Officer', department: 'KYC & Compliance' },
+        ACCOUNT_OPS: { title: 'Account & Card Operations', department: 'Account Operations' },
+        AUDIT_COMPLIANCE: { title: 'Audit & Compliance Officer', department: 'Audit & Risk' },
+        AUDITOR: { title: 'Audit & Compliance Officer', department: 'Audit & Risk' },
+        CUSTOMER_SUPPORT: { title: 'Customer Support Specialist', department: 'Customer Care' },
+        OPERATIONS: { title: 'Operations Specialist', department: 'Operations' },
+      }[resolvedRole] || { title: 'Operations Specialist', department: 'Operations' };
       const mgr = {
         staffId: res.id || res.customer?.id || res.customerId,
         name: res.fullName || res.name || res.customer?.fullName || 'Staff Member',
         email: res.email || res.customer?.email || identifier,
-        role: recordRole,
-        roleTitle: res.roleTitle || 'Operations Specialist',
-        department: res.department || 'Operations',
+        role: resolvedRole,
+        backendRole: recordRole,
+        roleTitle: res.roleTitle || roleMeta.title,
+        department: res.department || roleMeta.department,
         permissions: res.permissions || [],
         lastLogin: new Date().toISOString()
       };
@@ -390,4 +411,118 @@ export const useAuth = () => {
   return context;
 };
 
-export const useDbTick = () => {};
+const dbTickListeners = new Set();
+let globalDbTick = 0;
+let sharedBroadcastChannel = null;
+let lastFocusCheckAt = 0;
+
+function ensureBroadcastChannel() {
+  if (sharedBroadcastChannel || typeof BroadcastChannel === 'undefined') return sharedBroadcastChannel;
+  try {
+    sharedBroadcastChannel = new BroadcastChannel('finedge_events');
+  } catch {}
+  return sharedBroadcastChannel;
+}
+
+function dispatchLocalDbTick() {
+  globalDbTick += 1;
+  dbTickListeners.forEach((fn) => {
+    try { fn(globalDbTick); } catch {}
+  });
+}
+
+export const bumpDb = ({ sameTabOnly = false } = {}) => {
+  invalidateApiReadCache();
+  dispatchLocalDbTick();
+  if (!sameTabOnly && typeof window !== 'undefined') {
+    const stamp = String(Date.now());
+    try { localStorage.setItem('finedge_last_event_ts', stamp); } catch {}
+    const ch = ensureBroadcastChannel();
+    if (ch) {
+      try { ch.postMessage({ type: 'DB_BUMP', at: Number(stamp), tabId: FINEDGE_TAB_ID }); } catch {}
+    }
+  }
+};
+
+let globalListenerRefCount = 0;
+let cleanupGlobalWindowListeners = null;
+
+function attachGlobalListeners() {
+  globalListenerRefCount += 1;
+  if (cleanupGlobalWindowListeners || typeof window === 'undefined') return;
+
+  const onLocalBump = () => {
+    invalidateApiReadCache();
+    dispatchLocalDbTick();
+  };
+  const onStorage = (e) => {
+    if (e.key === 'finedge_last_event_ts') {
+      invalidateApiReadCache();
+      dispatchLocalDbTick();
+    }
+  };
+  const onVisibility = () => {
+    if (typeof document !== 'undefined' && !document.hidden) {
+      const now = Date.now();
+      if (now - lastFocusCheckAt > 5000) {
+        lastFocusCheckAt = now;
+        invalidateApiReadCache();
+        dispatchLocalDbTick();
+      }
+    }
+  };
+
+  window.addEventListener('finedge:db-bump', onLocalBump);
+  window.addEventListener('storage', onStorage);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const ch = ensureBroadcastChannel();
+  const onChannelMsg = (e) => {
+    if (e?.data?.tabId === FINEDGE_TAB_ID) return;
+    invalidateApiReadCache();
+    dispatchLocalDbTick();
+  };
+  if (ch) ch.addEventListener('message', onChannelMsg);
+
+  cleanupGlobalWindowListeners = () => {
+    window.removeEventListener('finedge:db-bump', onLocalBump);
+    window.removeEventListener('storage', onStorage);
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (ch) ch.removeEventListener('message', onChannelMsg);
+    cleanupGlobalWindowListeners = null;
+  };
+}
+
+function detachGlobalListeners() {
+  globalListenerRefCount = Math.max(0, globalListenerRefCount - 1);
+  if (globalListenerRefCount === 0 && cleanupGlobalWindowListeners) {
+    cleanupGlobalWindowListeners();
+  }
+}
+
+export const useDbTick = (options = 0) => {
+  const pollMs = typeof options === 'number' ? options : (options?.pollMs || 0);
+  const [tick, setTick] = useState(globalDbTick);
+
+  useEffect(() => {
+    const onListener = (next) => setTick(next);
+    dbTickListeners.add(onListener);
+    attachGlobalListeners();
+
+    const timer = pollMs > 0
+      ? setInterval(() => {
+          if (typeof document === 'undefined' || !document.hidden) {
+            bumpDb({ sameTabOnly: true });
+          }
+        }, pollMs)
+      : null;
+
+    return () => {
+      dbTickListeners.delete(onListener);
+      detachGlobalListeners();
+      if (timer) clearInterval(timer);
+    };
+  }, [pollMs]);
+
+  return tick;
+};

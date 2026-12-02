@@ -30,11 +30,11 @@ function customersCsv(rows) {
 function addressText(address) {
   if (!address) return '—';
   if (typeof address === 'string') return address;
-  return [address.line1, address.line2, address.city, address.state, address.pin].filter(Boolean).join(', ') || '—';
+  return [address.line1 || address.addressLine1, address.line2 || address.addressLine2, address.city, address.state, address.pin || address.postalCode].filter(Boolean).join(', ') || '—';
 }
 
 export default function ManagerCustomersPage() {
-  useDbTick();
+  const dbTick = useDbTick();
   const { managerUser, user: custUser } = useAuth();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
@@ -50,11 +50,11 @@ export default function ManagerCustomersPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerCustomersDirectory');
-    managerService.getCustomers().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
+    managerService.getCustomers(query).then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((r) => { if (alive) { setRows(r); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load customers.'); });
     return () => { alive = false; };
-  }, [query]);
+  }, [query, dbTick]);
 
   useEffect(() => {
     if (!selectedId) { setDetail(null); return; }
@@ -296,6 +296,24 @@ export default function ManagerCustomersPage() {
                       </div>
                     )}
                   </section>
+                  {Array.isArray(detail.investments) && (
+                    <section>
+                      <h4 className="mb-2 text-[13px] font-semibold text-ink-700">Investments</h4>
+                      {detail.investments.length === 0 ? <p className="text-sm text-ink-500">No investments —</p> : (
+                        <div className="space-y-2">
+                          {detail.investments.slice(0, 5).map((inv) => (
+                            <Card key={inv.applicationId || inv.id} className="flex items-center justify-between gap-3 p-4 text-sm">
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-ink-900">{inv.productName || inv.productCode || inv.kind || 'Investment'}</p>
+                                <p className="text-xs text-ink-500">{inv.applicationId || inv.id} · {formatINR(inv.principalAmount ?? inv.monthlyAmount ?? inv.annualAmount ?? 0)}</p>
+                              </div>
+                              <StatusChip status={inv.status} />
+                            </Card>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
                   {isAuditor && <p className="text-xs text-ink-500">Auditor view is read-only.</p>}
                 </div>
               )}

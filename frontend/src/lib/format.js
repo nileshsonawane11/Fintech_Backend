@@ -81,7 +81,7 @@ export function statusLabel(status) {
   return String(status)
     .toLowerCase()
     .split('_')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(' ');
 }
 
@@ -91,7 +91,7 @@ export function titleizeSlug(slug) {
   return String(slug)
     .split(/[-_]+/)
     .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
     .join(' ');
 }
 
@@ -101,7 +101,7 @@ export function titleizeSlug(slug) {
  */
 export function productDisplayName(record) {
   if (!record) return '';
-  return record.productName || titleizeSlug(record.productSlug || record.productId) || '';
+  return record.productName || titleizeSlug(record.productSlug || record.productId || record.productCode) || '';
 }
 
 /** Listing-card name: strip the leading brand prefix ('FinEdge Home Loan' → 'Home Loan'). */

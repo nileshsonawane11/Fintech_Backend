@@ -17,6 +17,8 @@ const TAB_DEFS = [
   { id: 'REJECTED', label: 'Declined' },
 ];
 
+const PENDING_CARD_STATUSES = ['UNDER_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'SUBMITTED'];
+
 const DECLINE_CODES = [
   { value: 'CREDIT_SCORE', label: 'Credit score does not meet policy' },
   { value: 'INSUFFICIENT_INCOME', label: 'Income insufficient for the requested limit' },
@@ -79,7 +81,7 @@ export default function ManagerCardsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  useDbTick();
+  const dbTick = useDbTick();
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
@@ -105,7 +107,14 @@ export default function ManagerCardsPage() {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getCardApplications());
       const q = query.trim().toLowerCase();
-      const filtered = all.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+      const matchesTab = (status) => {
+        if (!tab || tab === 'ALL') return true;
+        if (tab === 'UNDER_REVIEW') return PENDING_CARD_STATUSES.includes(status);
+        if (tab === 'APPROVED') return ['APPROVED', 'ISSUED'].includes(status);
+        if (tab === 'REJECTED') return ['REJECTED', 'DECLINED'].includes(status);
+        return status === tab;
+      };
+      const filtered = all.filter((r) => matchesTab(r.status) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -116,7 +125,7 @@ export default function ManagerCardsPage() {
     }
   }, [tab, query]);
 
-  useEffect(() => { load(); }, [load, refreshKey]);
+  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
 
     useEffect(() => {
     if (!detailId) return undefined;
@@ -168,7 +177,7 @@ export default function ManagerCardsPage() {
     count: t.id === 'ALL'
       ? allRows.length
       : t.id === 'UNDER_REVIEW'
-        ? allRows.filter((r) => r.status === 'UNDER_REVIEW' || r.status === 'PENDING' || r.status === 'PENDING_APPROVAL').length
+        ? allRows.filter((r) => PENDING_CARD_STATUSES.includes(r.status)).length
         : t.id === 'APPROVED'
           ? allRows.filter((r) => r.status === 'APPROVED' || r.status === 'ISSUED').length
           : allRows.filter((r) => r.status === 'REJECTED' || r.status === 'DECLINED').length,
@@ -418,7 +427,7 @@ export default function ManagerCardsPage() {
                 <p className="text-[13px] text-ink-500">
                   This card has been issued{detail.dispatchRef ? ` · dispatch reference ${detail.dispatchRef}` : ''}. No further actions are available.
                 </p>
-              ) : (detail.status === 'UNDER_REVIEW' || detail.status === 'PENDING' || detail.status === 'PENDING_APPROVAL') ? (
+              ) : PENDING_CARD_STATUSES.includes(detail.status) ? (
                 <div className="space-y-3">
                   <FormError message={formError} />
                   {credit && (

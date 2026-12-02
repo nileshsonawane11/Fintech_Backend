@@ -2,29 +2,35 @@
 import { apiRequest } from './api.js';
 
 export const notificationService = {
-  async getNotifications({ unreadOnly = false, limit = 20 } = {}) {
+  async getNotifications({ unreadOnly = false, limit = 20, isManager = false } = {}) {
     const query = new URLSearchParams({
       unreadOnly: String(Boolean(unreadOnly)),
       limit: String(Math.max(1, Math.min(Number(limit) || 20, 100)))
     }).toString();
-    return apiRequest(`/api/v1/notifications?${query}`);
+    return apiRequest(`/api/v1/notifications?${query}`, { isManager });
   },
 
-  async getUnreadCount() {
-    const res = await this.getNotifications({ unreadOnly: true, limit: 50 });
+  async getUnreadCount({ isManager = false } = {}) {
+    const direct = await apiRequest('/api/v1/notifications/unread/count', { isManager }).catch(() => null);
+    if (direct && (typeof direct.unreadCount === 'number' || typeof direct.count === 'number')) {
+      return direct.unreadCount ?? direct.count ?? 0;
+    }
+    const res = await this.getNotifications({ unreadOnly: true, limit: 50, isManager });
     const list = Array.isArray(res) ? res : res?.data || res?.content || [];
     return res?.unreadCount ?? list.filter((n) => !n.read).length;
   },
 
-  async markRead(notificationId) {
+  async markRead(notificationId, { isManager = false } = {}) {
     return apiRequest(`/api/v1/notifications/${encodeURIComponent(notificationId)}/read`, {
-      method: 'PATCH'
+      method: 'PATCH',
+      isManager
     });
   },
 
-  async markAllRead() {
+  async markAllRead({ isManager = false } = {}) {
     return apiRequest('/api/v1/notifications/read-all', {
-      method: 'PATCH'
+      method: 'PATCH',
+      isManager
     });
   },
 

@@ -18,7 +18,7 @@ registerReachabilityProbe(async () => {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId = controller ? setTimeout(() => controller.abort(), 600) : null;
       try {
-        const res = await fetch(`${BASE_URL}/api/v1/auth/health`, {
+        const res = await fetch(`${BASE_URL}/actuator/health`, {
           method: 'GET',
           headers: { 'Accept': 'application/json' },
           signal: controller?.signal
@@ -108,13 +108,28 @@ const TOKEN_KEY = 'finedge_access_token';
 const REFRESH_TOKEN_KEY = 'finedge_refresh_token';
 const MANAGER_TOKEN_KEY = 'finedge_manager_token';
 
+export const FINEDGE_TAB_ID = typeof crypto !== 'undefined' && crypto.randomUUID
+  ? crypto.randomUUID()
+  : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+
+const GET_CACHE_TTL_MS = 2500;
+const getInflight = new Map();
+const getCache = new Map();
+
+export function invalidateApiReadCache() {
+  getInflight.clear();
+  getCache.clear();
+}
+
 export const getAccessToken = () => (typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null);
 export const setTokens = (accessToken, refreshToken) => {
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   if (accessToken) localStorage.setItem(TOKEN_KEY, accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
 };
 export const clearTokens = () => {
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -125,10 +140,12 @@ export const clearTokens = () => {
 
 export const getManagerToken = () => (typeof localStorage !== 'undefined' ? localStorage.getItem(MANAGER_TOKEN_KEY) : null);
 export const setManagerToken = (token) => {
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   if (token) localStorage.setItem(MANAGER_TOKEN_KEY, token);
 };
 export const clearManagerToken = () => {
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(MANAGER_TOKEN_KEY);
 };
@@ -151,16 +168,33 @@ export const getProduct = (slug, options = {}) => {
   return list.find(p => p.slug === slug) || null;
 };
 
+const SITE_CONTENT_STORAGE_KEY = 'finedge_admin_site_content';
+const SETTINGS_STORAGE_KEY = 'finedge_admin_settings';
+
+function readStoredJson(storageKey, fallbackObj) {
+  if (typeof localStorage === 'undefined') return fallbackObj;
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return fallbackObj;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? { ...fallbackObj, ...parsed } : fallbackObj;
+  } catch {
+    return fallbackObj;
+  }
+}
+
 export const getContent = (key = null) => {
-  if (!key) return FACTORY_SITE_CONTENT;
-  return FACTORY_SITE_CONTENT[key] ?? null;
+  const merged = readStoredJson(SITE_CONTENT_STORAGE_KEY, FACTORY_SITE_CONTENT);
+  if (!key) return merged;
+  return merged[key] ?? null;
 };
 
-export const getSettings = () => FACTORY_SETTINGS;
+export const getSettings = () => readStoredJson(SETTINGS_STORAGE_KEY, FACTORY_SETTINGS);
 
 export const getSetting = (key) => {
   if (!key) return null;
-  return FACTORY_SETTINGS[key] ?? null;
+  const settings = getSettings();
+  return settings[key] ?? null;
 };
 
 export const apiRequest = async (endpoint, options = {}) => {
@@ -172,8 +206,25 @@ export const apiRequest = async (endpoint, options = {}) => {
     } catch {}
   }
 
+  const cacheScope = options.isManager ? 'M' : 'C';
+  const hasToken = Boolean(options.isManager ? getManagerToken() : getAccessToken());
+  const readKey = method === 'GET' && !options.skipCache ? `${cacheScope}:${hasToken ? '1' : '0'}:${endpoint}` : null;
+
+  if (readKey) {
+    const cached = getCache.get(readKey);
+    if (cached && Date.now() - cached.at < GET_CACHE_TTL_MS) {
+      return cached.data;
+    }
+    if (getInflight.has(readKey)) {
+      return getInflight.get(readKey);
+    }
+  } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    invalidateApiReadCache();
+  }
+
   traceRequest(method, endpoint, bodyParsed);
 
+  const executeFetch = async () => {
   const url = `${BASE_URL}${endpoint}`;
   const token = options.isManager ? getManagerToken() : getAccessToken();
 
@@ -204,11 +255,16 @@ export const apiRequest = async (endpoint, options = {}) => {
       setServerMode('server');
     }
 
-    if (response.status === 401 && !options._retry && !options.isManager) {
-      const refreshed = await tryRefreshToken();
+    if (
+      response.status === 401
+      && !options._retry
+      && !options.isManager
+      && !endpoint.includes('/auth/login')
+      && !endpoint.includes('/auth/refresh')
+    ) {
+      const refreshed = await tryRefreshToken(token);
       if (refreshed) {
-        options._retry = true;
-        return apiRequest(endpoint, options);
+        return apiRequest(endpoint, { ...options, _retry: true });
       }
     }
 
@@ -259,6 +315,24 @@ export const apiRequest = async (endpoint, options = {}) => {
     }
 
     traceResponse(endpoint, response.status, data);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && typeof window !== 'undefined' && !endpoint.includes('/auth/')) {
+      invalidateApiReadCache();
+      const stamp = String(Date.now());
+      window.dispatchEvent(new CustomEvent('finedge:db-bump', { detail: { method, endpoint, at: Number(stamp), tabId: FINEDGE_TAB_ID } }));
+      try {
+        localStorage.setItem('finedge_last_event_ts', stamp);
+      } catch {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('finedge_events');
+          ch.postMessage({ type: 'DB_BUMP', method, endpoint, at: Number(stamp), tabId: FINEDGE_TAB_ID });
+          ch.close();
+        }
+      } catch {}
+    }
+    if (readKey) {
+      getCache.set(readKey, { data, at: Date.now() });
+    }
     return data;
   } catch (err) {
     if (err.status) {
@@ -277,26 +351,48 @@ export const apiRequest = async (endpoint, options = {}) => {
       message: 'Network connection failed. The server could not be reached.'
     };
   }
+  };
+
+  if (readKey) {
+    const p = executeFetch().finally(() => {
+      getInflight.delete(readKey);
+    });
+    getInflight.set(readKey, p);
+    return p;
+  }
+  return executeFetch();
 };
 
-const tryRefreshToken = async () => {
+let refreshPromise = null;
+
+const tryRefreshToken = async (failedAccessToken = null) => {
   if (typeof localStorage === 'undefined') return false;
+  if (refreshPromise) return refreshPromise;
+  const currentAccessToken = localStorage.getItem(TOKEN_KEY);
+  if (failedAccessToken && currentAccessToken && currentAccessToken !== failedAccessToken) {
+    return true;
+  }
   const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
   if (!refreshToken) return false;
-  try {
-    const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      setTokens(data.accessToken, data.refreshToken);
-      return true;
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setTokens(data.accessToken, data.refreshToken);
+        return true;
+      }
+    } catch (e) {
+      console.error('Refresh token failed', e);
     }
-  } catch (e) {
-    console.error('Refresh token failed', e);
-  }
-  clearTokens();
-  return false;
+    clearTokens();
+    return false;
+  })().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
 };

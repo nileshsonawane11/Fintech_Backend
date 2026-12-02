@@ -26,6 +26,7 @@ const QUEUES = [
   { key: 'accountAppsPending', label: 'Account applications' },
   { key: 'loanAppsPending', label: 'Loan applications' },
   { key: 'cardAppsPending', label: 'Card applications' },
+  { key: 'investmentAppsPending', label: 'Investment applications' },
   { key: 'ticketsOpen', label: 'Support tickets (open)' },
 ];
 
@@ -50,7 +51,7 @@ function slaLabel(oldestAt) {
 }
 
 export default function ManagerReportsPage() {
-  useDbTick();
+  const dbTick = useDbTick();
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
 
@@ -61,7 +62,7 @@ export default function ManagerReportsPage() {
       .then((s) => { if (alive) { setSummary(s); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load reports.'); });
     return () => { alive = false; };
-  }, []);
+  }, [dbTick]);
 
   function summaryCsv(s) {
     const rows = [

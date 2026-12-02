@@ -1,139 +1,129 @@
 import { traceData } from '../../../lib/trace.js';
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowRight, CreditCard, FileText, History, Inbox, LifeBuoy, Receipt, ShieldCheck,
+  Activity, ArrowRight, Building2, CreditCard, FileText, History, Inbox,
+  LifeBuoy, PiggyBank, Receipt, RefreshCw, ShieldCheck,
 } from 'lucide-react';
-import {
-  Button, Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip, Table,
-} from '../../../components/ui.jsx';
-import { ageOf, formatDate, formatDateTime, formatINR, productDisplayName, statusLabel } from '../../../lib/format.js';
+import { Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip, Table } from '../../../components/ui.jsx';
+import { ageOf, formatDateTime, formatINR, statusLabel } from '../../../lib/format.js';
 import { hasSectionAccess, managerService } from '../../../services/managerService.js';
-import { useAuth } from '../../../context/AuthContext.jsx';
-import { getSetting } from '../../../services/api.js';
+import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
-const LOAN_PENDING_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION'];
-const KYC_PENDING_STATUSES = ['PENDING', 'UNDER_REVIEW'];
-
-function ageHours(iso) {
-  if (!iso) return null;
-  const start = new Date(iso).getTime();
-  if (Number.isNaN(start)) return null;
-  return (Date.now() - start) / 3600000;
-}
-
-function getSlaThresholds() {
-  try {
-    return getSetting('slaThresholds') || { amberHours: 24, redHours: 72 };
-  } catch {
-    return { amberHours: 24, redHours: 72 };
-  }
-}
-
-function slaNote(iso) {
-  const hours = ageHours(iso);
-  if (hours === null) return '';
-  const thresholds = getSlaThresholds();
-  if (hours > thresholds.redHours) return `Over ${thresholds.redHours} hours old — needs attention first.`;
-  if (hours > thresholds.amberHours) return `Over ${thresholds.amberHours} hours old.`;
-  return '';
-}
-
-function QueueCell({ icon: Icon, label, queue, to, onOpen, canAccess }) {
-  const note = slaNote(queue?.oldestAt);
-
-  if (!canAccess) {
-    return (
-      <div className="bg-white px-5 py-4 text-left cursor-default">
-        <span className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-2 text-sm font-medium text-ink-500">
-            <Icon className="h-4 w-4 text-ink-400" aria-hidden /> {label}
-          </span>
+function QueueCell({ icon: Icon, label, queue, to, accessible }) {
+  const count = queue?.count ?? 0;
+  const content = (
+    <Card className={`flex h-full flex-col justify-between p-4 transition-colors ${accessible ? 'hover:border-midnight-400 hover:shadow-sm' : 'opacity-70'}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-midnight-50 text-midnight-800">
+          <Icon className="h-4.5 w-4.5" aria-hidden />
         </span>
-        <span className="tnum mt-3 block text-3xl font-semibold text-midnight-950">{queue?.count ?? '—'}</span>
-        <span className="mt-1 block text-[13px] text-ink-500">
-          Oldest: {queue?.oldestAt ? ageOf(queue.oldestAt) : '—'}
-        </span>
+        {accessible ? (
+          <ArrowRight className="h-4 w-4 text-ink-300" aria-hidden />
+        ) : (
+          <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-500">Restricted</span>
+        )}
       </div>
-    );
-  }
+      <div className="mt-3">
+        <p className="tnum font-sans text-2xl font-bold text-midnight-950">{count}</p>
+        <p className="mt-0.5 text-xs font-semibold text-ink-800">{label}</p>
+        <p className="mt-1 text-[11px] text-ink-500">
+          {count > 0 && queue?.oldestAt ? `Oldest ${ageOf(queue.oldestAt)}` : count > 0 ? 'Awaiting action' : 'Queue clear'}
+        </p>
+      </div>
+    </Card>
+  );
 
+  if (!accessible) return <div>{content}</div>;
   return (
-    <button
-      type="button"
-      onClick={() => onOpen(to)}
-      className="bg-white px-5 py-4 text-left transition-colors hover:bg-midnight-50/60"
-    >
-      <span className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2 text-sm font-medium text-ink-600">
-          <Icon className="h-4 w-4 text-midnight-700" aria-hidden /> {label}
-        </span>
-        <ArrowRight className="h-4 w-4 text-ink-300" aria-hidden />
-      </span>
-      <span className="tnum mt-3 block text-3xl font-semibold text-midnight-950">{queue?.count ?? '—'}</span>
-      <span className="mt-1 block text-[13px] text-ink-500">
-        Oldest: {queue?.oldestAt ? ageOf(queue.oldestAt) : '—'}
-      </span>
-      {note && (
-        <span className={`mt-1 block text-xs font-medium ${ageHours(queue?.oldestAt) > getSlaThresholds().redHours ? 'text-danger-600' : 'text-warning-600'}`}>
-          {note}
-        </span>
-      )}
-    </button>
+    <Link to={to} className="block h-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-bank-primary rounded-xl">
+      {content}
+    </Link>
   );
 }
 
-export default function ManagerDashboardPage() {
+function eventIcon(section) {
+  switch (section) {
+    case 'accounts': return FileText;
+    case 'kyc': return ShieldCheck;
+    case 'cards': return CreditCard;
+    case 'loans': return Receipt;
+    case 'investments': return PiggyBank;
+    case 'tickets': return LifeBuoy;
+    default: return Activity;
+  }
+}
+
+export default function ManagerDashboard() {
+  const { managerUser } = useAuth();
+  const dbTick = useDbTick();
   const navigate = useNavigate();
-  const { managerUser, user: custUser } = useAuth();
-  const user = managerUser || custUser;
 
   const [summary, setSummary] = useState(null);
-  const [kycPreview, setKycPreview] = useState([]);
-  const [loanPreview, setLoanPreview] = useState([]);
+  const [liveEvents, setLiveEvents] = useState({ events: [], pendingCount: 0 });
+  const [eventFilter, setEventFilter] = useState('ALL');
   const [decisions, setDecisions] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [previews, setPreviews] = useState({
+    kyc: [],
+    accounts: [],
+    loans: [],
+    cards: [],
+    investments: [],
+    tickets: [],
+  });
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
+  const can = useCallback((section) => hasSectionAccess(section, managerUser), [managerUser]);
+
+  const loadDashboard = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    else setRefreshing(true);
+    traceData('ManagerDashboard');
+    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+    try {
+      const [s, evData, kycRows, accRows, loanRows, cardRows, invRows, ticketRows, d] = await Promise.all([
+        managerService.getReportsSummary(),
+        managerService.getLiveEvents({ managerUser, limit: 16 }),
+        can('kyc') ? managerService.getKycApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('accounts') ? managerService.getAccountApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('loans') ? managerService.getLoanApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('cards') ? managerService.getCardApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('investments') ? managerService.getInvestmentApplications().then(toArr).catch(() => []) : Promise.resolve([]),
+        can('tickets') ? managerService.listAllTickets().then(toArr).catch(() => []) : Promise.resolve([]),
+        managerService.getMyDecisions(10).then(toArr).catch(() => []),
+      ]);
+
+      setSummary(s);
+      setLiveEvents(evData || { events: [], pendingCount: 0 });
+      setDecisions(d);
+      setPreviews({
+        kyc: kycRows.filter((r) => ['PENDING', 'UNDER_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
+        accounts: accRows.filter((r) => ['UNDER_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'PENDING_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
+        loans: loanRows.filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENTS_VERIFIED', 'DOCUMENT_VERIFICATION', 'PENDING'].includes(r.status)).slice(0, 4),
+        cards: cardRows.filter((r) => ['UNDER_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'PENDING_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
+        investments: invRows.filter((r) => ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'VERIFICATION'].includes(r.status)).slice(0, 4),
+        tickets: ticketRows.filter((r) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(r.status || 'OPEN').toUpperCase())).slice(0, 4),
+      });
+      setLastSyncedAt(new Date().toISOString());
+      setError('');
+    } catch (e) {
+      setError(e?.message || 'Could not load operations dashboard.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [managerUser, can]);
 
   useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      traceData('ManagerDashboard');
-      setLoading(true);
-      setError('');
-      try {
-        const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-        const [sum, kycRows, loanRows, myDecisions] = await Promise.all([
-          managerService.getReportsSummary().catch(() => null),
-          managerService.getKycApplications({}).then(toArr).catch(() => []),
-          managerService.getLoanApplications().then(toArr).catch(() => []),
-          user?.email ? managerService.getMyDecisions().then(toArr).catch(() => []) : Promise.resolve([]),
-        ]);
-        if (cancelled) return;
-        setSummary(sum);
-        setKycPreview(kycRows.filter((r) => KYC_PENDING_STATUSES.includes(r.status)).slice(0, 5));
-        setLoanPreview(loanRows.filter((r) => LOAN_PENDING_STATUSES.includes(r.status)).slice(0, 5));
-        setDecisions(myDecisions || []);
-      } catch (err) {
-        if (!cancelled) setError(err.message || 'Could not load the dashboard. Try again.');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [user?.email, user?.name, user?.fullName]);
+    const isInitial = summary === null;
+    loadDashboard({ silent: !isInitial });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dbTick, managerUser?.role]);
 
-  if (loading) return <PageLoading />;
-
-  if (error) {
-    return (
-      <div className="space-y-4">
-        <SectionHeader eyebrow="Staff Console" title="Dashboard" description="Work queues and today's operating picture." />
-        <FormError message={error} />
-        <Button variant="secondary" onClick={() => window.location.reload()}>Retry</Button>
-      </div>
-    );
-  }
+  if (loading && !summary) return <PageLoading />;
 
   const queues = summary?.queues || {};
   const tiles = [
@@ -141,97 +131,300 @@ export default function ManagerDashboardPage() {
     { icon: FileText, label: 'Account apps', queue: queues.accountAppsPending, to: '/manager/accounts', section: 'accounts' },
     { icon: Receipt, label: 'Loan apps', queue: queues.loanAppsPending, to: '/manager/loans', section: 'loans' },
     { icon: CreditCard, label: 'Card apps', queue: queues.cardAppsPending, to: '/manager/cards', section: 'cards' },
+    { icon: PiggyBank, label: 'Investment apps', queue: queues.investmentAppsPending, to: '/manager/investments', section: 'investments' },
     { icon: LifeBuoy, label: 'Open tickets', queue: queues.ticketsOpen, to: '/manager/support', section: 'tickets' },
   ];
 
   const referenceStats = [
     { label: 'Customers', value: summary ? String(summary.customers) : '—' },
-    { label: 'Accounts', value: summary ? String(summary.accounts) : '—' },
+    { label: 'Accounts opened', value: summary ? String(summary.accounts) : '—' },
     { label: 'Total deposits', value: summary ? formatINR(summary.totalDeposits) : '—' },
     { label: 'Active loans', value: summary ? String(summary.activeLoans) : '—' },
     { label: 'Loan book', value: summary ? formatINR(summary.loanBook) : '—' },
     { label: 'Cards issued', value: summary ? String(summary.cardsIssued) : '—' },
     { label: 'Investments', value: summary ? String(summary.investments) : '—' },
+    { label: 'Branches', value: summary ? String(summary.branchesCount ?? 0) : '—' },
   ];
 
+  const filteredEvents = eventFilter === 'PENDING'
+    ? (liveEvents?.events || []).filter((e) => e.isPending)
+    : (liveEvents?.events || []);
+
   const kycColumns = [
-    { key: 'id', label: 'Ref', render: (r) => <span className="font-medium text-midnight-900">{r.id}</span> },
-    { key: 'customerName', label: 'Customer', render: (r) => r.customerName || r.applicantName || '—' },
+    {
+      key: 'customer', label: 'Applicant',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.customerName || r.customer?.fullName || '—'}</p>
+          <p className="font-mono text-xs text-ink-500">{r.customerId}</p>
+        </div>
+      ),
+    },
+    { key: 'risk', label: 'Risk', render: (r) => <StatusChip status={r.riskCategory || r.risk || 'UNASSESSED'} /> },
+    { key: 'age', label: 'Waiting', render: (r) => <span className="text-[13px] text-ink-600">{ageOf(r.submittedAt)}</span> },
     { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
-    { key: 'submittedAt', label: 'Age', render: (r) => ageOf(r.submittedAt) },
+  ];
+
+  const accountColumns = [
+    {
+      key: 'customer', label: 'Applicant',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.customerName || r.customer?.fullName || r.customerId}</p>
+          <p className="font-mono text-xs text-ink-500">{r.productCode || r.productName || 'Account'}</p>
+        </div>
+      ),
+    },
+    { key: 'funding', label: 'Initial Funding', align: 'right', render: (r) => <span className="tnum font-semibold">{formatINR(r.initialFunding ?? r.initialFundingAmount ?? 0)}</span> },
+    { key: 'age', label: 'Submitted', render: (r) => <span className="text-[13px] text-ink-600">{ageOf(r.submittedAt)}</span> },
+    { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
   ];
 
   const loanColumns = [
-    { key: 'id', label: 'Ref', render: (r) => <span className="font-medium text-midnight-900">{r.id}</span> },
-    { key: 'customerName', label: 'Customer', render: (r) => r.customerName || r.applicantName || '—' },
-    { key: 'amount', label: 'Amount', align: 'right', render: (r) => formatINR(r.amount) },
+    {
+      key: 'customer', label: 'Applicant',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.customerName || r.customer?.fullName || r.customerId}</p>
+          <p className="font-mono text-xs text-ink-500">{r.productName || r.productCode || r.id}</p>
+        </div>
+      ),
+    },
+    { key: 'amount', label: 'Requested', align: 'right', render: (r) => <span className="tnum font-semibold">{formatINR(r.amount ?? r.requestedAmount)}</span> },
+    { key: 'age', label: 'Submitted', render: (r) => <span className="text-[13px] text-ink-600">{ageOf(r.submittedAt)}</span> },
     { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
-    { key: 'submittedAt', label: 'Age', render: (r) => ageOf(r.submittedAt) },
   ];
 
+  const cardColumns = [
+    {
+      key: 'customer', label: 'Applicant',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.customerName || r.customer?.fullName || r.customerId}</p>
+          <p className="font-mono text-xs text-ink-500">{r.productName || r.cardName || r.cardType || 'Card'}</p>
+        </div>
+      ),
+    },
+    { key: 'limit', label: 'Requested Limit', align: 'right', render: (r) => <span className="tnum font-semibold">{r.requestedLimit ? formatINR(r.requestedLimit) : 'Standard'}</span> },
+    { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
+  ];
+
+  const investmentColumns = [
+    {
+      key: 'customer', label: 'Investor',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.customerName || r.customerId}</p>
+          <p className="font-mono text-xs text-ink-500">{r.productCode || r.kind || 'Investment'}</p>
+        </div>
+      ),
+    },
+    { key: 'amount', label: 'Amount', align: 'right', render: (r) => <span className="tnum font-semibold">{formatINR(r.principalAmount ?? r.monthlyAmount ?? r.annualAmount ?? 0)}</span> },
+    { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
+  ];
+
+  const ticketColumns = [
+    {
+      key: 'subject', label: 'Ticket',
+      render: (r) => (
+        <div>
+          <p className="font-semibold text-ink-900">{r.subject || r.id}</p>
+          <p className="text-xs text-ink-500">{r.customerName || r.customerId} · {r.category || 'General'}</p>
+        </div>
+      ),
+    },
+    { key: 'age', label: 'Opened', render: (r) => <span className="text-[13px] text-ink-600">{ageOf(r.createdAt || r.updatedAt)}</span> },
+    { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
+  ];
+
+  const visibleQueues = [
+    can('accounts') && { key: 'accounts', title: 'Account applications', to: '/manager/accounts', rows: previews.accounts, columns: accountColumns, rowKey: (r) => r.id || r.accountApplicationId, emptyTitle: 'No pending account apps', emptyBody: 'New account requests submitted by customers will appear here immediately.' },
+    can('kyc') && { key: 'kyc', title: 'KYC verification queue', to: '/manager/kyc', rows: previews.kyc, columns: kycColumns, rowKey: (r) => r.id || r.kycCaseId, emptyTitle: 'KYC queue is clear', emptyBody: 'New identity verification cases awaiting review will appear here.' },
+    can('loans') && { key: 'loans', title: 'Loan applications', to: '/manager/loans', rows: previews.loans, columns: loanColumns, rowKey: (r) => r.id || r.loanApplicationId, emptyTitle: 'No pending loan applications', emptyBody: 'Loan applications awaiting sanction or disbursement appear here.' },
+    can('cards') && { key: 'cards', title: 'Card applications', to: '/manager/cards', rows: previews.cards, columns: cardColumns, rowKey: (r) => r.id || r.cardApplicationId, emptyTitle: 'No pending card apps', emptyBody: 'Customer credit and debit card requests awaiting approval appear here.' },
+    can('investments') && { key: 'investments', title: 'Investment applications', to: '/manager/investments', rows: previews.investments, columns: investmentColumns, rowKey: (r) => r.applicationId || r.id, emptyTitle: 'No pending investment apps', emptyBody: 'Fixed Deposit, RD, SIP and SSY applications awaiting approval appear here.' },
+    can('tickets') && { key: 'tickets', title: 'Open support tickets', to: '/manager/support', rows: previews.tickets, columns: ticketColumns, rowKey: (r) => r.id || r.ticketNumber, emptyTitle: 'No open support tickets', emptyBody: 'Customer grievance and service requests will appear here.' },
+  ].filter(Boolean);
+
   return (
-    <div>
-      <SectionHeader titleAs="h1"
-        eyebrow="Staff Console"
-        title="Dashboard"
-        description="Work queues and today's operating picture across deposits, cards and loans."
+    <div className="space-y-8">
+      <SectionHeader
+        titleAs="h1"
+        eyebrow={`${managerUser?.roleTitle || managerUser?.role || 'Staff'} Console`}
+        title={`Good day, ${managerUser?.fullName || managerUser?.name || 'Operations Team'}`}
+        description="Real-time customer requests, live queue metrics and operational activity tailored to your role."
+        action={(
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-50 px-3 py-1 text-xs font-semibold text-success-700 border border-success-200">
+              <span className="h-2 w-2 rounded-full bg-success-600 animate-pulse" aria-hidden />
+              Live sync{lastSyncedAt ? ` · ${formatDateTime(lastSyncedAt)}` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => loadDashboard({ silent: true })}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 hover:border-bank-primary hover:text-bank-primary disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden />
+              Refresh
+            </button>
+          </div>
+        )}
       />
 
-      <div className="grid divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-100 bg-white shadow-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-5">
-        {tiles.map((t) => (
-          <QueueCell key={t.label} icon={t.icon} label={t.label} queue={t.queue} to={t.to} onOpen={navigate} canAccess={hasSectionAccess(t.section, user)} />
-        ))}
-      </div>
+      <FormError message={error} />
 
-      <div className="mt-8">
-        <h2 className="mb-3 text-base font-semibold text-midnight-950">Operating picture</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
+      {/* Live Incoming Requests & Events */}
+      <section aria-label="Live incoming events">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-midnight-950">Live events &amp; incoming customer requests</h2>
+            {liveEvents?.pendingCount > 0 && (
+              <span className="rounded-full bg-danger-600 px-2 py-0.5 text-xs font-bold text-white">
+                {liveEvents.pendingCount} active
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5">
+            {[
+              { id: 'ALL', label: 'All events' },
+              { id: 'PENDING', label: `Pending (${liveEvents?.pendingCount || 0})` },
+            ].map((tabItem) => (
+              <button
+                key={tabItem.id}
+                type="button"
+                onClick={() => setEventFilter(tabItem.id)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  eventFilter === tabItem.id
+                    ? 'bg-bank-primary text-white shadow-xs'
+                    : 'bg-white text-ink-600 border border-ink-200 hover:bg-porcelain-50'
+                }`}
+              >
+                {tabItem.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredEvents.length === 0 ? (
+          <EmptyState
+            icon={Activity}
+            title="No incoming customer events yet"
+            body="When customers request a new account, submit KYC, apply for a loan/card/investment, or open a support ticket, the event will stream here in real time."
+          />
+        ) : (
+          <Card className="divide-y divide-ink-100 overflow-hidden shadow-sm">
+            {filteredEvents.slice(0, 8).map((ev) => {
+              const Icon = eventIcon(ev.section);
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => navigate(ev.to)}
+                  className="flex w-full items-center gap-3.5 px-5 py-3.5 text-left transition-colors hover:bg-porcelain-50"
+                >
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                    ev.isPending ? 'bg-bank-primary-light text-bank-primary' : 'bg-ink-100 text-ink-600'
+                  }`}>
+                    <Icon className="h-4.5 w-4.5" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm font-semibold text-ink-900">{ev.title}</p>
+                      <StatusChip status={ev.status} />
+                    </div>
+                    <p className="mt-0.5 truncate text-[13px] text-ink-600">{ev.detail}</p>
+                  </div>
+                  <div className="hidden sm:flex shrink-0 items-center gap-2 text-xs text-ink-500">
+                    <span>{ev.at ? `${ageOf(ev.at)} ago` : 'Just now'}</span>
+                    <ArrowRight className="h-4 w-4 text-ink-300" aria-hidden />
+                  </div>
+                </button>
+              );
+            })}
+          </Card>
+        )}
+      </section>
+
+      {/* Queue Tiles */}
+      <section aria-label="Work queues">
+        <h2 className="mb-3 text-base font-semibold text-midnight-950">Pending queues</h2>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          {tiles.map((t) => (
+            <QueueCell
+              key={t.label}
+              icon={t.icon}
+              label={t.label}
+              queue={t.queue}
+              to={t.to}
+              accessible={can(t.section)}
+            />
+          ))}
+        </div>
+      </section>
+
+      {/* Operating Picture */}
+      <section aria-label="Operating picture">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-midnight-950">Operating picture</h2>
+          {can('branches') && (
+            <Link to="/manager/branches" className="inline-flex items-center gap-1 text-xs font-semibold text-bank-primary hover:underline">
+              <Building2 className="h-3.5 w-3.5" aria-hidden /> Manage Branches
+            </Link>
+          )}
+        </div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
           {referenceStats.map((s) => (
-            <Card key={s.label} className="p-4">
-              <span className="text-xs font-medium uppercase tracking-wide text-ink-500">{s.label}</span>
-              <span className="tnum mt-1 block font-sans text-xl font-semibold text-midnight-950">{s.value}</span>
+            <Card key={s.label} className="p-3.5">
+              <p className="tnum font-sans text-lg font-semibold text-ink-900">{s.value}</p>
+              <p className="mt-0.5 text-xs text-ink-500">{s.label}</p>
             </Card>
           ))}
         </div>
-      </div>
+      </section>
 
-      <div className="mt-8 grid gap-6 lg:grid-cols-2">
-        <section className="min-w-0" aria-label="KYC queue preview">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-midnight-950">KYC queue — oldest pending</h2>
-            <Button size="sm" variant="ghost" onClick={() => navigate('/manager/kyc')}>
-              View queue <ArrowRight className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-          {kycPreview.length === 0 ? (
-            <EmptyState icon={Inbox} title="No pending KYC cases" body="Customer identity verifications awaiting action will appear here, oldest first." />
-          ) : (
-            <Table columns={kycColumns} rows={kycPreview} rowKey={(r) => r.id} onRowClick={() => navigate('/manager/kyc')} minWidthClass="min-w-0" />
+      {/* Dynamic Role-Specific Queue Previews */}
+      {visibleQueues.length > 0 && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {visibleQueues.map((q) => (
+            <section key={q.key} className="min-w-0">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h2 className="text-base font-semibold text-midnight-950">{q.title}</h2>
+                <Link to={q.to} className="inline-flex items-center gap-1 text-[13px] font-semibold text-midnight-800 hover:underline">
+                  Open queue <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                </Link>
+              </div>
+              {q.rows.length === 0 ? (
+                <EmptyState icon={Inbox} title={q.emptyTitle} body={q.emptyBody} />
+              ) : (
+                <Table
+                  columns={q.columns}
+                  rows={q.rows}
+                  rowKey={q.rowKey}
+                  onRowClick={() => navigate(q.to)}
+                  minWidthClass="min-w-0"
+                />
+              )}
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Recent Decisions & Audit Events */}
+      <section aria-label="My recent decisions">
+        <div className="mb-3 flex items-baseline justify-between gap-3">
+          <h2 className="text-base font-semibold text-midnight-950">Recent decisions &amp; operational activity</h2>
+          {can('audit') && (
+            <Link to="/manager/audit" className="inline-flex items-center gap-1 text-[13px] font-semibold text-midnight-800 hover:underline">
+              Full audit log <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+            </Link>
           )}
-        </section>
-
-        <section className="min-w-0" aria-label="Loan queue preview">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-base font-semibold text-midnight-950">Loan applications — oldest pending</h2>
-            <Button size="sm" variant="ghost" onClick={() => navigate('/manager/loans')}>
-              View queue <ArrowRight className="h-4 w-4" aria-hidden />
-            </Button>
-          </div>
-          {loanPreview.length === 0 ? (
-            <EmptyState icon={Inbox} title="No pending loan applications" body="New loan applications awaiting review will appear here, oldest first." />
-          ) : (
-            <Table columns={loanColumns} rows={loanPreview} rowKey={(r) => r.id} onRowClick={() => navigate('/manager/loans')} minWidthClass="min-w-0" />
-          )}
-        </section>
-      </div>
-
-      <section className="mt-8" aria-label="My recent decisions">
-        <h2 className="mb-3 text-base font-semibold text-midnight-950">My recent decisions</h2>
+        </div>
         {decisions.length === 0 ? (
           <EmptyState
             icon={History}
-            title="No decisions yet"
-            body="Approvals, rejections and information requests you record will be listed here from the audit log."
+            title="No decisions recorded yet"
+            body="Approvals, rejections, ticket replies and payment events will be listed here from the audit log."
           />
         ) : (
           <Card className="divide-y divide-ink-100">

@@ -129,13 +129,13 @@ spring:
             - id: investment-service
               uri: lb://INVESTMENT-SERVICE
               predicates:
-                - Path=/api/v1/investments/**
+                - Path=/api/v1/investments/**,/ops/api/v1/investments/**
 
             # Notification and Support Service
             - id: notification-service
               uri: lb://NOTIFICATION-SERVICE
               predicates:
-                - Path=/api/v1/notifications/**,/api/v1/support/**
+                - Path=/api/v1/notifications/**,/api/v1/support/**,/ops/api/v1/support/**
 
 eureka:
   client:
@@ -146,6 +146,7 @@ eureka:
 
   instance:
     prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
 
 springdoc:
   api-docs:

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, ShieldCheck, Lock, Mail, ArrowRight, ChevronDown, KeyRound, Info } from 'lucide-react';
 import { Button, Card, Field, FormError, Input, Modal, Select } from '../../components/ui.jsx';
@@ -31,13 +31,17 @@ export const ManagerLoginPage = () => {
   );
 
   // Part 1(a): A logged-in staff member visiting /manager/login is redirected to their operations dashboard
+  const submittingRef = useRef(false);
   useEffect(() => {
     if (isSessionExpired) {
       if (managerLogout) managerLogout();
       return;
     }
+    if (submittingRef.current) return;
     if (managerUser || isManagerAuthenticated) {
-      const dest = location.state?.from?.pathname || location.state?.from || '/manager/dashboard';
+      const roleFallback = getFirstQueueForRole(managerUser?.role);
+      const fromPath = location.state?.from?.pathname || location.state?.from;
+      const dest = (fromPath && fromPath !== '/manager/login') ? fromPath : roleFallback;
       navigate(dest, { replace: true });
     }
   }, [managerUser, isManagerAuthenticated, navigate, location, isSessionExpired, managerLogout]);
@@ -84,6 +88,7 @@ export const ManagerLoginPage = () => {
     traceForm('StaffLogin', { role: targetRole, email: trimmed, password: targetPassword });
 
     setLoading(true);
+    submittingRef.current = true;
     try {
       const res = await managerLogin(trimmed, targetPassword, targetRole);
       const loggedRole = res?.managerUser?.role || res?.customer?.role || targetRole;
@@ -98,6 +103,7 @@ export const ManagerLoginPage = () => {
       const msg = err?.detail || err?.error?.message || err?.message || 'No account found for these credentials on this sign-in. Check the details, or use the other sign-in if you have the other account type.';
       setError(msg);
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };

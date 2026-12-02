@@ -84,16 +84,18 @@ export default function ManagerUserManagementSection() {
   // Create Internal User Modal
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [confirmAdminModalOpen, setConfirmAdminModalOpen] = useState(false);
+  const defaultManagerId = managerUser?.staffId || '580fd00d-dc38-4313-a0bd-7aacef1e2dba';
   const [createForm, setCreateForm] = useState({
     roleType: 'OPERATIONS',
     specificRole: 'ACCOUNT_OPS',
     fullName: '',
     email: '',
+    mobileNumber: '',
     password: '',
     employeeCode: '',
     department: 'Operations',
     designation: 'Operations Specialist',
-    reportingManager: 'Devendra Singhania (STF-001)',
+    reportingManagerId: defaultManagerId,
   });
   const [adminConfirmInput, setAdminConfirmInput] = useState('');
   const [createError, setCreateError] = useState('');
@@ -360,11 +362,12 @@ export default function ManagerUserManagementSection() {
         specificRole: 'ACCOUNT_OPS',
         fullName: '',
         email: '',
+        mobileNumber: '',
         password: '',
         employeeCode: '',
         department: 'Operations',
         designation: 'Operations Specialist',
-        reportingManager: 'Devendra Singhania (STF-001)',
+        reportingManagerId: defaultManagerId,
       });
       loadUsers();
     } catch (e) {
@@ -655,7 +658,8 @@ export default function ManagerUserManagementSection() {
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setSelectedRoleForUser(selectedUser.role || 'CUSTOMER');
+                                    const normalized = selectedUser.role === 'BANK_MANAGER' ? 'MANAGER' : (selectedUser.role || 'CUSTOMER');
+                                    setSelectedRoleForUser(normalized);
                                     setRoleChangeReason('');
                                     setRoleChangeError('');
                                     setRoleModalOpen(true);
@@ -992,6 +996,58 @@ export default function ManagerUserManagementSection() {
         </Modal>
       )}
 
+      {/* ROLE ASSIGNMENT MODAL */}
+      {roleModalOpen && (
+        <Modal
+          isOpen={roleModalOpen}
+          onClose={() => setRoleModalOpen(false)}
+          title={`Change Clearance Role — ${selectedUser?.name}`}
+          size="md"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-ink-700 leading-relaxed">
+              Reassign the primary clearance role for <strong>{selectedUser?.name}</strong>. Conflicting role assignments will be replaced and recorded in the governance log.
+            </p>
+            {roleChangeError && (
+              <div className="p-2.5 rounded bg-danger-50 border border-danger-200 text-danger-700">
+                {roleChangeError}
+              </div>
+            )}
+            <Field label="Target Clearance Role" required>
+              <Select
+                value={selectedRoleForUser}
+                onChange={(e) => setSelectedRoleForUser(e.target.value)}
+              >
+                <option value="OPERATIONS">Operations Specialist (OPERATIONS)</option>
+                <option value="MANAGER">Branch Manager (MANAGER)</option>
+                <option value="ADMIN" disabled={!isAdmin}>
+                  System Administrator (ADMIN) {!isAdmin ? '(Admin Only)' : ''}
+                </option>
+                <option value="CUSTOMER">Retail Customer (CUSTOMER)</option>
+              </Select>
+            </Field>
+            <Field label="Mandatory Reason" required>
+              <textarea
+                value={roleChangeReason}
+                onChange={(e) => setRoleChangeReason(e.target.value)}
+                placeholder="State the governance justification for changing this role..."
+                className="w-full rounded-lg border border-ink-300 p-2 text-xs focus:border-midnight-500 focus:outline-hidden"
+                rows={3}
+                required
+              />
+            </Field>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setRoleModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" loading={updatingRole} onClick={handleRoleUpdate}>
+                Confirm Role Change
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* STATUS CHANGE MODAL */}
       {statusModalOpen && (
         <Modal
@@ -1125,6 +1181,17 @@ export default function ManagerUserManagementSection() {
               </Field>
             </div>
 
+            <Field label="Mobile Number (10 digits)" required>
+              <Input
+                type="tel"
+                value={createForm.mobileNumber}
+                onChange={(e) => setCreateForm({ ...createForm, mobileNumber: e.target.value })}
+                placeholder="e.g. 9811223344"
+                maxLength={10}
+                required
+              />
+            </Field>
+
             <div className="grid grid-cols-2 gap-4">
               <Field label="Department" required>
                 <Input
@@ -1163,11 +1230,14 @@ export default function ManagerUserManagementSection() {
             {createForm.roleType === 'OPERATIONS' && (
               <Field label="Reporting Manager" required>
                 <Select
-                  value={createForm.reportingManager}
-                  onChange={(e) => setCreateForm({ ...createForm, reportingManager: e.target.value })}
+                  value={createForm.reportingManagerId}
+                  onChange={(e) => setCreateForm({ ...createForm, reportingManagerId: e.target.value })}
                 >
-                  <option value="Devendra Singhania (STF-001)">Devendra Singhania (Chief Branch Manager)</option>
-                  <option value="Ishita Rao (STF-006)">Ishita Rao (System Administrator)</option>
+                  {managerUser?.staffId && !['580fd00d-dc38-4313-a0bd-7aacef1e2dba', '1df72449-af22-49fc-a307-79fd77eeb4c8'].includes(managerUser.staffId) && (
+                    <option value={managerUser.staffId}>{managerUser.name || managerUser.email} ({managerUser.role})</option>
+                  )}
+                  <option value="580fd00d-dc38-4313-a0bd-7aacef1e2dba">Branch Manager (manager@fin)</option>
+                  <option value="1df72449-af22-49fc-a307-79fd77eeb4c8">Platform Admin (admin@fin)</option>
                 </Select>
               </Field>
             )}
@@ -1202,6 +1272,12 @@ export default function ManagerUserManagementSection() {
                 </p>
               </div>
             </div>
+
+            {createError && (
+              <div className="p-2.5 rounded bg-danger-50 border border-danger-200 text-danger-700">
+                {createError}
+              </div>
+            )}
 
             <Field label={`Type "${createForm.email}" to confirm:`} required>
               <Input

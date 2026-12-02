@@ -18,7 +18,7 @@ const DESC_MAX = 1000;
 
 export default function SupportPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
 
@@ -57,7 +57,7 @@ export default function SupportPage() {
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your requests.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId, refresh]);
+  }, [customerId, refresh, dbTick]);
 
   // Load transactions across ALL customer accounts grouped by account
   useEffect(() => {

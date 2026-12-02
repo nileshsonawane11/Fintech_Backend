@@ -22,7 +22,7 @@ function iconFor(type) {
 
 export default function NotificationsPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
   const [items, setItems] = useState([]);
@@ -45,7 +45,7 @@ export default function NotificationsPage() {
       .catch((err) => { if (live) setError(err?.message || 'We could not load your notifications.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId]);
+  }, [customerId, dbTick]);
 
   const unread = items.filter((n) => !n.read).length;
 

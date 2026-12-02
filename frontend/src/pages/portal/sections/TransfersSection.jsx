@@ -39,11 +39,11 @@ export default function TransfersPage() {
       .then(([accs, bens]) => {
         setAccounts(accs);
         setBeneficiaries(bens);
-        setFromAccountId((prev) => prev || accs[0]?.id || '');
+        setFromAccountId((prev) => prev || accs[0]?.accountId || accs[0]?.id || '');
 
         // Preselect beneficiary if passed via location state or query
         const queryParams = new URLSearchParams(location.search);
-        const preselectBeneId = location.state?.beneficiaryId || queryParams.get('beneficiaryId');
+        const preselectBeneId = location.state?.beneficiaryId || queryParams.get('beneficiary') || queryParams.get('beneficiaryId');
         if (preselectBeneId && bens.some((b) => b.id === preselectBeneId)) {
           setDestTab('BENEFICIARY');
           setBeneficiaryId(preselectBeneId);

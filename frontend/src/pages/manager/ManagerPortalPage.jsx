@@ -1,7 +1,8 @@
 import { useServerMode } from '../../lib/serverMode.js';
 import React from 'react';
 import { useLocation, useNavigate, NavLink, Link } from 'react-router-dom';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, useDbTick } from '../../context/AuthContext';
+import StaffEventsBell from '../../components/manager/StaffEventsBell';
 import {
   BarChart3,
   CreditCard,
@@ -56,7 +57,7 @@ const NAV_ITEMS = [
   { section: 'audit', to: '/manager/audit-logs', altTo: '/manager/audit', label: 'Audit Log', icon: FileSearch },
   { section: 'reports', to: '/manager/reports', label: 'Reports', icon: BarChart3 },
   { group: 'Admin' },
-  { section: 'staff', to: '/manager/users', altTo: '/manager/staff', label: 'Staff & Roles', icon: ShieldCheck, hideForAdmin: true },
+  { section: 'staff', to: '/manager/users', altTo: '/manager/staff', label: 'Staff & Roles', icon: ShieldCheck },
   { group: 'Administration', adminOnly: true },
   { section: 'user-management', to: '/manager/user-management', label: 'User Management', icon: Users, adminOnly: true },
   { section: 'roles-permissions', to: '/manager/roles-permissions', label: 'Roles & Permissions', icon: KeyRound, adminOnly: true },
@@ -90,6 +91,7 @@ const MANAGER_TITLES = {
 
 export const ManagerPortalPage = () => {
   const { managerUser, managerLogout } = useAuth();
+  const dbTick = useDbTick(15000);
   const navigate = useNavigate();
   const { isDemo } = useServerMode();
   const location = useLocation();
@@ -156,7 +158,6 @@ export const ManagerPortalPage = () => {
       currentGroup = item;
       currentGroupItems = [];
     } else {
-      if (item.hideForAdmin && isAdmin) return;
       if (item.adminOnly && !isAdmin) return;
       if (hasSectionAccess(item.section, managerUser)) {
         currentGroupItems.push(item);
@@ -245,7 +246,7 @@ export const ManagerPortalPage = () => {
               {MANAGER_TITLES[activeSection] || 'Operations Terminal'}
             </h1>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-4"><StaffEventsBell managerUser={managerUser} dbTick={dbTick} />
             <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-porcelain-50 px-3 py-1 text-xs text-ink-600">
               <span className="h-2 w-2 rounded-full bg-bank-primary" aria-hidden />
               <span>{managerUser?.fullName || managerUser?.name || 'Staff User'}</span>
@@ -260,6 +261,7 @@ export const ManagerPortalPage = () => {
               <LogOut className="h-4 w-4" /> Logout
             </button>
           </div>
+
         </header>
 
         {/* Mobile Top Header */}
@@ -271,10 +273,11 @@ export const ManagerPortalPage = () => {
               </span>
               <span className="font-sans font-bold text-ink-900 text-sm">Staff Ops</span>
             </Link>
-            <span className="inline-block truncate rounded-full bg-porcelain-100 px-2.5 py-0.5 text-xs font-semibold text-ink-900 border border-ink-200">
-              {managerUser?.roleTitle || managerUser?.role || 'BANK_MANAGER'}
-            </span>
+            <span className="inline-block truncate rounded-full bg-porcelain-100 px-2.5 py-0.5 text-xs font-semibold text-ink-900 border border-ink-200">{managerUser?.roleTitle || managerUser?.role || 'BANK_MANAGER'}</span>
           </div>
+          <div className="flex items-center gap-1.5">
+            <StaffEventsBell managerUser={managerUser} dbTick={dbTick} />
+          
           <button
             onClick={handleLogout}
             className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold text-ink-600 hover:text-danger-600 transition-colors"
@@ -282,6 +285,7 @@ export const ManagerPortalPage = () => {
           >
             <LogOut className="h-4 w-4" /> <span>Logout</span>
           </button>
+          </div>
         </header>
 
         {/* Mobile Nav Strip */}

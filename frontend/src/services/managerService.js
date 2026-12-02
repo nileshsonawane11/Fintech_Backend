@@ -1,5 +1,5 @@
 // Bank Manager & Staff Operations Service
-import { apiRequest } from './api.js';
+import { apiRequest, FACTORY_SITE_CONTENT, FACTORY_SETTINGS, getContent, getSettings, maskPan } from './api.js';
 
 export const PERMISSION_CATALOGUE = [
   { code: 'customers.read', label: 'View customer directory', module: 'Customers' },
@@ -54,7 +54,7 @@ export const ROLE_ALLOWED_SECTIONS = {
   OFFICER: ['dashboard', 'kyc', 'customers', 'audit'],
   MANAGER: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
   OPERATIONS: ['dashboard', 'kyc', 'accounts', 'investments', 'cards', 'tickets', 'customers', 'audit'],
-  ADMIN: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff', 'user-management', 'roles-permissions', 'product-catalogue', 'branches']
+  ADMIN: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff', 'user-management', 'roles-permissions', 'product-catalogue', 'branches', 'site-content', 'platform-settings']
 };
 
 export function getFirstQueueForRole(role) {
@@ -69,7 +69,7 @@ export function getFirstQueueForRole(role) {
 export function hasSectionAccess(sectionKey, managerUser) {
   if (!managerUser) return false;
   const role = managerUser.role;
-  if (role === 'ADMIN' && (sectionKey === 'site-content' || sectionKey === 'platform-settings')) {
+  if (role === 'ADMIN' || managerUser.backendRole === 'ADMIN') {
     return true;
   }
   const allowed = ROLE_ALLOWED_SECTIONS[role];
@@ -91,38 +91,824 @@ export function auditCsv(rows = []) {
   return [header, ...lines].join('\n');
 }
 
+const SITE_CONTENT_STORAGE_KEY = 'finedge_admin_site_content';
+const SETTINGS_STORAGE_KEY = 'finedge_admin_settings';
+const CREATED_STAFF_STORAGE_KEY = 'finedge_created_staff_users';
+
+const KYC_PENDING_STATUSES = ['PENDING', 'UNDER_REVIEW', 'SUBMITTED'];
+const ACCOUNT_PENDING_STATUSES = ['PENDING', 'UNDER_REVIEW', 'PENDING_APPROVAL', 'SUBMITTED', 'INFO_REQUIRED'];
+const LOAN_PENDING_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'PENDING_KYC_REVIEW'];
+const CARD_PENDING_STATUSES = ['SUBMITTED', 'PENDING', 'PENDING_APPROVAL', 'UNDER_REVIEW'];
+const SYSTEM_ROLE_NAMES = ['CUSTOMER', 'OPERATIONS', 'MANAGER', 'ADMIN'];
+
+function unwrapArray(res) {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.data)) return res.data;
+  if (Array.isArray(res?.content)) return res.content;
+  if (Array.isArray(res?.items)) return res.items;
+  return [];
+}
+
+async function safeList(endpoint) {
+  try {
+    const res = await apiRequest(endpoint, { isManager: true });
+    return unwrapArray(res);
+  } catch {
+    return [];
+  }
+}
+
+function readLocalJson(key, fallback) {
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson(key, value) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+function normalizeAddress(addr) {
+  if (!addr || typeof addr === 'string') return addr || null;
+  return {
+    ...addr,
+    line1: addr.line1 || addr.addressLine1 || '',
+    line2: addr.line2 || addr.addressLine2 || '',
+    pin: addr.pin || addr.postalCode || '',
+  };
+}
+
+function normalizeKycRow(raw) {
+  const id = raw.kycCaseId || raw.id;
+  const cust = raw.customer || {};
+  const fullName = cust.fullName || raw.customerName || raw.fullName || raw.applicantName || '—';
+  return {
+    ...raw,
+    id,
+    kycCaseId: id,
+    customerName: fullName,
+    submittedAt: raw.submittedAt || raw.createdAt || null,
+    customer: {
+      ...cust,
+      id: cust.customerId || raw.customerId,
+      customerId: cust.customerId || raw.customerId,
+      fullName,
+      email: cust.email || raw.email || null,
+      mobile: cust.mobile || cust.mobileNumber || raw.mobile || null,
+      pan: cust.pan || raw.pan || null,
+      dob: cust.dob || raw.dob || null,
+      address: normalizeAddress(cust.address || raw.address),
+    },
+  };
+}
+
+function normalizeCustomerFromKyc(kycRow) {
+  const cust = kycRow.customer || {};
+  const id = cust.customerId || kycRow.customerId;
+  return {
+    id,
+    customerId: id,
+    fullName: cust.fullName || kycRow.customerName || '—',
+    email: cust.email || null,
+    mobile: cust.mobile || null,
+    pan: cust.pan || null,
+    panMasked: cust.pan ? maskPan(cust.pan) : '—',
+    dob: cust.dob || null,
+    address: normalizeAddress(cust.address),
+    kycStatus: kycRow.status || 'SUBMITTED',
+    riskCategory: kycRow.riskCategory || 'UNASSESSED',
+    createdAt: kycRow.submittedAt || kycRow.createdAt || null,
+  };
+}
+
+async function fetchEnrichedKycRows() {
+  const detailed = await safeList('/ops/api/v1/kyc/applications/details?status=ALL&query=');
+  const raw = detailed.length > 0 ? detailed : await safeList('/ops/api/v1/kyc/applications');
+  return raw.map(normalizeKycRow);
+}
+
+let _custLookupCache = null;
+let _custLookupAt = 0;
+
+async function buildCustomerLookup() {
+  const now = Date.now();
+  if (_custLookupCache && now - _custLookupAt < 2500) {
+    return _custLookupCache;
+  }
+  const p = (async () => {
+    const kycRows = await fetchEnrichedKycRows();
+    const byId = {};
+    const list = [];
+    for (const row of kycRows) {
+      const c = normalizeCustomerFromKyc(row);
+      if (!c.id || byId[c.id]) continue;
+      byId[c.id] = c;
+      list.push(c);
+    }
+    return { list, byId, kycRows };
+  })();
+  _custLookupCache = p;
+  _custLookupAt = now;
+  try {
+    return await p;
+  } catch (err) {
+    _custLookupCache = null;
+    throw err;
+  }
+}
+
+function buildResolvedCustomer(raw, cust, fallbackName) {
+  const fullName = fallbackName || cust?.fullName || raw.customerId || '—';
+  const kycStatus = raw.kycStatus || cust?.kycStatus || null;
+  const address = normalizeAddress(raw.address || cust?.address);
+  return {
+    ...(cust || {}),
+    id: cust?.id || raw.customerId,
+    customerId: cust?.customerId || raw.customerId,
+    fullName,
+    email: raw.email || cust?.email || null,
+    mobile: raw.mobile || cust?.mobile || null,
+    pan: raw.pan || cust?.pan || null,
+    dob: raw.dob || cust?.dob || null,
+    kycStatus,
+    address,
+  };
+}
+
+function normalizeAccountAppRow(raw, customerById = {}, productsByCode = {}) {
+  const id = raw.accountApplicationId || raw.id;
+  const prod = productsByCode[raw.productCode] || {};
+  const cust = customerById[raw.customerId];
+  const resolved = buildResolvedCustomer(raw, cust, raw.customerName);
+  const initialFunding = raw.initialFundingAmount ?? raw.amount ?? 0;
+  return {
+    ...raw,
+    id,
+    accountApplicationId: id,
+    customer: resolved,
+    customerName: resolved.fullName,
+    email: resolved.email,
+    mobile: resolved.mobile,
+    pan: resolved.pan,
+    dob: resolved.dob,
+    kycStatus: resolved.kycStatus,
+    address: resolved.address,
+    productName: raw.productName || prod.productName || raw.productCode,
+    accountType: raw.accountType || prod.accountType,
+    interestRate: raw.interestRate ?? prod.interestRate,
+    initialFunding,
+    amount: initialFunding,
+    submittedAt: raw.submittedAt || raw.createdAt || null,
+  };
+}
+
+function normalizeCardAppRow(raw, customerById = {}) {
+  const id = raw.cardApplicationId || raw.id;
+  const cust = customerById[raw.customerId];
+  const isPlaceholder = !raw.customerName || /^Applicant\s*\(/i.test(raw.customerName);
+  const resolved = buildResolvedCustomer(raw, cust, !isPlaceholder ? raw.customerName : cust?.fullName);
+  return {
+    ...raw,
+    id,
+    cardApplicationId: id,
+    customer: resolved,
+    customerName: resolved.fullName,
+    email: resolved.email,
+    mobile: resolved.mobile,
+    kycStatus: resolved.kycStatus,
+    address: resolved.address,
+    submittedAt: raw.submittedAt || raw.createdAt || null,
+  };
+}
+
+function normalizeLoanAppRow(raw, customerById = {}) {
+  const id = raw.loanApplicationId || raw.id;
+  const cust = customerById[raw.customerId];
+  const resolvedName = raw.customerName || raw.applicantName || cust?.fullName || raw.customerId || '—';
+  const resolved = buildResolvedCustomer(raw, cust, resolvedName);
+  return {
+    ...raw,
+    id,
+    loanApplicationId: id,
+    customer: resolved,
+    customerName: resolvedName,
+    applicantName: raw.applicantName || resolvedName,
+    fullName: raw.fullName || resolvedName,
+    amount: raw.approvedAmount ?? raw.requestedAmount ?? raw.amount ?? 0,
+    submittedAt: raw.submittedAt || raw.createdAt || null,
+  };
+}
+
+function queueSummary(rows, pendingStatuses) {
+  const pending = rows.filter((r) => pendingStatuses.includes(r.status));
+  let oldestAt = null;
+  for (const r of pending) {
+    const ts = r.submittedAt || r.createdAt;
+    if (!ts) continue;
+    if (!oldestAt || new Date(ts) < new Date(oldestAt)) oldestAt = ts;
+  }
+  return { count: pending.length, oldestAt };
+}
+
+function toDecisionAuditRow({ id, at, actor, actorRole, action, entity, entityId, outcome, detail }) {
+  return {
+    id,
+    at,
+    timestamp: at,
+    actor: actor || 'Operations Staff',
+    actorName: actor || 'Operations Staff',
+    actorRole: actorRole || 'STAFF',
+    action,
+    entity,
+    entityType: entity,
+    entityId,
+    target: entityId,
+    outcome: outcome || 'COMPLETED',
+    detail: detail || '',
+    details: detail || '',
+  };
+}
+
+async function aggregateOperationalAuditRows() {
+  const [dirLookup, accRows, cardRows, loanRows, invApps, rawTickets, paymentAuditRes] = await Promise.all([
+    buildCustomerLookup(),
+    safeList('/ops/api/v1/account-applications?limit=100'),
+    safeList('/ops/api/v1/cards/applications'),
+    safeList('/api/v1/loans/ops/applications?size=100'),
+    safeList('/api/v1/investments/applications'),
+    safeList('/ops/api/v1/support/tickets'),
+    apiRequest('/ops/api/v1/payments/audit-logs?page=0&size=50', { isManager: true }).catch(() => null),
+  ]);
+
+  const entries = [];
+  for (const a of unwrapArray(paymentAuditRes)) {
+    entries.push(toDecisionAuditRow({
+      id: a.id || `PAY-AUD-${entries.length}`,
+      at: a.createdAt,
+      actor: a.actorId,
+      actorRole: a.actorRole,
+      action: a.action || 'PAYMENT_EVENT',
+      entity: a.resourceType || 'Payment',
+      entityId: a.resourceId || '—',
+      outcome: 'SUCCESS',
+      detail: a.details || '',
+    }));
+  }
+
+  for (const k of (dirLookup?.kycRows || [])) {
+    if (KYC_PENDING_STATUSES.includes(k.status)) continue;
+    entries.push(toDecisionAuditRow({
+      id: `KYC-AUD-${k.id}`,
+      at: k.reviewedAt || k.updatedAt || k.submittedAt,
+      actor: k.reviewedBy || 'KYC Operations',
+      actorRole: 'KYC_OFFICER',
+      action: `KYC_${k.status}`,
+      entity: 'KYC Case',
+      entityId: k.id,
+      outcome: k.status,
+      detail: `${k.customerName || k.customerId} · Risk ${k.riskCategory || 'UNASSESSED'}`,
+    }));
+  }
+
+  for (const a of accRows) {
+    if (ACCOUNT_PENDING_STATUSES.includes(a.status)) continue;
+    const id = a.accountApplicationId || a.id;
+    entries.push(toDecisionAuditRow({
+      id: `ACC-AUD-${id}`,
+      at: a.decidedAt || a.updatedAt || a.submittedAt,
+      actor: 'Account Operations',
+      actorRole: 'ACCOUNT_OPS',
+      action: `ACCOUNT_APPLICATION_${a.status}`,
+      entity: 'Account Application',
+      entityId: id,
+      outcome: a.status,
+      detail: `${a.customerId} · ${a.productCode}`,
+    }));
+  }
+
+  for (const c of cardRows) {
+    if (CARD_PENDING_STATUSES.includes(c.status)) continue;
+    const id = c.cardApplicationId || c.id;
+    entries.push(toDecisionAuditRow({
+      id: `CARD-AUD-${id}`,
+      at: c.decidedAt || c.updatedAt || c.submittedAt || c.createdAt,
+      actor: 'Card Operations',
+      actorRole: 'ACCOUNT_OPS',
+      action: `CARD_APPLICATION_${c.status}`,
+      entity: 'Card Application',
+      entityId: id,
+      outcome: c.status,
+      detail: `${c.customerId} · ${c.productName || c.cardName || c.productSlug || ''}`,
+    }));
+  }
+
+  for (const l of loanRows) {
+    if (LOAN_PENDING_STATUSES.includes(l.status)) continue;
+    const id = l.loanApplicationId || l.id;
+    entries.push(toDecisionAuditRow({
+      id: `LOAN-AUD-${id}`,
+      at: l.updatedAt || l.createdAt,
+      actor: 'Loan Operations',
+      actorRole: 'MANAGER',
+      action: `LOAN_${l.status}`,
+      entity: 'Loan Application',
+      entityId: id,
+      outcome: l.status,
+      detail: `${l.customerId} · ₹${Number(l.approvedAmount ?? l.requestedAmount ?? 0).toLocaleString('en-IN')}`,
+    }));
+  }
+
+  for (const inv of invApps) {
+    const id = inv.applicationId || inv.id;
+    const st = String(inv.status || '').toUpperCase();
+    entries.push(toDecisionAuditRow({
+      id: `INV-AUD-${id}-${st}`,
+      at: inv.updatedAt || inv.submittedAt || inv.createdAt,
+      actor: inv.reviewedBy || 'Investment Operations',
+      actorRole: 'OPERATIONS',
+      action: `INVESTMENT_${st}`,
+      entity: 'Investment Application',
+      entityId: id,
+      outcome: st,
+      detail: `${inv.customerId} · ${inv.productCode || inv.kind || 'Deposit'} · ₹${Number(inv.principalAmount ?? inv.monthlyAmount ?? inv.annualAmount ?? 0).toLocaleString('en-IN')}`,
+    }));
+  }
+
+  for (const t of rawTickets) {
+    const id = t.ticketNumber || t.id;
+    const st = String(t.status || 'OPEN').toUpperCase();
+    entries.push(toDecisionAuditRow({
+      id: `TKT-AUD-${id}-${st}`,
+      at: t.updatedAt || t.createdAt,
+      actor: st === 'OPEN' ? (t.customerName || t.customerId) : 'Customer Support',
+      actorRole: st === 'OPEN' ? 'CUSTOMER' : 'CUSTOMER_SUPPORT',
+      action: `TICKET_${st}`,
+      entity: 'Support Ticket',
+      entityId: id,
+      outcome: st,
+      detail: `${t.customerId} · ${t.subject || t.category || ''}`,
+    }));
+  }
+
+  return entries.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const UI_TO_BACKEND_PERMS = {
+  'customers.read': 'CUSTOMER_VIEW',
+  'customers.update': 'CUSTOMER_MANAGE',
+  'kyc.read': 'KYC_MANAGEMENT',
+  'kyc.review': 'KYC_REVIEW',
+  'kyc.approve': 'KYC_APPROVE',
+  'accounts.read': 'ACCOUNT_APPLICATION_READ_ALL',
+  'accounts.review': 'ACCOUNT_MANAGEMENT',
+  'accounts.approve': 'ACCOUNT_APPLICATION_APPROVE',
+  'loans.read': 'LOAN_REVIEW',
+  'loans.review': 'LOAN_MANAGEMENT',
+  'loans.disburse': 'LOAN_DISBURSE',
+  'cards.read': 'CARD_APPLICATION_READ_ALL',
+  'cards.issue': 'CARD_APPLICATION_APPROVE',
+  'cards.approve': 'CARD_MANAGEMENT',
+  'cards.block': 'CARD_BLOCK',
+  'investments.read': 'INVESTMENT_VIEW',
+  'investments.review': 'INVESTMENT_MANAGEMENT',
+  'investments.book': 'INVESTMENT_BOOK',
+  'support.reply': 'SUPPORT_REPLY',
+  'staff.manage': 'USER_MANAGE',
+  'roles.manage': 'ROLE_MANAGE',
+  'audit.read': 'REPORT_VIEW',
+  'reports.read': 'REPORT_MANAGEMENT',
+};
+
+const BACKEND_TO_UI_PERMS = Object.fromEntries(
+  Object.entries(UI_TO_BACKEND_PERMS).map(([ui, backend]) => [backend, ui])
+);
+
+const ROLE_DEFAULT_TITLES = {
+  ADMIN: 'System Administrator',
+  MANAGER: 'Branch Manager',
+  BANK_MANAGER: 'Branch Manager',
+  OPERATIONS: 'Operations Specialist',
+  CUSTOMER: 'Retail Customer',
+};
+
+function normalizeBackendRoleName(role) {
+  const upper = String(role || 'OPERATIONS').trim().toUpperCase();
+  return upper === 'BANK_MANAGER' ? 'MANAGER' : upper;
+}
+
+function upsertCachedStaffUser(staffId, updater) {
+  const list = readLocalJson(CREATED_STAFF_STORAGE_KEY, []);
+  const arr = Array.isArray(list) ? [...list] : [];
+  let idx = arr.findIndex((u) => u.id === staffId || u.email === staffId);
+  if (idx === -1) {
+    const known = getKnownStaffUsers().find((u) => u.id === staffId || u.email === staffId);
+    if (known) {
+      arr.unshift(known);
+      idx = 0;
+    }
+  }
+  if (idx !== -1) {
+    arr[idx] = updater({ ...arr[idx] });
+    writeLocalJson(CREATED_STAFF_STORAGE_KEY, arr);
+    return arr[idx];
+  }
+  return null;
+}
+
+async function syncUserPermissionOverrides(userId, overridesMap, { explicitPermissions } = {}) {
+  const cleanOverrides = {};
+  Object.entries(overridesMap || {}).forEach(([code, effect]) => {
+    if (effect === 'ALLOW' || effect === 'DENY') cleanOverrides[code] = effect;
+  });
+
+  if (UUID_RE.test(String(userId || ''))) {
+    const [summary, catalogRaw] = await Promise.all([
+      apiRequest(`/api/v1/admin/users/${encodeURIComponent(userId)}/permissions`, { isManager: true }).catch(() => null),
+      safeList('/api/v1/admin/permissions'),
+    ]);
+    const backendCodeSet = new Set(catalogRaw.map((p) => p.code));
+    const directByCode = new Map((summary?.directPermissions || []).map((d) => [d.permissionCode, d]));
+
+    for (const [uiCode, rawEffect] of Object.entries(overridesMap || {})) {
+      const effect = rawEffect || 'INHERIT';
+      const backendCode = UI_TO_BACKEND_PERMS[uiCode] || uiCode;
+      if (backendCodeSet.size > 0 && !backendCodeSet.has(backendCode)) continue;
+      const existing = directByCode.get(backendCode);
+      if (effect === 'INHERIT') {
+        if (existing?.permissionId) {
+          await apiRequest(
+            `/api/v1/admin/users/${encodeURIComponent(userId)}/permissions/${encodeURIComponent(existing.permissionId)}`,
+            { method: 'DELETE', isManager: true }
+          );
+        }
+      } else if (effect === 'ALLOW' || effect === 'DENY') {
+        if (!existing || existing.effect !== effect) {
+          await apiRequest(
+            `/api/v1/admin/users/${encodeURIComponent(userId)}/permissions`,
+            {
+              method: 'POST',
+              isManager: true,
+              body: JSON.stringify({ permissionCode: backendCode, effect }),
+            }
+          );
+        }
+      }
+    }
+  }
+
+  return upsertCachedStaffUser(userId, (entry) => ({
+    ...entry,
+    ...(Array.isArray(explicitPermissions) ? { permissions: explicitPermissions } : {}),
+    permissionOverrides: cleanOverrides,
+  }));
+}
+
+function getKnownStaffUsers() {
+  const stored = readLocalJson(CREATED_STAFF_STORAGE_KEY, []);
+  const list = Array.isArray(stored) ? [...stored] : [];
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const currentRaw = localStorage.getItem('finedge_manager_user');
+      if (currentRaw) {
+        const cur = JSON.parse(currentRaw);
+        const curId = cur.id || cur.email;
+        if (curId && !list.some((u) => u.id === curId || u.email === cur.email)) {
+          list.unshift({
+            id: curId,
+            name: cur.fullName || cur.name || cur.email || 'Active Staff',
+            email: cur.email,
+            mobile: cur.mobile || '—',
+            type: 'STAFF',
+            role: cur.role || 'ADMIN',
+            roleTitle: cur.role || 'ADMIN',
+            department: cur.department || 'Operations',
+            status: 'ACTIVE',
+            permissions: ROLE_TEMPLATES[cur.role] || [],
+            permissionOverrides: {},
+            createdAt: cur.createdAt || null,
+          });
+        }
+      }
+    } catch {}
+  }
+  return list;
+}
+
 export const managerService = {
-  // Operational Dashboard Metrics & Reports
-  async getMetrics() {
-    return apiRequest('/admin/api/v1/metrics', { isManager: true });
+  // Operational Dashboard Metrics & Reports (live multi-service aggregation)
+  async getReportsSummary() {
+    const [dir, accApps, loanApps, cardApps, invApps, invDash, rawTickets, branchesRes] = await Promise.all([
+      buildCustomerLookup(),
+      safeList('/ops/api/v1/account-applications?limit=100'),
+      safeList('/api/v1/loans/ops/applications?size=100'),
+      safeList('/ops/api/v1/cards/applications'),
+      safeList('/api/v1/investments/applications'),
+      apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null),
+      safeList('/ops/api/v1/support/tickets'),
+      safeList('/ops/api/v1/branches'),
+    ]);
+
+    const approvedAccs = accApps.filter((a) => a.status === 'APPROVED');
+    const activeLoans = loanApps.filter((l) => l.status === 'ACTIVE' || l.status === 'DISBURSED');
+    const issuedCards = cardApps.filter((c) => c.status === 'APPROVED' || c.status === 'ISSUED');
+    const bookedInvStatuses = new Set(['BOOKED', 'ACTIVE', 'APPROVED']);
+    const pendingInvStatuses = ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'VERIFICATION'];
+    const pendingInvApps = invDash?.pendingApplications?.length ? invDash.pendingApplications : invApps;
+    const bookedInvestmentsCount = invApps.filter((i) => bookedInvStatuses.has(String(i.status || '').toUpperCase())).length
+      || (invDash?.maturingInvestments?.length || 0);
+    const openTickets = rawTickets.map((t) => ({
+      ...t,
+      status: String(t.status || 'OPEN').toUpperCase(),
+      submittedAt: t.createdAt || t.updatedAt,
+    }));
+
+    return {
+      customers: dir.list.length,
+      accounts: approvedAccs.length,
+      totalDeposits: approvedAccs.reduce((sum, a) => sum + Number(a.initialFundingAmount ?? a.amount ?? 0), 0),
+      activeLoans: activeLoans.length,
+      loanBook: activeLoans.reduce((sum, l) => sum + Number(l.approvedAmount ?? l.requestedAmount ?? l.amount ?? 0), 0),
+      cardsIssued: issuedCards.length,
+      investments: bookedInvestmentsCount,
+      branchesCount: branchesRes.length,
+      openAlertsCount: Number(invDash?.openAlertsCount ?? 0),
+      queues: {
+        kycPending: queueSummary(dir.kycRows, KYC_PENDING_STATUSES),
+        accountAppsPending: queueSummary(accApps, ACCOUNT_PENDING_STATUSES),
+        loanAppsPending: queueSummary(loanApps, LOAN_PENDING_STATUSES),
+        cardAppsPending: queueSummary(cardApps, CARD_PENDING_STATUSES),
+        investmentAppsPending: queueSummary(pendingInvApps, pendingInvStatuses),
+        ticketsOpen: queueSummary(openTickets, ['OPEN', 'IN_PROGRESS', 'PENDING']),
+      },
+    };
   },
 
-  async getReportsSummary() {
-    return apiRequest('/admin/api/v1/reports/summary', { isManager: true });
+  async getLiveEvents({ managerUser = null, limit = 25 } = {}) {
+    const can = (section) => !managerUser || hasSectionAccess(section, managerUser);
+    const [
+      dir,
+      notifRes,
+      accApps,
+      loanApps,
+      cardApps,
+      invDash,
+      rawTickets,
+    ] = await Promise.all([
+      buildCustomerLookup(),
+      apiRequest('/api/v1/notifications?limit=30', { isManager: true }).catch(() => null),
+      can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : Promise.resolve([]),
+      can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : Promise.resolve([]),
+      can('cards') ? safeList('/ops/api/v1/cards/applications') : Promise.resolve([]),
+      can('investments') ? apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null) : Promise.resolve(null),
+      can('tickets') ? safeList('/ops/api/v1/support/tickets') : Promise.resolve([]),
+    ]);
+
+    const nameOf = (customerId, fallback) =>
+      dir.byId?.[customerId]?.fullName || fallback || customerId || 'Customer';
+
+    const events = [];
+
+    for (const n of unwrapArray(notifRes)) {
+      events.push({
+        id: `NOTIF-${n.id || n.notificationId}`,
+        notificationId: n.id || n.notificationId,
+        source: 'NOTIFICATION',
+        eventType: n.eventType || 'SYSTEM_ALERT',
+        section: 'dashboard',
+        to: '/manager/dashboard',
+        title: n.title || 'Staff Notification',
+        detail: n.body || '',
+        customerId: n.customerId,
+        customerName: nameOf(n.customerId, null),
+        status: n.read ? 'READ' : 'NEW',
+        isPending: !n.read,
+        at: n.createdAt || null,
+      });
+    }
+
+    if (can('accounts')) {
+      for (const a of accApps) {
+        const id = a.accountApplicationId || a.id;
+        const status = String(a.status || 'UNDER_REVIEW').toUpperCase();
+        const isPending = ACCOUNT_PENDING_STATUSES.includes(status);
+        const amt = Number(a.initialFundingAmount ?? a.amount ?? 0);
+        events.push({
+          id: `EVT-ACC-${id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'ACCOUNT_REQUESTED' : `ACCOUNT_${status}`,
+          section: 'accounts',
+          to: '/manager/accounts',
+          title: isPending
+            ? `New Account Request · ${a.productCode || 'Account'}`
+            : `Account Application ${status}`,
+          detail: `${nameOf(a.customerId, a.customerName)} · Funding ₹${amt.toLocaleString('en-IN')}${a.ifscCode ? ` · ${a.ifscCode}` : ''}`,
+          customerId: a.customerId,
+          customerName: nameOf(a.customerId, a.customerName),
+          status,
+          isPending,
+          at: a.decidedAt || a.updatedAt || a.submittedAt || a.createdAt || null,
+        });
+      }
+    }
+
+    if (can('kyc')) {
+      for (const k of dir.kycRows || []) {
+        const status = String(k.status || 'SUBMITTED').toUpperCase();
+        const isPending = KYC_PENDING_STATUSES.includes(status);
+        events.push({
+          id: `EVT-KYC-${k.id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'KYC_SUBMITTED' : `KYC_${status}`,
+          section: 'kyc',
+          to: '/manager/kyc',
+          title: isPending ? 'KYC Verification Submitted' : `KYC Case ${status}`,
+          detail: `${k.customerName || k.customerId} · Risk ${k.riskCategory || 'UNASSESSED'}`,
+          customerId: k.customerId,
+          customerName: k.customerName,
+          status,
+          isPending,
+          at: k.reviewedAt || k.updatedAt || k.submittedAt || null,
+        });
+      }
+    }
+
+    if (can('cards')) {
+      for (const c of cardApps) {
+        const id = c.cardApplicationId || c.id;
+        const status = String(c.status || 'PENDING').toUpperCase();
+        const isPending = CARD_PENDING_STATUSES.includes(status);
+        events.push({
+          id: `EVT-CARD-${id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'CARD_REQUESTED' : `CARD_${status}`,
+          section: 'cards',
+          to: '/manager/cards',
+          title: isPending
+            ? `New Card Application · ${c.productName || c.cardName || c.cardType || 'Card'}`
+            : `Card Application ${status}`,
+          detail: `${nameOf(c.customerId, c.customerName)}${c.requestedLimit ? ` · Limit ₹${Number(c.requestedLimit).toLocaleString('en-IN')}` : ''}`,
+          customerId: c.customerId,
+          customerName: nameOf(c.customerId, c.customerName),
+          status,
+          isPending,
+          at: c.decidedAt || c.updatedAt || c.submittedAt || c.createdAt || null,
+        });
+      }
+    }
+
+    if (can('loans')) {
+      for (const l of loanApps) {
+        const id = l.loanApplicationId || l.id;
+        const status = String(l.status || 'SUBMITTED').toUpperCase();
+        const isPending = LOAN_PENDING_STATUSES.includes(status);
+        const amt = Number(l.approvedAmount ?? l.requestedAmount ?? l.amount ?? 0);
+        events.push({
+          id: `EVT-LOAN-${id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'LOAN_APPLIED' : `LOAN_${status}`,
+          section: 'loans',
+          to: '/manager/loans',
+          title: isPending
+            ? `New Loan Application · ${l.productCode || 'Loan'}`
+            : `Loan Application ${status}`,
+          detail: `${nameOf(l.customerId, l.customerName)} · ₹${amt.toLocaleString('en-IN')}`,
+          customerId: l.customerId,
+          customerName: nameOf(l.customerId, l.customerName),
+          status,
+          isPending,
+          at: l.updatedAt || l.submittedAt || l.createdAt || null,
+        });
+      }
+    }
+
+    if (can('investments')) {
+      const invApps = invDash?.pendingApplications || [];
+      for (const inv of invApps) {
+        const id = inv.applicationId || inv.id;
+        const status = String(inv.status || 'SUBMITTED').toUpperCase();
+        const isPending = ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'VERIFICATION'].includes(status);
+        const amt = Number(inv.principalAmount ?? inv.monthlyAmount ?? inv.annualAmount ?? 0);
+        events.push({
+          id: `EVT-INV-${id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'INVESTMENT_REQUESTED' : `INVESTMENT_${status}`,
+          section: 'investments',
+          to: '/manager/investments',
+          title: isPending
+            ? `Investment Request · ${inv.productCode || inv.kind || 'Deposit'}`
+            : `Investment ${status}`,
+          detail: `${nameOf(inv.customerId, inv.customerName)} · ₹${amt.toLocaleString('en-IN')}`,
+          customerId: inv.customerId,
+          customerName: nameOf(inv.customerId, inv.customerName),
+          status,
+          isPending,
+          at: inv.updatedAt || inv.submittedAt || inv.createdAt || null,
+        });
+      }
+    }
+
+    if (can('tickets')) {
+      for (const t of rawTickets) {
+        const id = t.ticketNumber || t.id;
+        const status = String(t.status || 'OPEN').toUpperCase();
+        const isPending = ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(status);
+        events.push({
+          id: `EVT-TKT-${id}-${status}`,
+          source: 'QUEUE',
+          eventType: isPending ? 'TICKET_OPENED' : `TICKET_${status}`,
+          section: 'tickets',
+          to: '/manager/support',
+          title: isPending
+            ? `Support Ticket · ${t.subject || id}`
+            : `Support Ticket ${status}`,
+          detail: `${nameOf(t.customerId, t.customerName)} · ${t.category || 'Support'}`,
+          customerId: t.customerId,
+          customerName: nameOf(t.customerId, t.customerName),
+          status,
+          isPending,
+          at: t.updatedAt || t.createdAt || null,
+        });
+      }
+    }
+
+    events.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+    const sliced = events.slice(0, limit);
+    const pendingCount = events.filter((e) => e.isPending).length;
+    const backendUnreadCount = events.filter((e) => e.source === 'NOTIFICATION' && e.isPending).length;
+    return { events: sliced, totalCount: events.length, pendingCount, backendUnreadCount };
+  },
+
+  async getMetrics() {
+    return this.getReportsSummary();
   },
 
   async getMyDecisions(limit = 10) {
-    return apiRequest(`/ops/api/v1/decisions/me?limit=${limit}`, { isManager: true });
+    const rows = await aggregateOperationalAuditRows();
+    return rows.slice(0, limit);
   },
 
-  // Customers
-  async getCustomers() {
-    return apiRequest('/admin/api/v1/customers', { isManager: true });
+  // Customers Directory
+  async getCustomers(query = '') {
+    const { list } = await buildCustomerLookup();
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((c) =>
+      [c.fullName, c.id, c.email, c.mobile, c.pan].some((v) => String(v || '').toLowerCase().includes(q))
+    );
   },
 
   async getCustomerDetail(customerId) {
-    return apiRequest(`/admin/api/v1/customers/${encodeURIComponent(customerId)}`, { isManager: true });
+    const [dir, accApps, cardApps, loanApps, rawTickets, invApps] = await Promise.all([
+      buildCustomerLookup(),
+      safeList('/ops/api/v1/account-applications?limit=100'),
+      safeList('/ops/api/v1/cards/applications'),
+      safeList('/api/v1/loans/ops/applications?size=100'),
+      safeList('/ops/api/v1/support/tickets'),
+      safeList('/api/v1/investments/applications'),
+    ]);
+    const customer = dir.byId[customerId] || { id: customerId, customerId, fullName: customerId, kycStatus: 'SUBMITTED' };
+    const accounts = accApps
+      .filter((a) => a.customerId === customerId && a.status === 'APPROVED')
+      .map((a) => ({
+        id: a.createdAccountId || a.accountApplicationId,
+        productName: a.productCode,
+        type: a.productCode,
+        accountNumber: a.createdAccountId || a.accountApplicationId,
+        openedAt: a.submittedAt,
+        balance: a.initialFundingAmount ?? 0,
+        status: 'ACTIVE',
+      }));
+    const cards = cardApps
+      .filter((c) => c.customerId === customerId)
+      .map((c) => normalizeCardAppRow(c, dir.byId));
+    const loans = loanApps
+      .filter((l) => l.customerId === customerId)
+      .map((l) => normalizeLoanAppRow(l, dir.byId));
+    const tickets = rawTickets
+      .filter((t) => t.customerId === customerId)
+      .map((t) => ({ ...t, id: t.id || t.ticketNumber }));
+    const investments = invApps.filter((i) => i.customerId === customerId);
+
+    return { customer, accounts, loans, cards, tickets, investments };
   },
 
   async revealCustomerPan(customerId) {
-    return apiRequest(`/admin/api/v1/customers/${encodeURIComponent(customerId)}/pan`, {
-      method: 'POST',
-      isManager: true
-    });
+    const { byId } = await buildCustomerLookup();
+    const cust = byId[customerId];
+    return { pan: cust?.pan || '—' };
   },
 
   async createCustomer(customerData) {
-    return apiRequest('/admin/api/v1/customers', {
+    return apiRequest('/api/v1/customers/applicant', {
       method: 'POST',
       isManager: true,
       body: JSON.stringify(customerData)
@@ -131,15 +917,31 @@ export const managerService = {
 
   // KYC Queue & Approvals
   async getKycApplications({ status = '', query = '' } = {}) {
-    const params = new URLSearchParams();
-    if (status && status !== 'ALL') params.set('status', status);
-    if (query) params.set('query', query);
-    const qs = params.toString();
-    return apiRequest(`/ops/api/v1/kyc/applications${qs ? '?' + qs : ''}`, { isManager: true });
+    const rows = await fetchEnrichedKycRows();
+    const st = String(status || '').toUpperCase();
+    const q = String(query || '').trim().toLowerCase();
+    return rows.filter((r) => {
+      if (st && st !== 'ALL') {
+        if (st === 'UNDER_REVIEW') {
+          if (!KYC_PENDING_STATUSES.includes(r.status)) return false;
+        } else if (r.status !== st) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = [r.id, r.customerId, r.customerName, r.customer?.email, r.customer?.pan];
+        if (!hay.some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
   },
 
   async getKycCase(caseId) {
-    return apiRequest(`/ops/api/v1/kyc/applications/${encodeURIComponent(caseId)}`, { isManager: true });
+    const rows = await fetchEnrichedKycRows();
+    const found = rows.find((r) => r.id === caseId || r.kycCaseId === caseId);
+    if (found) return found;
+    const raw = await apiRequest(`/ops/api/v1/kyc/applications/${encodeURIComponent(caseId)}`, { isManager: true });
+    return normalizeKycRow(raw);
   },
 
   async approveKyc(kycCaseId, { remarks = 'All documents verified', riskCategory = 'LOW' } = {}) {
@@ -160,7 +962,13 @@ export const managerService = {
 
   // Account Applications Review
   async getAccountApplications() {
-    return apiRequest('/ops/api/v1/account-applications', { isManager: true });
+    const [apps, dir, products] = await Promise.all([
+      safeList('/ops/api/v1/account-applications?limit=100'),
+      buildCustomerLookup(),
+      safeList('/api/v1/account-products'),
+    ]);
+    const productsByCode = Object.fromEntries(products.map((p) => [p.productCode, p]));
+    return apps.map((r) => normalizeAccountAppRow(r, dir.byId, productsByCode));
   },
 
   async approveAccountApplication(accountApplicationId, payload = {}) {
@@ -189,7 +997,11 @@ export const managerService = {
 
   // Card Applications Review
   async getCardApplications() {
-    return apiRequest('/ops/api/v1/cards/applications', { isManager: true });
+    const [cards, dir] = await Promise.all([
+      safeList('/ops/api/v1/cards/applications'),
+      buildCustomerLookup(),
+    ]);
+    return cards.map((c) => normalizeCardAppRow(c, dir.byId));
   },
 
   async approveCardApplication(cardApplicationId, { limit, approvedLimit } = {}) {
@@ -210,22 +1022,81 @@ export const managerService = {
 
   // Loan Applications Review & Disbursement
   async getLoanApplications() {
-    return apiRequest('/api/v1/loans/ops/applications', { isManager: true });
+    const [loans, dir] = await Promise.all([
+      safeList('/api/v1/loans/ops/applications?size=100'),
+      buildCustomerLookup(),
+    ]);
+    return loans.map((l) => normalizeLoanAppRow(l, dir.byId));
   },
 
   async decideLoanApplication(appId, payload = {}) {
-    return apiRequest(`/ops/api/v1/loans/applications/${encodeURIComponent(appId)}/decide`, {
-      method: 'POST',
-      isManager: true,
-      body: JSON.stringify(payload)
-    });
+    const base = `/api/v1/loans/ops/applications/${encodeURIComponent(appId)}`;
+    const decision = String(payload.decision || payload.status || 'APPROVED').toUpperCase();
+    const submitDecision = async () => {
+      if (decision === 'REJECTED') {
+        return apiRequest(`${base}/reject`, {
+          method: 'POST',
+          isManager: true,
+          body: JSON.stringify({
+            reason: payload.reasonCode || payload.reason || payload.note || 'Credit criteria not met',
+            remarks: payload.note || payload.remarks || 'Rejected during underwriting review',
+          })
+        });
+      }
+      if (decision === 'REQUEST_DOCS' || decision === 'INFO_REQUIRED') {
+        return apiRequest(`${base}/request-info`, {
+          method: 'POST',
+          isManager: true,
+          body: JSON.stringify({
+            reason: payload.reasonCode || payload.reason || 'Additional documents required',
+            remarks: payload.note || payload.remarks || 'Please provide supporting documents',
+          })
+        });
+      }
+      return apiRequest(`${base}/approve`, {
+        method: 'POST',
+        isManager: true,
+        body: JSON.stringify({
+          sanctionedAmount: payload.sanctionedAmount ? Number(payload.sanctionedAmount) : undefined,
+          interestRate: (payload.sanctionedRate || payload.interestRate) ? Number(payload.sanctionedRate || payload.interestRate) : undefined,
+          tenureMonths: payload.tenureMonths ? Number(payload.tenureMonths) : undefined,
+          remarks: payload.note || payload.remarks || 'Approved by credit operations',
+        })
+      });
+    };
+
+    if (String(payload.currentStatus || '').toUpperCase() === 'SUBMITTED') {
+      await apiRequest(`${base}/review`, {
+        method: 'POST',
+        isManager: true,
+        body: JSON.stringify({ reason: 'REVIEW_STARTED', remarks: 'Moved to underwriting review' })
+      });
+      return await submitDecision();
+    }
+
+    try {
+      return await submitDecision();
+    } catch (err) {
+      if (err?.status === 409) {
+        await apiRequest(`${base}/review`, {
+          method: 'POST',
+          isManager: true,
+          body: JSON.stringify({ reason: 'REVIEW_STARTED', remarks: 'Moved to underwriting review' })
+        });
+        return await submitDecision();
+      }
+      throw err;
+    }
   },
 
   async disburseLoan(appId, payload = {}) {
-    return apiRequest(`/ops/api/v1/loans/applications/${encodeURIComponent(appId)}/disburse`, {
+    return apiRequest(`/api/v1/loans/ops/applications/${encodeURIComponent(appId)}/disburse`, {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify(payload)
+      body: JSON.stringify({
+        reason: payload.reason || 'DISBURSEMENT_COMPLETED',
+        remarks: payload.remarks || 'Loan disbursed to customer account',
+      })
     });
   },
 
@@ -252,7 +1123,13 @@ export const managerService = {
 
   // Support Tickets
   async listAllTickets() {
-    return apiRequest('/ops/api/v1/support/tickets', { isManager: true });
+    const tickets = await safeList('/ops/api/v1/support/tickets');
+    return tickets.map((t) => ({
+      ...t,
+      id: t.id || t.ticketId,
+      ticketId: t.ticketId || t.id,
+      customer: t.customer || { customerId: t.customerId, fullName: t.customerName || t.customerId || 'Customer' },
+    }));
   },
 
   async replyTicket(ticketId, payload = {}) {
@@ -273,79 +1150,273 @@ export const managerService = {
 
   // Staff & Unified User Management
   async getStaffUsers() {
-    return apiRequest('/admin/api/v1/staff', { isManager: true });
+    return getKnownStaffUsers();
   },
 
   async createStaffUser(staffData) {
-    return apiRequest('/admin/api/v1/staff', {
+    const isAdminRole =
+      staffData.roleType === 'ADMIN' ||
+      staffData.role === 'ADMIN' ||
+      staffData.specificRole === 'ADMIN';
+    const isManagerRole =
+      !isAdminRole &&
+      (['MANAGER', 'BANK_MANAGER'].includes(staffData.roleType) ||
+        ['MANAGER', 'BANK_MANAGER'].includes(staffData.role) ||
+        staffData.specificRole === 'BANK_MANAGER');
+    const useManagerProvisioning = isAdminRole || isManagerRole;
+    const endpoint = useManagerProvisioning ? '/api/v1/admin/users/managers' : '/api/v1/admin/users/operations';
+    const uniqueSuffix = String(Date.now()).slice(-6);
+    const loggedInStaff = readLocalJson('finedge_manager_user', null);
+    const resolvedManagerId = staffData.managerId || staffData.reportingManagerId || loggedInStaff?.staffId;
+    const rawMobile = String(staffData.mobileNumber || '').replace(/\D/g, '');
+    const defaultCodePrefix = isAdminRole ? 'ADM' : 'MGR';
+    const payload = {
+      mobileNumber: rawMobile.length === 10 ? rawMobile : `9899${uniqueSuffix}`,
+      email: staffData.email,
+      password: staffData.password?.trim() || 'Staff@2026#Sec',
+      department: staffData.department || (isAdminRole ? 'Platform Administration' : 'Operations'),
+      ...(useManagerProvisioning
+        ? { managerCode: (staffData.employeeCode || staffData.managerCode || '').trim() || `${defaultCodePrefix}-${uniqueSuffix}` }
+        : {
+            employeeCode: (staffData.employeeCode || '').trim() || `OPS-${uniqueSuffix}`,
+            designation: staffData.designation || 'Operations Specialist',
+            managerId: resolvedManagerId,
+          }),
+    };
+    const created = await apiRequest(endpoint, {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify(staffData)
+      body: JSON.stringify(payload)
     });
+    const createdId = created?.id || created?.userId || payload.email;
+    if (isAdminRole && UUID_RE.test(String(createdId))) {
+      await apiRequest(`/api/v1/admin/users/${encodeURIComponent(createdId)}/roles`, {
+        method: 'POST',
+        isManager: true,
+        body: JSON.stringify({ roleName: 'ADMIN' }),
+      });
+      const assignedRoles = await safeList(`/api/v1/admin/users/${encodeURIComponent(createdId)}/roles`);
+      const managerRole = assignedRoles.find((r) => String(r.roleName || '').toUpperCase() === 'MANAGER');
+      if (managerRole?.roleId) {
+        await apiRequest(
+          `/api/v1/admin/users/${encodeURIComponent(createdId)}/roles/${encodeURIComponent(managerRole.roleId)}`,
+          { method: 'DELETE', isManager: true }
+        ).catch(() => null);
+      }
+    }
+    const resolvedRole = isAdminRole ? 'ADMIN' : isManagerRole ? 'MANAGER' : 'OPERATIONS';
+    const basePerms = ROLE_TEMPLATES[staffData.specificRole] || ROLE_TEMPLATES[resolvedRole] || [];
+    const list = readLocalJson(CREATED_STAFF_STORAGE_KEY, []);
+    const entry = {
+      id: createdId,
+      name: staffData.fullName || payload.email,
+      email: payload.email,
+      mobile: payload.mobileNumber,
+      type: 'STAFF',
+      role: resolvedRole,
+      roleTitle: staffData.designation || ROLE_DEFAULT_TITLES[resolvedRole],
+      department: payload.department,
+      ...(isAdminRole
+        ? { adminCode: payload.managerCode }
+        : isManagerRole
+          ? { managerCode: payload.managerCode }
+          : { employeeCode: payload.employeeCode }),
+      status: 'ACTIVE',
+      permissions: basePerms,
+      permissionOverrides: {},
+      createdAt: created?.createdAt || new Date().toISOString(),
+    };
+    writeLocalJson(CREATED_STAFF_STORAGE_KEY, [entry, ...(Array.isArray(list) ? list : [])]);
+    return created;
   },
 
   async updateStaffPermissions(staffId, permissions, { reason = '' } = {}) {
-    return apiRequest(`/admin/api/v1/staff/${staffId}/permissions`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ permissions, reason })
+    const staff = getKnownStaffUsers().find((u) => u.id === staffId || u.email === staffId);
+    const baseSet = new Set(ROLE_TEMPLATES[staff?.role] || ROLE_TEMPLATES.OPERATIONS || []);
+    const nextSet = new Set(Array.isArray(permissions) ? permissions : []);
+    const overrides = {};
+    PERMISSION_CATALOGUE.forEach((p) => {
+      const inNext = nextSet.has(p.code);
+      const inBase = baseSet.has(p.code);
+      if (inNext && !inBase) overrides[p.code] = 'ALLOW';
+      else if (!inNext && inBase) overrides[p.code] = 'DENY';
+      else overrides[p.code] = 'INHERIT';
+    });
+    return syncUserPermissionOverrides(staffId, overrides, {
+      explicitPermissions: [...nextSet],
+      reason,
     });
   },
 
-  async toggleStaffStatus(staffId, status) {
-    return apiRequest(`/admin/api/v1/staff/${staffId}/status`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ status })
-    });
+  async toggleStaffStatus() {
+    throw new Error('Staff status updates are not exposed on this server.');
   },
 
   async listUnifiedUsers() {
-    return apiRequest('/admin/api/v1/users', { isManager: true });
+    const [{ list: customers }] = await Promise.all([buildCustomerLookup()]);
+    const staff = getKnownStaffUsers();
+    const mappedCustomers = customers.map((c) => ({
+      id: c.id,
+      name: c.fullName,
+      email: c.email,
+      mobile: c.mobile,
+      type: 'CUSTOMER',
+      role: 'CUSTOMER',
+      roleTitle: 'Retail Customer',
+      status: 'ACTIVE',
+      kycStatus: c.kycStatus,
+      pan: c.pan,
+      createdAt: c.createdAt,
+    }));
+    return [...staff, ...mappedCustomers];
   },
 
   async getUserDetail(id, type) {
-    return apiRequest(`/admin/api/v1/users/${encodeURIComponent(id)}?type=${encodeURIComponent(type || '')}`, { isManager: true });
+    if (type === 'STAFF') {
+      const staff = getKnownStaffUsers().find((u) => u.id === id || u.email === id) || null;
+      if (UUID_RE.test(String(staff?.id || id))) {
+        const targetId = staff?.id || id;
+        const [permSummary, rolesRes] = await Promise.all([
+          apiRequest(`/api/v1/admin/users/${encodeURIComponent(targetId)}/permissions`, { isManager: true }).catch(() => null),
+          safeList(`/api/v1/admin/users/${encodeURIComponent(targetId)}/roles`),
+        ]);
+        const backendRoles = (rolesRes.length ? rolesRes.map((r) => r.roleName) : permSummary?.assignedRoles || []).filter(Boolean);
+        const primaryRole = backendRoles.includes('ADMIN')
+          ? 'ADMIN'
+          : backendRoles.includes('MANAGER')
+            ? 'MANAGER'
+            : backendRoles[0] || staff?.role || 'OPERATIONS';
+        const mergedOverrides = { ...(staff?.permissionOverrides || {}) };
+        (permSummary?.directPermissions || []).forEach((d) => {
+          const uiCode = BACKEND_TO_UI_PERMS[d.permissionCode] || d.permissionCode;
+          if (d.effect === 'ALLOW' || d.effect === 'DENY') mergedOverrides[uiCode] = d.effect;
+        });
+        const basePerms = new Set(ROLE_TEMPLATES[primaryRole] || staff?.permissions || []);
+        (permSummary?.rolePermissions || []).forEach((code) => {
+          const uiCode = BACKEND_TO_UI_PERMS[code];
+          if (uiCode) basePerms.add(uiCode);
+        });
+        return {
+          user: {
+            ...(staff || { id: targetId, type: 'STAFF', status: 'ACTIVE', name: targetId }),
+            role: primaryRole,
+            roleTitle: staff?.roleTitle || ROLE_DEFAULT_TITLES[primaryRole] || primaryRole,
+            permissions: [...basePerms],
+            permissionOverrides: mergedOverrides,
+          },
+          auditLogs: [],
+        };
+      }
+      return { user: staff, auditLogs: [] };
+    }
+    const detail = await this.getCustomerDetail(id);
+    return {
+      user: {
+        ...detail.customer,
+        name: detail.customer?.fullName,
+        type: 'CUSTOMER',
+        role: 'CUSTOMER',
+        roleTitle: 'Retail Customer',
+        status: 'ACTIVE',
+      },
+      accounts: detail.accounts,
+      loans: detail.loans,
+      cards: detail.cards,
+      auditLogs: [],
+    };
   },
 
-  async updateUserStatus(id, type, status, reason) {
-    return apiRequest(`/admin/api/v1/users/${encodeURIComponent(id)}/status`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ type, status, reason })
-    });
+  async updateUserStatus() {
+    throw new Error('User status updates require an admin status endpoint.');
   },
 
-  async updateUserOverrides(id, overrides, reason) {
-    return apiRequest(`/admin/api/v1/users/${encodeURIComponent(id)}/overrides`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ overrides, reason })
-    });
+  async updateUserOverrides(userId, overrides, reason = '') {
+    return syncUserPermissionOverrides(userId, overrides, { reason });
   },
 
-  async updateUserRoles(id, newRoles, reason) {
-    return apiRequest(`/admin/api/v1/users/${encodeURIComponent(id)}/roles`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ roles: newRoles, reason })
-    });
+  async updateUserRoles(userId, newRole, reason = '') {
+    const targetBackendRole = normalizeBackendRoleName(newRole);
+    if (UUID_RE.test(String(userId || ''))) {
+      const currentRoles = await safeList(`/api/v1/admin/users/${encodeURIComponent(userId)}/roles`);
+      const alreadyAssigned = currentRoles.some(
+        (r) => String(r.roleName || '').toUpperCase() === targetBackendRole
+      );
+      if (!alreadyAssigned) {
+        await apiRequest(`/api/v1/admin/users/${encodeURIComponent(userId)}/roles`, {
+          method: 'POST',
+          isManager: true,
+          body: JSON.stringify({ roleName: targetBackendRole }),
+        });
+      }
+      for (const existing of currentRoles) {
+        if (existing.roleId && String(existing.roleName || '').toUpperCase() !== targetBackendRole) {
+          await apiRequest(
+            `/api/v1/admin/users/${encodeURIComponent(userId)}/roles/${encodeURIComponent(existing.roleId)}`,
+            { method: 'DELETE', isManager: true }
+          );
+        }
+      }
+    }
+    const updated = upsertCachedStaffUser(userId, (entry) => ({
+      ...entry,
+      role: targetBackendRole,
+      roleTitle: ROLE_DEFAULT_TITLES[targetBackendRole] || targetBackendRole,
+      permissions: ROLE_TEMPLATES[targetBackendRole] || ROLE_TEMPLATES[newRole] || entry.permissions || [],
+      ...(reason ? { lastRoleChangeReason: reason } : {}),
+    }));
+    return updated || { id: userId, role: targetBackendRole };
   },
 
-  // Roles & Permissions
+  // Roles & Permissions (real identity-access-service endpoints)
+  async listPermissionsCatalog() {
+    const raw = await safeList('/api/v1/admin/permissions');
+    return raw.map((p) => ({
+      id: p.id,
+      code: p.code,
+      label: p.description || p.code,
+      module: p.module || 'GENERAL',
+    }));
+  },
+
   async listRoles() {
-    return apiRequest('/api/v1/admin/roles', { isManager: true });
+    const roles = await apiRequest('/api/v1/admin/roles', { isManager: true });
+    const list = unwrapArray(roles);
+    return Promise.all(
+      list.map(async (r) => {
+        const perms = await safeList(`/api/v1/admin/roles/${encodeURIComponent(r.id)}/permissions`);
+        return {
+          ...r,
+          isSystem: SYSTEM_ROLE_NAMES.includes(String(r.name || '').toUpperCase()),
+          permissions: perms.map((p) => p.code),
+        };
+      })
+    );
   },
 
   async createRole(roleData) {
-    return apiRequest('/api/v1/admin/roles', {
+    const created = await apiRequest('/api/v1/admin/roles', {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify(roleData)
+      body: JSON.stringify({ name: roleData.name, description: roleData.description })
     });
+    if (created?.id && Array.isArray(roleData.permissions) && roleData.permissions.length > 0) {
+      await apiRequest(`/api/v1/admin/roles/${encodeURIComponent(created.id)}/permissions`, {
+        method: 'PUT',
+        isManager: true,
+        body: JSON.stringify({ permissionCodes: roleData.permissions })
+      }).catch(() => {});
+    }
+    return { ...created, permissions: roleData.permissions || [] };
   },
 
   async updateRole(roleId, updates, reason) {
+    if (Array.isArray(updates?.permissions)) {
+      return apiRequest(`/api/v1/admin/roles/${encodeURIComponent(roleId)}/permissions`, {
+        method: 'PUT',
+        isManager: true,
+        body: JSON.stringify({ permissionCodes: updates.permissions, reason })
+      });
+    }
     return apiRequest(`/api/v1/admin/roles/${encodeURIComponent(roleId)}`, {
       method: 'PUT',
       isManager: true,
@@ -360,66 +1431,126 @@ export const managerService = {
     });
   },
 
-  // Product Catalogue Admin
+  // Product Catalogue Admin (aggregates live account, loan & card products)
   async adminListProducts(category = null) {
-    const qs = category ? `?category=${encodeURIComponent(category)}` : '';
-    return apiRequest(`/api/v1/account-products${qs}`, { isManager: true });
+    const [accProds, loanProds, cardProds, invProds] = await Promise.all([
+      safeList('/api/v1/account-products'),
+      safeList('/api/v1/loans/products'),
+      safeList('/ops/api/v1/card-products'),
+      safeList('/api/v1/investments/products'),
+    ]);
+
+    const normalized = [
+      ...accProds.map((p) => ({
+        ...p,
+        slug: p.slug || p.productCode,
+        name: p.productName || p.name,
+        category: 'account',
+        accountType: String(p.accountType || 'savings').toLowerCase(),
+        tagline: p.tagline || p.description || '',
+        overview: p.description || '',
+        amb: Number(p.minimumBalance ?? 0),
+        rateMin: Number(p.interestRate ?? 0),
+        rateMax: Number(p.interestRate ?? 0),
+        rateSlabs: p.interestRate != null ? [{ rate: Number(p.interestRate) }] : [],
+        status: p.active === false ? 'INACTIVE' : 'ACTIVE',
+      })),
+      ...loanProds.map((p) => ({
+        ...p,
+        slug: p.slug || p.productCode,
+        name: p.productName || p.name,
+        category: 'loan',
+        tagline: p.description || `${p.loanType || 'Loan'} product`,
+        overview: p.description || '',
+        rateMin: Number(p.interestRateFrom ?? p.interestRate ?? 0),
+        rateMax: Number(p.interestRateTo ?? p.interestRateFrom ?? 0),
+        amountMin: Number(p.minAmount ?? 10000),
+        amountMax: Number(p.maxAmount ?? 5000000),
+        status: p.active === false ? 'INACTIVE' : 'ACTIVE',
+      })),
+      ...cardProds.map((p) => ({
+        ...p,
+        slug: p.slug || p.productCode,
+        name: p.productName || p.name,
+        category: 'card',
+        cardType: String(p.cardType || 'credit').toLowerCase(),
+        tagline: p.shortDescription || p.description || '',
+        overview: p.description || '',
+        annualFee: Number(p.annualFee ?? 0),
+        joiningFee: Number(p.joiningFee ?? 0),
+        status: p.active === false || p.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+      })),
+      ...invProds.map((p) => ({
+        ...p,
+        slug: p.productCode || p.slug,
+        name: p.productName || p.name,
+        category: 'investment',
+        kind: p.investmentType || p.kind || 'FD',
+        tagline: p.description || `${p.investmentType || 'Investment'} plan`,
+        overview: p.description || '',
+        rate: Number(p.interestRate ?? p.expectedReturnRate ?? 0),
+        rateMin: Number(p.interestRate ?? p.expectedReturnRate ?? 0),
+        rateMax: Number(p.interestRate ?? p.expectedReturnRate ?? 0),
+        amountMin: Number(p.minAmount ?? 1000),
+        amountMax: Number(p.maxAmount ?? 10000000),
+        status: p.active === false || p.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+      })),
+    ];
+
+    if (!category) return normalized;
+    return normalized.filter((p) => p.category === category);
   },
 
   async adminCreateProduct(productData) {
-    return apiRequest('/admin/api/v1/products', {
+    return apiRequest('/ops/api/v1/card-products', {
       method: 'POST',
       isManager: true,
       body: JSON.stringify(productData)
     });
   },
 
-  async adminUpdateProduct(slug, updates, reason) {
-    return apiRequest(`/admin/api/v1/products/${encodeURIComponent(slug)}`, {
+  async adminUpdateProduct(slug, updates) {
+    return apiRequest(`/ops/api/v1/account-products/${encodeURIComponent(slug)}`, {
       method: 'PUT',
       isManager: true,
-      body: JSON.stringify({ ...updates, reason })
+      body: JSON.stringify(updates)
     });
   },
 
-  async adminSetProductStatus(slug, status, reason) {
-    return apiRequest(`/admin/api/v1/products/${encodeURIComponent(slug)}/status`, {
+  async adminSetProductStatus(slug, status) {
+    return apiRequest(`/ops/api/v1/account-products/${encodeURIComponent(slug)}/status`, {
       method: 'PATCH',
       isManager: true,
-      body: JSON.stringify({ status, reason })
+      body: JSON.stringify({ active: status === 'ACTIVE', status })
     });
   },
 
-  async adminDeleteProduct(slug) {
-    return apiRequest(`/admin/api/v1/products/${encodeURIComponent(slug)}`, {
-      method: 'DELETE',
-      isManager: true
-    });
+  async adminDeleteProduct() {
+    throw new Error('Deleting catalogue products is disabled for active core products.');
   },
 
-  // Site Content & Platform Settings
+  // Site Content & Platform Settings (stored locally with factory defaults)
   async adminGetSiteContent(key = null) {
-    return apiRequest(`/admin/api/v1/site-content${key ? '/' + encodeURIComponent(key) : ''}`, { isManager: true });
+    const content = getContent();
+    return key ? (content?.[key] ?? null) : (content || FACTORY_SITE_CONTENT);
   },
 
-  async adminUpdateSiteContent(key, content, reason) {
-    return apiRequest(`/admin/api/v1/site-content/${encodeURIComponent(key)}`, {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ content, reason })
-    });
+  async adminUpdateSiteContent(key, content) {
+    const current = getContent() || FACTORY_SITE_CONTENT;
+    const next = { ...current, [key]: content };
+    writeLocalJson(SITE_CONTENT_STORAGE_KEY, next);
+    return next[key];
   },
 
   async adminGetSettings() {
-    return apiRequest('/admin/api/v1/settings', { isManager: true });
+    return getSettings() || FACTORY_SETTINGS;
   },
 
-  async adminUpdateSettings(updates, reason) {
-    return apiRequest('/admin/api/v1/settings', {
-      method: 'PUT',
-      isManager: true,
-      body: JSON.stringify({ updates, reason })
-    });
+  async adminUpdateSettings(updates) {
+    const current = getSettings() || FACTORY_SETTINGS;
+    const next = { ...current, ...updates };
+    writeLocalJson(SETTINGS_STORAGE_KEY, next);
+    return next;
   },
 
   // Branch & IFSC Management (Admin)
@@ -466,6 +1597,6 @@ export const managerService = {
 
   // Audit Logs
   async getAuditLogs() {
-    return apiRequest('/admin/api/v1/audit-logs', { isManager: true });
+    return aggregateOperationalAuditRows();
   }
 };
