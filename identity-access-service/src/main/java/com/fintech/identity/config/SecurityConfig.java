@@ -103,9 +103,9 @@ public class SecurityConfig {
                                 "/actuator/health",
                                 "/actuator/info"
                         ).permitAll()
-                        .requestMatchers("/api/v1/customer/**").hasRole("CUSTOMER")
-                        .requestMatchers("/api/v1/operations/**").hasRole("OPERATIONS")
-                        .requestMatchers("/api/v1/manager/**").hasRole("MANAGER")
+                        .requestMatchers("/api/v1/customer/**").hasAnyRole("CUSTOMER", "ADMIN")
+                        .requestMatchers("/api/v1/operations/**").hasAnyRole("OPERATIONS", "ADMIN")
+                        .requestMatchers("/api/v1/manager/**").hasAnyRole("MANAGER", "ADMIN")
                         .requestMatchers("/api/v1/admin/users/operations").hasAnyRole("ADMIN", "MANAGER")
                         .requestMatchers("/api/v1/admin/users/managers").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/users/*/roles/**").hasAnyRole("ADMIN", "MANAGER")
