@@ -387,16 +387,21 @@ public class LoanProductService {
     // Public / Customer Operations (Active, non-deleted products only)
     // =====================================================================
 
+
     @Transactional(readOnly = true)
     public LoanProductDetailListResponse getProducts(String loanType) {
 
         List<LoanProduct> products;
 
+        // 1. Fetch active loan products
         if (loanType != null && !loanType.isBlank()) {
+
             LoanCategory category;
 
             try {
-                category = LoanCategory.valueOf(loanType.trim().toUpperCase());
+                category = LoanCategory.valueOf(
+                        loanType.trim().toUpperCase(Locale.ROOT)
+                );
             } catch (IllegalArgumentException ex) {
                 throw ApiException.badRequest(
                         "INVALID_LOAN_CATEGORY",
@@ -409,33 +414,49 @@ public class LoanProductService {
                             category,
                             ProductStatus.ACTIVE
                     );
+
         } else {
+
             products = productRepository
                     .findAllByStatusAndDeletedFalseOrderByProductNameAsc(
                             ProductStatus.ACTIVE
                     );
         }
 
-        List<UUID> ids = products.stream()
+        if (products.isEmpty()) {
+            return new LoanProductDetailListResponse(List.of());
+        }
+
+        // 2. Collect product IDs
+        List<UUID> productIds = products.stream()
                 .map(LoanProduct::getId)
                 .toList();
 
-        Map<UUID, LoanProductFee> feesByProductId = ids.isEmpty()
-                ? Map.of()
-                : feeRepository.findAllByProductIdIn(ids)
-                .stream()
-                .collect(Collectors.toMap(
-                        LoanProductFee::getProductId,
-                        Function.identity()
-                ));
+        // 3. Fetch all fees in a single query
+        Map<UUID, LoanProductFee> feesByProductId =
+                feeRepository.findAllByProductIdIn(productIds)
+                        .stream()
+                        .collect(Collectors.toMap(
+                                LoanProductFee::getProductId,
+                                Function.identity(),
+                                (existing, replacement) -> {
+                                    throw new IllegalStateException(
+                                            "Multiple fee records found for product: "
+                                                    + existing.getProductId()
+                                    );
+                                }
+                        ));
 
-        List<PublicLoanProductDetailResponse> responseList = products.stream()
-                .map(product -> toPublicDetailResponse(
-                        product,
-                        feesByProductId.get(product.getId())
-                ))
-                .toList();
+        // 4. Convert entities into response DTOs
+        List<PublicLoanProductDetailResponse> responseList =
+                products.stream()
+                        .map(product -> toPublicDetailResponse(
+                                product,
+                                feesByProductId.get(product.getId())
+                        ))
+                        .toList();
 
+        // 5. Return response
         return new LoanProductDetailListResponse(responseList);
     }
 

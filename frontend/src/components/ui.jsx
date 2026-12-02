@@ -235,9 +235,9 @@ export function Table({ columns, rows, rowKey, onRowClick, empty, minWidthClass 
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {rows.map((row, idx) => (
               <tr
-                key={rowKey(row)}
+                key={idx}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
                 className={`border-b border-ink-100 last:border-0 ${onRowClick ? 'cursor-pointer hover:bg-porcelain-50/80 transition-colors' : 'hover:bg-porcelain-50/50 transition-colors'}`}
               >
@@ -254,9 +254,9 @@ export function Table({ columns, rows, rowKey, onRowClick, empty, minWidthClass 
 
       {/* Mobile Stacked Cards (Fix 3.2: Preserving every column label & value pair without column dropping) */}
       <div className="sm:hidden space-y-3" role="list">
-        {rows.map((row) => (
+        {rows.map((row, idx) => (
           <div
-            key={rowKey(row)}
+            key={idx}
             onClick={onRowClick ? () => onRowClick(row) : undefined}
             className={`rounded-xl border border-ink-200/80 bg-white p-4 shadow-xs ${
               onRowClick ? 'cursor-pointer active:bg-porcelain-100 hover:border-bank-primary transition-colors' : ''
