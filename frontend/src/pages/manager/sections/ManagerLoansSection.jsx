@@ -89,7 +89,7 @@ export default function ManagerLoansPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  useDbTick();
+  const dbTick = useDbTick();
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
@@ -130,7 +130,7 @@ export default function ManagerLoansPage() {
     }
   }, [tab, query]);
 
-  useEffect(() => { load(); }, [load, refreshKey]);
+  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
 
     useEffect(() => {
     if (!detailId) return undefined;
@@ -256,6 +256,7 @@ export default function ManagerLoansPage() {
         note: remarks.trim() || undefined,
         sanctionedAmount: sAmt,
         sanctionedRate: sRt,
+        currentStatus: detail.status,
       });
       setPendingDecision(null);
       setRefreshKey((k) => k + 1);

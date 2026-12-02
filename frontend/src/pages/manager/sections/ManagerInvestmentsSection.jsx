@@ -40,7 +40,7 @@ export default function ManagerInvestmentsSection() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  useDbTick();
+  const dbTick = useDbTick();
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
@@ -58,7 +58,7 @@ export default function ManagerInvestmentsSection() {
   const [formError, setFormError] = useState('');
 
   const loadData = useCallback(async () => {
-    setLoading(true);
+    if (allRows.length === 0) setLoading(true);
     setLoadError('');
     try {
       const raw = await managerService.getInvestmentApplications();
@@ -72,7 +72,7 @@ export default function ManagerInvestmentsSection() {
     } finally {
       setLoading(false);
     }
-  }, [tab, query, refreshKey]);
+  }, [tab, query, refreshKey, dbTick]);
 
   useEffect(() => {
     loadData();

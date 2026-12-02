@@ -1,6 +1,24 @@
 // Loan Service (Backend Microservice via API Gateway)
 import { apiRequest } from './api.js';
 
+const LOAN_SLUG_TO_CODE = {
+  'home-loan': 'HOME_LOAN',
+  'business-loan': 'BUSINESS_LOAN',
+  'agriculture-loan': 'AGRICULTURE_LOAN',
+  'gold-loan': 'GOLD_LOAN',
+  'loan-against-property': 'LAP_LOAN',
+  'education-loan': 'EDUCATION_LOAN',
+  'vehicle-loan': 'VEHICLE_LOAN',
+  'personal-loan': 'PL_SALARIED_001',
+};
+
+function resolveLoanProductCode(raw) {
+  const s = String(raw || 'HOME_LOAN').trim();
+  const mapped = LOAN_SLUG_TO_CODE[s.toLowerCase()];
+  if (mapped) return mapped;
+  return s.toUpperCase().replace(/-/g, '_');
+}
+
 export const loanService = {
   async getLoanProducts(loanType) {
     const query = loanType ? `?loanType=${encodeURIComponent(loanType)}` : '';
@@ -24,6 +42,8 @@ export const loanService = {
     monthlyIncome = 50000,
     employerName = 'Enterprise',
     incomeDetails,
+    disbursementAccountId,
+    existingMonthlyEMIs = 0,
     creditBureauConsent = true
   }) {
     const normalizedPurpose = String(purpose || 'Personal Financial Requirement').slice(0, 100);
@@ -35,7 +55,12 @@ export const loanService = {
     return apiRequest('/api/v1/loans/applications', {
       method: 'POST',
       body: JSON.stringify({
-        productCode,
+        productCode: resolveLoanProductCode(productCode),
+        ...(disbursementAccountId ? { disbursementAccountId } : {}),
+        monthlyIncome: Number(monthlyIncome) || 50000,
+        existingMonthlyEMIs: Number(existingMonthlyEMIs) || 0,
+        employerOrBusinessName: employerName || 'Self / Enterprise',
+        employmentType: empType,
         requestedAmount: Number(requestedAmount),
         tenureMonths: Number(tenureMonths) || 36,
         purpose: normalizedPurpose,

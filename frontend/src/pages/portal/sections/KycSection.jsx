@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Eye, FileText, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
 import {
   Button, Card, Checkbox, Field, FormError, Input, Modal, PageLoading,
-  SectionHeader, StatusChip, useToast,
+  SectionHeader, Select, StatusChip, useToast,
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
@@ -28,7 +28,26 @@ function Row({ label, children }) {
 }
 
 function emptyDocs() {
-  return Object.fromEntries(DOC_TYPES.map((d) => [d.type, { name: '', state: '', dataUrl: null, size: null }]));
+  return Object.fromEntries(DOC_TYPES.map((d) => [d.type, { name: '', state: '', dataUrl: null, size: null, documentReferenceId: '', documentType: '' }]));
+}
+
+function toOccupationEnum(raw) {
+  const s = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (['SALARIED', 'SELF_EMPLOYED', 'BUSINESS', 'STUDENT', 'RETIRED', 'OTHER'].includes(s)) return s;
+  if (s.includes('SELF') || s.includes('FREELANCE')) return 'SELF_EMPLOYED';
+  if (s.includes('BIZ') || s.includes('BUSINESS') || s.includes('PROPRIETOR')) return 'BUSINESS';
+  if (s.includes('STUDENT')) return 'STUDENT';
+  if (s.includes('RETIRE')) return 'RETIRED';
+  if (s.includes('SALARIED') || s.includes('ENGINEER') || s.includes('DEVELOPER') || s.includes('EMPLOYEE') || s.includes('MANAGER') || s.includes('ANALYST')) return 'SALARIED';
+  return 'OTHER';
+}
+
+function toAnnualIncomeRange(amount) {
+  const n = Number(amount) || 0;
+  if (n < 500000) return 'BELOW_500000';
+  if (n <= 1000000) return '500000_1000000';
+  if (n <= 2500000) return '1000000_2500000';
+  return 'ABOVE_2500000';
 }
 
 function getDocFallbackDataUrl(type, name) {
@@ -65,7 +84,7 @@ export default function KycPage() {
   const [refresh, setRefresh] = useState(0);
 
   const [form, setForm] = useState({
-    fullName: '', pan: '', dob: '', mobile: '',
+    fullName: '', pan: '', dob: '', gender: 'MALE', mobile: '',
     line1: '', city: '', state: '', pin: '',
     occupation: '', annualIncome: '',
   });
@@ -90,7 +109,15 @@ export default function KycPage() {
       customerService.getProfile().catch(() => null),
       customerService.getKycStatus().catch(() => null),
       customerService.getKycDocuments().catch(() => []),
-    ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
+    ]).then(([profile, kyc, documents]) => {
+      const docsArr = Array.isArray(documents) ? documents : documents?.data || documents?.content || [];
+      return {
+        customer: profile,
+        kyc,
+        kycCase: kyc ? { ...kyc, id: kyc.kycCaseId || kyc.id, documents: docsArr } : (docsArr.length ? { documents: docsArr } : null),
+        documents: docsArr,
+      };
+    })
       .then((res) => { if (live) { setData(res); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your KYC record.'); })
       .finally(() => { if (live) setLoading(false); });
@@ -100,29 +127,34 @@ export default function KycPage() {
   // Prefill the form + document list from the current record, once per customer.
   useEffect(() => {
     const customer = data?.customer;
-    if (!customer || initialisedFor.current === customer.id) return;
-    initialisedFor.current = customer.id;
+    const custKey = customer?.customerId || customer?.id;
+    if (!customer || !custKey || initialisedFor.current === custKey) return;
+    initialisedFor.current = custKey;
+    const addr = customer.customerAddress?.[0] || customer.address || {};
     setForm({
       fullName: customer.fullName || '',
       pan: customer.pan || '',
-      dob: customer.dob || '',
-      mobile: customer.mobile || '',
-      line1: customer.address?.line1 || '',
-      city: customer.address?.city || '',
-      state: customer.address?.state || '',
-      pin: customer.address?.pin || '',
+      dob: customer.dateOfBirth || customer.dob || '',
+      gender: customer.gender || 'MALE',
+      mobile: customer.mobileNumber || customer.mobile || '',
+      line1: addr.addressLine1 || addr.line1 || '',
+      city: addr.city || '',
+      state: addr.state || '',
+      pin: addr.postalCode || addr.pin || '',
       occupation: customer.occupation || '',
       annualIncome: customer.annualIncome != null ? String(customer.annualIncome) : '',
     });
     const next = emptyDocs();
-    for (const d of data?.kycCase?.documents || []) {
+    for (const d of data?.kycCase?.documents || data?.documents || []) {
       const key = String(d.type || d.documentType || '').toUpperCase();
       if (next[key]) {
         next[key] = {
           name: d.name || d.fileName || '',
-          state: d.state || 'UPLOADED',
+          state: d.state || d.status || 'UPLOADED',
           dataUrl: d.dataUrl || null,
-          size: d.size || null,
+          size: d.size || d.contentSizeBytes || null,
+          documentReferenceId: d.documentReferenceId || d.id || '',
+          documentType: d.documentType || customerService.mapDocumentType(key),
         };
       }
     }
@@ -177,7 +209,7 @@ export default function KycPage() {
     if (!staged) return;
     setUploadingDoc((prev) => ({ ...prev, [type]: true }));
     try {
-      await customerService.uploadDocumentMultipart({
+      const uploaded = await customerService.uploadDocumentMultipart({
         documentType: customerService.mapDocumentType(type),
         documentName: staged.name,
         file: staged.file,
@@ -188,7 +220,9 @@ export default function KycPage() {
           name: staged.name,
           state: 'UPLOADED',
           dataUrl: staged.dataUrl,
-          size: staged.size
+          size: staged.size,
+          documentReferenceId: uploaded?.documentReferenceId || uploaded?.id || '',
+          documentType: uploaded?.documentType || customerService.mapDocumentType(type),
         }
       }));
       setStagedDocs((prev) => {
@@ -225,10 +259,10 @@ export default function KycPage() {
   async function handleDeleteDoc(type) {
     setDeletingDoc((prev) => ({ ...prev, [type]: true }));
     try {
-      await customerService.deleteKycDocument(type);
+      await customerService.deleteKycDocument(docs[type]?.documentReferenceId || type);
       setDocs((prev) => ({
         ...prev,
-        [type]: { name: '', state: '', dataUrl: null, size: null }
+        [type]: { name: '', state: '', dataUrl: null, size: null, documentReferenceId: '', documentType: '' }
       }));
       toast({ title: 'Document deleted', body: 'Document has been removed from your record.' });
       setRefresh((r) => r + 1);
@@ -282,34 +316,73 @@ export default function KycPage() {
     });
     setSubmitting(true);
     setFormError('');
-    const digits = form.mobile.replace(/\D/g, '');
-    const local = digits.length > 10 ? digits.slice(-10) : digits;
-    const payload = {
-      fullName: form.fullName.trim(),
-      pan: form.pan.trim().toUpperCase(),
-      dob: form.dob,
-      mobile: local,
-      address: {
-        line1: form.line1.trim(),
-        city: form.city.trim(),
-        state: form.state.trim(),
-        pin: form.pin.trim(),
-      },
-      occupation: form.occupation.trim(),
-      annualIncome: Number(form.annualIncome),
-    };
-    const documents = DOC_TYPES.map((d) => {
-      const doc = docs[d.type];
-      const staged = stagedDocs[d.type];
-      return {
-        name: doc?.name || staged?.name || `${d.type.toLowerCase()}.pdf`,
-        type: d.type,
-        dataUrl: doc?.dataUrl || staged?.dataUrl || null,
-        size: doc?.size || staged?.size || null,
-        state: 'UPLOADED',
-      };
-    });
     try {
+      const resolvedDocs = { ...docs };
+      for (const d of DOC_TYPES) {
+        if (!resolvedDocs[d.type]?.documentReferenceId && stagedDocs[d.type]) {
+          const st = stagedDocs[d.type];
+          const uploaded = await customerService.uploadDocumentMultipart({
+            documentType: customerService.mapDocumentType(d.type),
+            documentName: st.name,
+            file: st.file,
+          });
+          resolvedDocs[d.type] = {
+            name: st.name,
+            state: 'UPLOADED',
+            dataUrl: st.dataUrl,
+            size: st.size,
+            documentReferenceId: uploaded?.documentReferenceId || uploaded?.id || '',
+            documentType: uploaded?.documentType || customerService.mapDocumentType(d.type),
+          };
+        }
+      }
+
+      const documentReferences = DOC_TYPES
+        .map((d) => {
+          const item = resolvedDocs[d.type];
+          const docRefId = item?.documentReferenceId || '';
+          if (!docRefId) return null;
+          return {
+            documentType: item?.documentType || customerService.mapDocumentType(d.type),
+            documentReferenceId: docRefId,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 5);
+
+      if (documentReferences.length === 0) {
+        const existingDocs = await customerService.getKycDocuments().catch(() => []);
+        const list = Array.isArray(existingDocs) ? existingDocs : existingDocs?.data || [];
+        for (const item of list.slice(0, 5)) {
+          if (item?.documentReferenceId) {
+            documentReferences.push({
+              documentType: item.documentType || customerService.mapDocumentType(item.type || 'IDENTITY_PROOF'),
+              documentReferenceId: item.documentReferenceId,
+            });
+          }
+        }
+      }
+
+      const payload = {
+        fullName: form.fullName.trim(),
+        dateOfBirth: form.dob,
+        gender: ['MALE', 'FEMALE', 'OTHER'].includes(form.gender) ? form.gender : 'MALE',
+        pan: form.pan.trim().toUpperCase(),
+        aadhaarConsent: Boolean(consent),
+        occupation: toOccupationEnum(form.occupation),
+        annualIncomeRange: toAnnualIncomeRange(form.annualIncome),
+        address: {
+          addressLine1: form.line1.trim(),
+          addressLine2: '',
+          city: form.city.trim(),
+          state: form.state.trim(),
+          postalCode: form.pin.trim(),
+          country: 'INDIA',
+          addressType: 'CURRENT',
+        },
+        documentReferences,
+      };
+      setDocs(resolvedDocs);
       await customerService.submitKyc(payload);
       setJustSubmitted(true);
       setEditing(false);
@@ -324,8 +397,8 @@ export default function KycPage() {
     }
   }
 
-  const cutomerAddressesCount = customer?.customerAddress.length;
-  const customerRecentAddress = customer?.customerAddress[cutomerAddressesCount-1];
+  const cutomerAddressesCount = customer?.customerAddress?.length || 0;
+  const customerRecentAddress = cutomerAddressesCount > 0 ? customer?.customerAddress?.[cutomerAddressesCount - 1] : null;
 
   const addressText = customerRecentAddress
       ? [customerRecentAddress.addressLine1, customerRecentAddress.addressLine2, customerRecentAddress.city, customerRecentAddress.state, customerRecentAddress.postalCode].filter(Boolean).join(', ')
@@ -445,6 +518,13 @@ export default function KycPage() {
               </Field>
               <Field label="Date of birth" required error={errors.dob}>
                 <Input type="date" value={form.dob} onChange={set('dob')} error={errors.dob} />
+              </Field>
+              <Field label="Gender" required>
+                <Select value={form.gender} onChange={set('gender')}>
+                  <option value="MALE">Male</option>
+                  <option value="FEMALE">Female</option>
+                  <option value="OTHER">Other</option>
+                </Select>
               </Field>
               <Field label="Mobile number" required error={errors.mobile} hint="10-digit number registered with Aadhaar">
                 <Input type="tel" inputMode="numeric" autoComplete="tel" value={form.mobile} onChange={set('mobile')} error={errors.mobile} />

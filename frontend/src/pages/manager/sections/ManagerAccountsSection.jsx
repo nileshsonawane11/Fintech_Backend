@@ -131,7 +131,7 @@ export default function ManagerAccountsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  useDbTick();
+  const dbTick = useDbTick();
 
   const [tab, setTab] = useState('ALL');
   const [allRows, setAllRows] = useState([]);
@@ -154,7 +154,9 @@ export default function ManagerAccountsPage() {
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getAccountApplications());
-      const filtered = tab && tab !== 'ALL' ? all.filter((r) => r.status === tab) : all;
+      const filtered = tab && tab !== 'ALL'
+        ? all.filter((r) => (tab === 'UNDER_REVIEW' ? ACTIONABLE.includes(r.status) : r.status === tab))
+        : all;
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -165,7 +167,7 @@ export default function ManagerAccountsPage() {
     }
   }, [tab]);
 
-  useEffect(() => { load(); }, [load, refreshKey]);
+  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
 
     useEffect(() => {
     if (!detailId) return undefined;
@@ -222,7 +224,7 @@ export default function ManagerAccountsPage() {
     count: t.id === 'ALL'
       ? allRows.length
       : t.id === 'UNDER_REVIEW'
-        ? allRows.filter((r) => r.status === 'UNDER_REVIEW' || r.status === 'PENDING').length
+        ? allRows.filter((r) => ACTIONABLE.includes(r.status)).length
         : allRows.filter((r) => r.status === t.id).length,
   }));
 

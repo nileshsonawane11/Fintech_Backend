@@ -80,7 +80,7 @@ const SECTION_TITLES = {
 
 export const PortalDashboardPage = () => {
   const { user, logout } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick(20000);
   const navigate = useNavigate();
   const { isDemo } = useServerMode();
   const location = useLocation();
@@ -93,7 +93,7 @@ export const PortalDashboardPage = () => {
   useEffect(() => {
     if (!user?.customerId) return;
     notificationService.getUnreadCount().then((c) => setAsyncUnread(c || 0)).catch(() => {});
-  }, [user?.customerId, location.pathname]);
+  }, [user?.customerId, dbTick]);
 
   const unreadN = asyncUnread;
 

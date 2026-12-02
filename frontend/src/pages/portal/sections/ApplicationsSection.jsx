@@ -23,7 +23,7 @@ function newestFirst(rows, dateOf) {
 
 export default function ApplicationsPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const customerId = user?.customerId;
   const [loans, setLoans] = useState([]);
   const [cards, setCards] = useState([]);
@@ -55,7 +55,7 @@ export default function ApplicationsPage() {
       setError(failed.length === 4 ? 'We could not load your applications. Please try again.' : '');
     }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId]);
+  }, [customerId, dbTick]);
 
   if (loading) return <PageLoading />;
 
@@ -89,7 +89,7 @@ export default function ApplicationsPage() {
                   <div>
                     <p className="text-sm font-semibold text-ink-900">{productDisplayName(app) || 'Loan application'}</p>
                     <p className="tnum mt-0.5 text-[13px] text-ink-500">
-                      {app.id} · {formatINR(app.amount)} over {app.tenureMonths || '—'} months
+                      {app.loanApplicationId || app.id} · {formatINR(app.amount ?? app.approvedAmount ?? app.requestedAmount)} over {app.tenureMonths || '—'} months
                       {app.emi ? ` · EMI ${formatINR(app.emi)}` : ''}
                     </p>
                     <p className="mt-0.5 text-[13px] text-ink-500">Submitted {formatDate(app.submittedAt || app.appliedAt)}</p>

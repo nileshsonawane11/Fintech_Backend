@@ -11,6 +11,7 @@ let state = {
 
 const listeners = new Set();
 let probeFn = null;
+let probePromise = null;
 
 export function getMode() {
   return state.mode;
@@ -54,8 +55,12 @@ export function registerReachabilityProbe(fn) {
 
 export function probeReachability() {
   if (state.mode !== 'unknown') return Promise.resolve(state.mode);
+  if (probePromise) return probePromise;
   if (typeof probeFn === 'function') {
-    return probeFn();
+    probePromise = Promise.resolve(probeFn()).finally(() => {
+      probePromise = null;
+    });
+    return probePromise;
   }
   return Promise.resolve(state.mode);
 }

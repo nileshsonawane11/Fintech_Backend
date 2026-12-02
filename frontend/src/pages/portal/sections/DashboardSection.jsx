@@ -51,7 +51,7 @@ const TOP_FREQUENT_ACTIONS = [
   { to: '/portal/investments', label: 'Book Deposit', sub: maxFdRateSub, icon: PiggyBank },
 ];
 
-const ACTIVE_APP_STATUSES = ['SUBMITTED', 'DOCUMENT_VERIFICATION', 'UNDER_REVIEW', 'INFO_REQUIRED', 'APPROVED', 'PENDING', 'BOOKED'];
+const ACTIVE_APP_STATUSES = ['SUBMITTED', 'DOCUMENT_VERIFICATION', 'UNDER_REVIEW', 'INFO_REQUIRED', 'PENDING_APPROVAL', 'PENDING_REVIEW', 'APPROVED', 'PENDING', 'BOOKED'];
 
 const PORTAL_SERVICES = [
   {
@@ -208,7 +208,7 @@ function TextLink({ to, children }) {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const customerId = user?.customerId;
 
   const [loading, setLoading] = useState(true);
@@ -223,6 +223,7 @@ export default function DashboardPage() {
   const [loans, setLoans] = useState([]);
   const [beneficiaries, setBeneficiaries] = useState([]);
   const [unread, setUnread] = useState(0);
+  const [openTicketsCount, setOpenTicketsCount] = useState(0);
 
   // Privacy-conscious balance toggle (persisted)
   const [showBalance, setShowBalance] = useState(() => {
@@ -307,11 +308,14 @@ export default function DashboardPage() {
   const load = useCallback(async () => {
     traceData('PortalDashboard');
     if (!customerId) { setLoading(false); return; }
-    setLoading(true);
+    if (accounts.length === 0 && kycStatus === null) setLoading(true);
     setLoadError('');
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const [accs, profile, apps, unreadN, hlds, crds, myLoans, bens] = await Promise.all([
+      const [
+        accs, profile, rawAccApps, unreadN, hlds, crds, myLoans, bens,
+        kycInfo, rawLoanApps, rawCardApps, rawInvApps, myTickets,
+      ] = await Promise.all([
         accountService.getAccounts().then(toArr),
         customerService.getProfile().catch(() => null),
         accountService.getApplications({}).then(toArr).catch(() => []),
@@ -320,12 +324,25 @@ export default function DashboardPage() {
         cardService.getCards().then(toArr).catch(() => []),
         loanService.listMyLoans().then(toArr).catch(() => []),
         accountService.getBeneficiaries().then(toArr).catch(() => []),
+        customerService.getKycStatus().catch(() => null),
+        loanService.listMyLoanApplications().then(toArr).catch(() => []),
+        cardService.getCardApplications().then(toArr).catch(() => []),
+        investmentService.listMyApplications().then(toArr).catch(() => []),
+        notificationService.listMyTickets().then(toArr).catch(() => []),
       ]);
+      const apps = [
+        ...rawAccApps.map((a) => ({ ...a, _category: 'Account', initialFundingAmount: a.initialFundingAmount ?? a.initialFunding ?? 0 })),
+        ...rawLoanApps.map((l) => ({ ...l, _category: 'Loan', productName: l.productName || l.productCode || 'Loan Application', initialFundingAmount: l.requestedAmount ?? l.amount ?? 0 })),
+        ...rawCardApps.map((c) => ({ ...c, _category: 'Card', productName: c.productName || c.cardName || c.cardType || 'Card Application', initialFundingAmount: c.requestedLimit ?? 0 })),
+        ...rawInvApps.map((i) => ({ ...i, _category: 'Investment', productName: i.productName || i.productCode || 'Investment Application', initialFundingAmount: i.principalAmount ?? i.monthlyAmount ?? i.annualAmount ?? 0 })),
+      ].sort((a, b) => new Date(b.submittedAt || b.appliedAt || b.createdAt || 0) - new Date(a.submittedAt || a.appliedAt || a.createdAt || 0));
+
       setAccounts(accs || []);
       setHoldings(hlds || []);
       setCards(crds || []);
       setLoans(myLoans || []);
       setBeneficiaries(bens || []);
+      setOpenTicketsCount(myTickets.filter((t) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(t.status || 'OPEN').toUpperCase())).length);
 
       const perAccount = await Promise.all(
         (accs || []).map(async (a) => {
@@ -333,22 +350,18 @@ export default function DashboardPage() {
           return txns.map((t) => ({ ...t, account: a }));
         }),
       );
-      const allTxns = perAccount.flat().sort((a, b) => (a.date < b.date ? 1 : -1));
+      const allTxns = perAccount.flat().sort((a, b) => String(b.valueDate || b.date || b.createdAt || '').localeCompare(String(a.valueDate || a.date || a.createdAt || '')));
       setRecentTxns(allTxns.slice(0, 12));
 
-      // Current calendar month window
       const now = new Date();
       const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const inMonth = allTxns.filter(t => String(t.valueDate).slice(0, 7) === currentYearMonth);
+      const inMonth = allTxns.filter(t => String(t.valueDate || t.createdAt || '').slice(0, 7) === currentYearMonth);
       setMonthTxns(inMonth);
 
-      if (profile?.kycCase) {
-        let status = profile.customer?.kycStatus || profile.kycCase?.status || null;
-        if (profile.kycCase?.status === 'APPROVED') status = 'VERIFIED';
-        if (profile.kycCase?.status === 'INFO_REQUIRED') status = 'PENDING';
-        setKycStatus(status);
-      }
-      setApplications((apps || []).filter((a) => ACTIVE_APP_STATUSES.includes(a.status)));
+      let status = kycInfo?.status || profile?.kycStatus || profile?.customer?.kycStatus || profile?.kycCase?.status || 'NOT_SUBMITTED';
+      if (status === 'APPROVED') status = 'VERIFIED';
+      setKycStatus(status);
+      setApplications((apps || []).filter((a) => ACTIVE_APP_STATUSES.includes(String(a.status || '').toUpperCase())));
       setUnread(unreadN || 0);
     } catch (err) {
       setLoadError(err.message || 'We could not load your dashboard. Please try again.');
@@ -357,7 +370,7 @@ export default function DashboardPage() {
     }
   }, [customerId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, dbTick]);
 
   if (loading) return <PageLoading />;
 
@@ -438,8 +451,18 @@ export default function DashboardPage() {
             {lastLogin ? <> · Last sign-in: {formatDateTime(lastLogin)}</> : null}
           </p>
         </div>
-        <Link
-          to="/portal/notifications"
+        <div className="flex flex-wrap items-center gap-2.5">
+          {kycStatus && (
+            <Link
+              to="/portal/kyc"
+              className="inline-flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2 text-xs font-semibold text-ink-800 transition-colors hover:border-midnight-400 shadow-sm"
+            >
+              <span>KYC</span>
+              <StatusChip status={kycStatus} />
+            </Link>
+          )}
+          <Link
+            to="/portal/notifications"
           className="inline-flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm font-medium text-midnight-900 transition-colors hover:border-midnight-400 shadow-sm"
         >
           <Bell className="h-4 w-4 text-ink-600" aria-hidden />
@@ -448,6 +471,7 @@ export default function DashboardPage() {
             <span className="rounded-full bg-danger-600 px-1.5 py-0.5 text-xs font-bold text-white">{unread}</span>
           )}
         </Link>
+        </div>
       </div>
 
       {/* Part 10: Service Search Facility */}
@@ -534,7 +558,13 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning-600/30 bg-warning-50 px-4 py-3.5">
           <FileCheck2 className="h-5 w-5 shrink-0 text-warning-600" aria-hidden />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-ink-900">Your statutory KYC review is in progress</p>
+            <p className="text-sm font-semibold text-ink-900">
+              {kycStatus === 'NOT_SUBMITTED'
+                ? 'Complete your statutory KYC verification'
+                : (kycStatus === 'INFO_REQUIRED' || kycStatus === 'REJECTED')
+                  ? 'Action required on your KYC verification'
+                  : 'Your statutory KYC review is in progress'}
+            </p>
             <p className="text-[13px] leading-relaxed text-ink-600">
               Transactions and high-value limits will activate once identity verification is approved.
             </p>
@@ -828,6 +858,29 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {/* Full Customer Facility Overview */}
+      <section aria-label="Portfolio & Facility Overview">
+        <SubHead title="Your Banking Portfolio" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {[
+            { label: 'Accounts', value: String(accounts.length), sub: 'Open accounts', to: '/portal/accounts' },
+            { label: 'Cards', value: String(cards.length), sub: 'Active cards', to: '/portal/cards' },
+            { label: 'Loans', value: String(loans.length), sub: loans.length > 0 ? 'Active facilities' : 'Explore offers', to: '/portal/loans' },
+            { label: 'Investments', value: String(holdings.length), sub: 'FD / RD / SIP / SSY', to: '/portal/investments' },
+            { label: 'Applications', value: String(applications.length), sub: 'In progress', to: '/portal/applications' },
+            { label: 'Support', value: String(openTicketsCount), sub: openTicketsCount > 0 ? 'Open tickets' : 'Help desk', to: '/portal/support' },
+          ].map((item) => (
+            <Link key={item.label} to={item.to} className="block">
+              <Card className="p-3.5 h-full hover:border-midnight-400 transition-colors shadow-sm">
+                <p className="tnum font-sans text-xl font-bold text-midnight-950">{item.value}</p>
+                <p className="mt-0.5 text-xs font-semibold text-ink-800">{item.label}</p>
+                <p className="mt-0.5 text-[11px] text-ink-500">{item.sub}</p>
+              </Card>
+            </Link>
+          ))}
+        </div>
+      </section>
+
       {/* Dual Column: Filterable Transactions & Active Applications */}
       <div className="grid gap-8 lg:grid-cols-5">
         
@@ -915,7 +968,7 @@ export default function DashboardPage() {
             />
           ) : (
             <div className="space-y-3">
-              {applications.slice(0, 3).map((app, i) => (
+              {applications.slice(0, 5).map((app, i) => (
                 <Card key={app.id || app.accountApplicationId || app.applicationId || app.cardApplicationId || i} className="p-4 shadow-sm border border-ink-100">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

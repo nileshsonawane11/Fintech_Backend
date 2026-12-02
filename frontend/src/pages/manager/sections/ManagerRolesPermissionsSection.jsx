@@ -40,7 +40,8 @@ export default function ManagerRolesPermissionsSection() {
   const [roles, setRoles] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selectedRoleId, setSelectedRoleId] = useState('ADMIN');
+  const [permissionCatalog, setPermissionCatalog] = useState(PERMISSION_CATALOGUE);
+  const [selectedRoleId, setSelectedRoleId] = useState('');
 
   // Staged permissions for the selected role
   const [stagedPermissions, setStagedPermissions] = useState([]);
@@ -68,12 +69,19 @@ export default function ManagerRolesPermissionsSection() {
     try {
       setLoading(true);
       setError('');
-      const res = await managerService.listRoles();
+      const [res, permsRes] = await Promise.all([
+        managerService.listRoles(),
+        managerService.listPermissionsCatalog ? managerService.listPermissionsCatalog().catch(() => null) : Promise.resolve(null),
+      ]);
       const list = Array.isArray(res) ? res : res?.data || res?.content || [];
+      const catalog = Array.isArray(permsRes) && permsRes.length > 0 ? permsRes : PERMISSION_CATALOGUE;
+      setPermissionCatalog(catalog);
       setRoles(list);
-      if (!selectedRoleId && list.length > 0) {
-        setSelectedRoleId(list[0].id);
+      if (list.length > 0 && (!selectedRoleId || !list.some((r) => r.id === selectedRoleId))) {
+        const adminRole = list.find((r) => r.name === 'ADMIN');
+        setSelectedRoleId(adminRole ? adminRole.id : list[0].id);
       }
+      return list;
     } catch (e) {
       setError(e.detail || e.message || 'Could not load roles.');
     } finally {
@@ -102,12 +110,12 @@ export default function ManagerRolesPermissionsSection() {
   // Grouped Permissions catalogue by Module
   const groupedPermissions = useMemo(() => {
     const map = new Map();
-    for (const p of PERMISSION_CATALOGUE) {
+    for (const p of permissionCatalog) {
       if (!map.has(p.module)) map.set(p.module, []);
       map.get(p.module).push(p);
     }
     return [...map.entries()].map(([module, perms]) => ({ module, perms }));
-  }, []);
+  }, [permissionCatalog]);
 
   // Compute diff between original role permissions and staged
   const diff = useMemo(() => {
@@ -174,7 +182,7 @@ export default function ManagerRolesPermissionsSection() {
       });
       toast({
         title: 'Custom Role Materialized',
-        body: `Role "${created.name}" created with ${created.permissions.length} initial permissions.`,
+        body: `Role "${created.name}" created with ${created.permissions?.length ?? newRolePerms.length} initial permissions.`,
       });
       setCreateModalOpen(false);
       setNewRoleName('');
@@ -202,7 +210,7 @@ export default function ManagerRolesPermissionsSection() {
       setDeleteModalOpen(false);
       setRoleToDelete(null);
       await loadRoles();
-      setSelectedRoleId('ADMIN');
+      setSelectedRoleId('');
     } catch (e) {
       setDeleteError(e.detail || e.message || 'Cannot delete role.');
     } finally {
@@ -280,7 +288,7 @@ export default function ManagerRolesPermissionsSection() {
                         {r.description || r.id}
                       </p>
                       <p className={`text-xs font-mono mt-1 ${isSelected ? 'text-bank-primary' : 'text-ink-600'}`}>
-                        {(r.permissions || []).length} / 23 permissions
+                        {(r.permissions || []).length} / {permissionCatalog.length} permissions
                       </p>
                     </div>
 
@@ -332,7 +340,7 @@ export default function ManagerRolesPermissionsSection() {
                   <div className="text-right">
                     <p className="text-xs text-ink-500">Currently Active Grants</p>
                     <p className="text-lg font-bold text-midnight-950">
-                      {stagedPermissions.length} <span className="text-xs font-normal text-ink-400">/ 23</span>
+                      {stagedPermissions.length} <span className="text-xs font-normal text-ink-400">/ {permissionCatalog.length}</span>
                     </p>
                   </div>
                 </div>
@@ -503,7 +511,7 @@ export default function ManagerRolesPermissionsSection() {
             <div className="space-y-2">
               <p className="font-semibold text-ink-700">Initial Granted Permissions:</p>
               <div className="max-h-48 overflow-y-auto border border-ink-200 rounded-lg p-2 space-y-1.5 bg-porcelain-50">
-                {PERMISSION_CATALOGUE.map((p) => {
+                {permissionCatalog.map((p) => {
                   const checked = newRolePerms.includes(p.code);
                   return (
                     <label key={p.code} className="flex items-center gap-2 text-xs cursor-pointer">

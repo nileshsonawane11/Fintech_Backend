@@ -27,7 +27,7 @@ function normalizeOutcome(outcome) {
 }
 
 export default function ManagerAuditPage() {
-  useDbTick();
+  const dbTick = useDbTick();
   const [allRows, setAllRows] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -42,7 +42,7 @@ export default function ManagerAuditPage() {
       .then((rows) => { if (alive) { setAllRows(rows); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load the audit log.'); });
     return () => { alive = false; };
-  }, []);
+  }, [dbTick]);
 
   const actions = useMemo(() => {
     if (!allRows) return [];

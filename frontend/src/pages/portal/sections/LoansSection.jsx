@@ -38,6 +38,57 @@ import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js
 import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
+const LOAN_PURPOSES_BY_SLUG = {
+  'home-loan': [
+    'Purchase of ready-to-move property',
+    'Under-construction residential unit',
+    'Self-construction on own plot',
+    'Home improvement or major renovation',
+    'Balance transfer of existing home loan',
+  ],
+  'business-loan': [
+    'Working capital and operating expenses',
+    'Raw material and inventory bulk purchase',
+    'Machinery, tools, and plant equipment',
+    'Retail outlet or office branch expansion',
+    'Receivables financing & gap funding',
+  ],
+  'agriculture-loan': [
+    'Kharif / Rabi seasonal crop cultivation',
+    'Farm mechanization & tractor purchase',
+    'Drip irrigation & borewell installation',
+    'Dairy, livestock & cattle farming',
+    'Horticulture, poultry & allied agro-projects',
+  ],
+  'gold-loan': [
+    'Immediate personal liquidity need',
+    'Agricultural working capital',
+    'Small business funding requirement',
+    'Emergency medical expenses',
+    'Education fee payment',
+  ],
+  'loan-against-property': [
+    'Business expansion and capital infusion',
+    'Debt consolidation & high-cost loan closure',
+    'Higher education for family members',
+    'Major medical treatments and procedures',
+    'Lawful personal financial requirement',
+  ],
+  'education-loan': [
+    'Undergraduate degree program',
+    'Postgraduate / Master degree program',
+    'Professional diploma / certification',
+    'Doctoral / Research fellowship program',
+    'Overseas university education',
+  ],
+  'vehicle-loan': [
+    'New personal 4-wheeler purchase',
+    'Pre-owned / certified used car purchase',
+    'Two-wheeler purchase (scooter/motorcycle)',
+    'Commercial light vehicle purchase',
+  ],
+};
+
 const EMPLOYMENT_TYPES = [
   'Salaried',
   'Self-employed professional',
@@ -62,7 +113,7 @@ function accountLabel(account) {
 
 export default function LoansPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
 
@@ -93,7 +144,7 @@ export default function LoansPage() {
   }, [applyParam]);
   const [amount, setAmount] = useState('2500000');
   const [tenure, setTenure] = useState('120');
-  const [purpose, setPurpose] = useState('Residential apartment purchase');
+  const [purpose, setPurpose] = useState('Purchase of ready-to-move property');
   const [monthlyIncome, setMonthlyIncome] = useState('95000');
   const [employmentType, setEmploymentType] = useState(EMPLOYMENT_TYPES[0]);
   const [employerName, setEmployerName] = useState('Tata Consultancy Services');
@@ -142,9 +193,9 @@ export default function LoansPage() {
           setApplications(apps);
           setLoans(myLoans);
           setAccountId((prev) => {
-            if (prev && accs.some((a) => a.id === prev)) return prev;
+            if (prev && accs.some((a) => (a.id || a.accountId) === prev)) return prev;
             const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
-            return active ? active.id : '';
+            return active ? (active.id || active.accountId || '') : '';
           });
         }
         setLoadError('');
@@ -157,7 +208,7 @@ export default function LoansPage() {
     return () => {
       live = false;
     };
-  });
+  }, [customerId, dbTick]);
 
   // When the product changes, keep the tenure inside its allowed range.
   useEffect(() => {
@@ -168,7 +219,11 @@ export default function LoansPage() {
       const clamped = Math.max(product.tenureMinMonths, Math.min(product.tenureMaxMonths, Math.round(n)));
       return String(clamped);
     });
-    setFieldErrors((prev) => ({ ...prev, amount: undefined, tenure: undefined, monthlyIncome: undefined }));
+    const allowedPurposes = LOAN_PURPOSES_BY_SLUG[productSlug] || [];
+    if (allowedPurposes.length > 0) {
+      setPurpose((prev) => (allowedPurposes.includes(prev) ? prev : allowedPurposes[0]));
+    }
+    setFieldErrors((prev) => ({ ...prev, amount: undefined, tenure: undefined, monthlyIncome: undefined, purpose: undefined }));
   }, [productSlug]);
 
   const emiPreview = useMemo(() => {
@@ -257,6 +312,8 @@ export default function LoansPage() {
         monthlyIncome: Number(monthlyIncome),
         employmentType,
         employerName: employerName.trim(),
+        disbursementAccountId: accountId,
+        existingMonthlyEMIs: Number(existingEmis) || 0,
       });
       setSuccessApp(app);
       setApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);
@@ -408,20 +465,32 @@ export default function LoansPage() {
                 >
                   <option value="">Choose an account</option>
                   {accounts.map((a) => (
-                    <option key={a.id} value={a.id}>{accountLabel(a)}</option>
+                    <option key={a.id || a.accountId} value={a.id || a.accountId}>{accountLabel(a)}</option>
                   ))}
                 </Select>
               </Field>
             </div>
 
             <Field label="Purpose of the loan" required error={fieldErrors.purpose}>
-              <Input
-                type="text"
-                placeholder="e.g. Residential apartment purchase"
-                value={purpose}
-                onChange={(e) => setPurpose(e.target.value)}
-                error={fieldErrors.purpose}
-              />
+              {(LOAN_PURPOSES_BY_SLUG[productSlug] || []).length > 0 ? (
+                <Select
+                  value={purpose}
+                  onChange={(e) => setPurpose(e.target.value)}
+                  error={fieldErrors.purpose}
+                >
+                  {(LOAN_PURPOSES_BY_SLUG[productSlug] || []).map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </Select>
+              ) : (
+                <Input
+                  type="text"
+                  placeholder="Enter purpose of loan"
+                  value={purpose}
+                  onChange={(e) => setPurpose(e.target.value)}
+                  error={fieldErrors.purpose}
+                />
+              )}
             </Field>
 
             {product && (

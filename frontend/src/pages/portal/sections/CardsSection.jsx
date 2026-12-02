@@ -50,6 +50,11 @@ const CHANNELS = [
   { key: 'contactless', label: 'Contactless', hint: 'Tap to pay without a PIN up to the contactless limit', icon: Nfc },
 ];
 
+async function fetchPrimaryAddressId() {
+  const profile = await customerService.getProfile().catch(() => null);
+  return profile?.customerAddress?.[0]?.id || profile?.address?.id || null;
+}
+
 function feeLabel(value) {
   if (value == null) return '—';
   return value === 0 ? 'Nil' : formatINRWhole(value);
@@ -353,12 +358,22 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
   async function handleRequestReplacement() {
     setRequestingReplace(true);
     try {
+      const deliveryAddressId = await fetchPrimaryAddressId();
+      if (!deliveryAddressId) {
+        toast({
+          tone: 'error',
+          title: 'Delivery address required',
+          body: 'Please complete KYC with a residential address before requesting a replacement card.',
+        });
+        return;
+      }
       const app = await cardService.applyForCard({
         productSlug: card.productSlug,
         cardName: `${card.productName} (Replacement)`,
         cardType: 'REPLACEMENT',
         reason: replaceReason,
         linkedAccountId: card.linkedAccountId || accounts[0]?.id,
+        deliveryAddressId,
       });
       toast({
         tone: 'success',
@@ -902,9 +917,9 @@ export default function CardsPage() {
         setCardApplications(myApps || []);
         setAccounts(accs || []);
         setAccountId((prev) => {
-          if (prev && accs.some((a) => a.id === prev)) return prev;
+          if (prev && accs.some((a) => (a.id || a.accountId) === prev)) return prev;
           const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
-          return active ? active.id : '';
+          return active ? (active.id || active.accountId || '') : '';
         });
         setLoadError('');
       } catch (err) {
@@ -988,15 +1003,18 @@ export default function CardsPage() {
 
     setSubmitting(true);
     try {
-      const profile = await customerService.getProfile().catch(() => null)
-      console.log(profile);
+      const deliveryAddressId = await fetchPrimaryAddressId();
+      if (!deliveryAddressId) {
+        setFormError('Please complete KYC with a residential address before applying for a card.');
+        return;
+      }
       const app = await cardService.applyForCard({
         productSlug: product.slug,
         cardName: product.name,
         cardType: product.cardType === 'credit' ? 'CREDIT' : 'DEBIT',
         linkedAccountId: accountId,
         requestedLimit: requestedLimit ? Number(requestedLimit) : undefined,
-        deliveryAddressId: profile.customerAddress[0]?.id,
+        deliveryAddressId,
       });
       setSuccessApp(app);
       setCardApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);
@@ -1137,7 +1155,7 @@ export default function CardsPage() {
                 >
                   <option value="">Choose an account</option>
                   {accounts.map((a, idx) => (
-                    <option key={a.id || a.accountId || idx} value={a.accountId}>{accountLabel(a)}</option>
+                    <option key={a.id || a.accountId || idx} value={a.id || a.accountId}>{accountLabel(a)}</option>
                   ))}
                 </Select>
               </Field>
@@ -1153,7 +1171,7 @@ export default function CardsPage() {
             <FormError message={formError} />
 
             <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" variant="primary" onClick={handleApply} loading={submitting} disabled={!consent || accounts.length === 0}>
+              <Button type="submit" variant="primary" loading={submitting} disabled={!consent || accounts.length === 0}>
                 Submit application
               </Button>
               {accounts.length === 0 && (

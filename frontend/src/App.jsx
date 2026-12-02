@@ -61,11 +61,12 @@ function AppContent() {
   const isStandaloneRoute = isManagerRoute || isPortalRoute;
   const routeAnimClass = isManagerRoute ? 'animate-route-manager' : 'animate-route-public';
 
+  const layoutKey = isManagerRoute ? 'manager-shell' : isPortalRoute ? 'portal-shell' : location.pathname;
   return (
     <div className="flex flex-col min-h-screen">
       <ScrollToTop />
       {!isStandaloneRoute && <Header />}
-      <main key={location.pathname} className={`flex-1 ${routeAnimClass} motion-reduce:animate-none`}>
+      <main key={layoutKey} className={`flex-1 ${routeAnimClass} motion-reduce:animate-none`}>
         <RouteErrorBoundary>
           <Suspense fallback={<RouteSuspenseFallback />}>
             <Routes>
