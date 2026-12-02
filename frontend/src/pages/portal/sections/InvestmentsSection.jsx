@@ -7,14 +7,31 @@ import {
   SectionHeader, Select, StatusChip, Table, Tabs, useToast,
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
-import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
+import { formatDate, formatDateTime, formatINR, maskAccount, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../../lib/finance.js';
 import { FD, RD, SIP, SSY } from '../../../data/products.js';
 import { accountService } from '../../../services/accountService.js';
 import { customerService } from '../../../services/customerService.js';
 import { investmentService } from '../../../services/investmentService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
-import { getMode } from '../../../lib/serverMode.js';
+
+const SIP_CATEGORY_OPTIONS = [
+  { value: 'LARGE_CAP_EQUITY', label: 'Large Cap Equity' },
+  { value: 'FLEXI_CAP_EQUITY', label: 'Flexi Cap Equity' },
+  { value: 'HYBRID', label: 'Hybrid' },
+  { value: 'ELSS', label: 'ELSS (Tax Saver)' },
+  { value: 'LIQUID_OVERNIGHT_DEBT', label: 'Liquid / Overnight Debt' },
+];
+
+function mapSipFundCategory(rawName) {
+  const s = String(rawName || '').toUpperCase();
+  if (s.includes('LARGE')) return 'LARGE_CAP_EQUITY';
+  if (s.includes('FLEXI') || s.includes('MULTI')) return 'FLEXI_CAP_EQUITY';
+  if (s.includes('HYBRID') || s.includes('BALANCED')) return 'HYBRID';
+  if (s.includes('ELSS') || s.includes('TAX')) return 'ELSS';
+  if (s.includes('LIQUID') || s.includes('DEBT') || s.includes('OVERNIGHT')) return 'LIQUID_OVERNIGHT_DEBT';
+  return 'LARGE_CAP_EQUITY';
+}
 
 const KIND_META = {
   FD: { label: 'Fixed Deposits', icon: Landmark },
@@ -38,7 +55,7 @@ function monthlyOf(h) {
 
 function AccountOptions({ accounts }) {
   return accounts.map((a) => (
-    <option key={a.accountId} value={a.accountId}>
+    <option key={a.accountId || a.id} value={a.accountId || a.id}>
       {(a.productName || a.type || 'Account')} · {maskAccount(a.accountNumber)} · {formatINR(a.balance)}
     </option>
   ));
@@ -46,7 +63,9 @@ function AccountOptions({ accounts }) {
 
 function useFirstAccount(accounts, accountId, setAccountId) {
   useEffect(() => {
-    if (!accountId && accounts.length > 0) setAccountId(accounts[0].id);
+    if (!accountId && accounts.length > 0) {
+      setAccountId(accounts[0].accountId || accounts[0].id || '');
+    }
   }, [accounts, accountId, setAccountId]);
 }
 
@@ -85,14 +104,14 @@ function FdForm({ customerId, accounts, profile, onBooked }) {
   useFirstAccount(accounts, accountId, setAccountId);
 
   // Senior rate is derived from customer DOB in profile
+  const dob = profile?.dateOfBirth || profile?.dob || profile?.customer?.dob;
   const customerAge = useMemo(() => {
-    const dob = profile?.customer?.dob;
     if (!dob) return null;
     const d = new Date(dob);
     if (isNaN(d.getTime())) return null;
     const diff = Date.now() - d.getTime();
     return Math.floor(diff / (365.25 * 24 * 3600 * 1000));
-  }, [profile?.customer?.dob]);
+  }, [dob]);
 
   const isSenior = customerAge !== null && customerAge >= 60;
   const entry = FD.rateGrid[gridIdx] || FD.rateGrid[0];
@@ -127,7 +146,7 @@ function FdForm({ customerId, accounts, profile, onBooked }) {
         disclosureVersion: 'v1.0',
         immediateBook: true,
       });
-      toast({ title: 'Fixed deposit booked', body: `${formatINR(amt)} for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
+      toast({ title: 'Fixed deposit booked', body: `${formatINR(amt)} for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.applicationId || inv.investmentId || inv.id}` });
       onBooked();
     } catch (err) {
       setFormError(err?.detail || err?.message || 'Investment request could not be processed. Please try again.');
@@ -247,7 +266,7 @@ function RdForm({ customerId, accounts, onBooked }) {
         disclosureVersion: 'v1.0',
         immediateBook: true,
       });
-      toast({ title: 'Recurring deposit started', body: `${formatINR(m)} per month for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
+      toast({ title: 'Recurring deposit started', body: `${formatINR(m)} per month for ${tenureMonths} months at ${rate.toFixed(2)}% p.a. · Ref ${inv.applicationId || inv.investmentId || inv.id}` });
       onBooked();
     } catch (err) {
       setFormError(err?.detail || err?.message || 'Investment request could not be processed. Please try again.');
@@ -350,13 +369,14 @@ function SipForm({ customerId, accounts, onBooked }) {
         amount: m,
         tenureMonths,
         fundingAccountId: accountId,
-        fundName,
+        sipFundCategory: mapSipFundCategory(fundName),
         sipDebitDay: Number(debitDate) || 5,
+        sipAssumedReturnPct: rate,
         consentAccepted: true,
         disclosureVersion: 'v1.0',
         immediateBook: true,
       });
-      toast({ title: 'SIP started', body: `${formatINR(m)} per month in ${fundName} (Debit day: ${debitDate}). Market-linked — returns are not guaranteed. · Ref ${inv.id}` });
+      toast({ title: 'SIP started', body: `${formatINR(m)} per month in ${fundName} (Debit day: ${debitDate}). Market-linked — returns are not guaranteed. · Ref ${inv.applicationId || inv.investmentId || inv.id}` });
       onBooked();
     } catch (err) {
       setFormError(err?.detail || err?.message || 'Investment request could not be processed. Please try again.');
@@ -438,7 +458,7 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
   const [amount, setAmount] = useState('25000');
   const [childName, setChildName] = useState('');
   const [childDob, setChildDob] = useState('');
-  const [guardianName, setGuardianName] = useState(profile?.customer?.fullName || '');
+  const [guardianName, setGuardianName] = useState(profile?.fullName || profile?.customer?.fullName || '');
   const [guardianRelationship, setGuardianRelationship] = useState('Father');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
@@ -446,10 +466,11 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
   useFirstAccount(accounts, accountId, setAccountId);
 
   useEffect(() => {
-    if (profile?.customer?.fullName && !guardianName) {
-      setGuardianName(profile.customer.fullName);
+    const fullName = profile?.fullName || profile?.customer?.fullName;
+    if (fullName && !guardianName) {
+      setGuardianName(fullName);
     }
-  }, [profile?.customer?.fullName]);
+  }, [profile?.fullName, profile?.customer?.fullName]);
 
   const amt = Number(amount) || 0;
   const rate = SSY.rate;
@@ -498,7 +519,7 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
         disclosureVersion: 'v1.0',
         immediateBook: true,
       });
-      toast({ title: 'SSY account opened', body: `${formatINR(amt)} deposited for ${childName.trim()} at ${rate.toFixed(2)}% p.a. · Ref ${inv.id}` });
+      toast({ title: 'SSY account opened', body: `${formatINR(amt)} deposited for ${childName.trim()} at ${rate.toFixed(2)}% p.a. · Ref ${inv.applicationId || inv.investmentId || inv.id}` });
       onBooked();
     } catch (err) {
       setFormError(err?.detail || err?.message || 'Investment request could not be processed. Please try again.');
@@ -628,40 +649,179 @@ export default function InvestmentsPage() {
   const [contributeBusy, setContributeBusy] = useState(false);
   const [contributeError, setContributeError] = useState('');
 
+  // Certificate, Schedule & Transactions modals
+  const [certData, setCertData] = useState(null);
+  const [certLoading, setCertLoading] = useState(false);
+  const [scheduleTarget, setScheduleTarget] = useState(null);
+  const [scheduleRows, setScheduleRows] = useState([]);
+  const [scheduleLoading, setScheduleLoading] = useState(false);
+  const [txnTarget, setTxnTarget] = useState(null);
+  const [txnRows, setTxnRows] = useState([]);
+  const [txnLoading, setTxnLoading] = useState(false);
+
+  // FD Auto-Renewal modal
+  const [autoRenewTarget, setAutoRenewTarget] = useState(null);
+  const [autoRenewEnabled, setAutoRenewEnabled] = useState(false);
+  const [maturityInstruction, setMaturityInstruction] = useState('CREDIT_MATURITY_TO_ACCOUNT');
+  const [autoRenewBusy, setAutoRenewBusy] = useState(false);
+
+  // SIP Modify modal
+  const [sipModifyTarget, setSipModifyTarget] = useState(null);
+  const [sipModifyAmount, setSipModifyAmount] = useState('5000');
+  const [sipModifyDay, setSipModifyDay] = useState('5');
+  const [sipModifyCategory, setSipModifyCategory] = useState('LARGE_CAP_EQUITY');
+  const [sipModifyBusy, setSipModifyBusy] = useState(false);
+
+  // Withdrawal / Premature Closure modal
+  const [withdrawTarget, setWithdrawTarget] = useState(null);
+  const [withdrawType, setWithdrawType] = useState('PREMATURE_CLOSURE');
+  const [withdrawAmount, setWithdrawAmount] = useState('');
+  const [withdrawAccountId, setWithdrawAccountId] = useState('');
+  const [withdrawReason, setWithdrawReason] = useState('Customer requested via NetBanking');
+  const [withdrawBusy, setWithdrawBusy] = useState(false);
+  const [withdrawError, setWithdrawError] = useState('');
+
   async function handleSipAction(invId, action) {
     try {
-      if (getMode() === 'server') {
-        if (action === 'pause') await investmentService.pauseSip(invId);
-        else if (action === 'resume') await investmentService.resumeSip(invId);
-        else if (action === 'cancel') await investmentService.cancelSip(invId);
-      }
-      toast({ title: `SIP ${action}d`, description: `SIP ${invId} updated.`, variant: 'success' });
+      if (action === 'pause') await investmentService.pauseSip(invId);
+      else if (action === 'resume') await investmentService.resumeSip(invId);
+      else if (action === 'cancel') await investmentService.cancelSip(invId);
+      toast({ title: `SIP ${action}d`, body: `SIP ${invId} updated.` });
       setRefresh((r) => r + 1);
     } catch (err) {
-      toast({ title: 'Action failed', description: err?.message || 'Unable to update SIP.', variant: 'danger' });
+      toast({ variant: 'error', title: 'Action failed', body: err?.detail || err?.message || 'Unable to update SIP.' });
     }
   }
 
-  async function handlePrematureClosure(invId) {
+  async function openCertificate(holding) {
+    const invId = holding.investmentId || holding.id;
+    setCertData({ loading: true, invId });
+    setCertLoading(true);
     try {
-      if (getMode() === 'server') {
-        await investmentService.requestWithdrawal(invId, {
-          requestType: 'PREMATURE_CLOSURE',
-          reason: 'Customer requested premature closure via NetBanking',
-        });
-      }
-      toast({ title: 'Premature closure processed', description: `Closure submitted for ${invId}.`, variant: 'success' });
+      const cert = await investmentService.getCertificate(invId);
+      setCertData(cert);
+    } catch (err) {
+      setCertData(null);
+      toast({ variant: 'error', title: 'Certificate unavailable', body: err?.detail || err?.message || 'Could not load investment certificate.' });
+    } finally {
+      setCertLoading(false);
+    }
+  }
+
+  async function openSchedules(holding) {
+    const invId = holding.investmentId || holding.id;
+    setScheduleTarget(holding);
+    setScheduleRows([]);
+    setScheduleLoading(true);
+    try {
+      const res = await investmentService.getSchedules(invId);
+      setScheduleRows(Array.isArray(res) ? res : res?.data || res?.content || []);
+    } catch (err) {
+      toast({ variant: 'error', title: 'Schedule unavailable', body: err?.detail || err?.message || 'Could not load installment schedule.' });
+    } finally {
+      setScheduleLoading(false);
+    }
+  }
+
+  async function openTransactions(holding) {
+    const invId = holding.investmentId || holding.id;
+    setTxnTarget(holding);
+    setTxnRows([]);
+    setTxnLoading(true);
+    try {
+      const res = await investmentService.getTransactions(invId);
+      setTxnRows(Array.isArray(res) ? res : res?.data || res?.content || []);
+    } catch (err) {
+      toast({ variant: 'error', title: 'Statement unavailable', body: err?.detail || err?.message || 'Could not load investment transactions.' });
+    } finally {
+      setTxnLoading(false);
+    }
+  }
+
+  async function handleSaveAutoRenewal() {
+    if (!autoRenewTarget) return;
+    const invId = autoRenewTarget.investmentId || autoRenewTarget.id;
+    setAutoRenewBusy(true);
+    try {
+      await investmentService.updateAutoRenewal(invId, {
+        autoRenewal: autoRenewEnabled,
+        maturityInstruction: maturityInstruction.trim() || (autoRenewEnabled ? 'RENEW_PRINCIPAL_AND_INTEREST' : 'CREDIT_MATURITY_TO_ACCOUNT'),
+      });
+      toast({ title: 'Auto-renewal updated', body: `Maturity instructions saved for ${invId}.` });
+      setAutoRenewTarget(null);
       setRefresh((r) => r + 1);
     } catch (err) {
-      toast({ title: 'Closure failed', description: err?.message || 'Unable to process closure.', variant: 'danger' });
+      toast({ variant: 'error', title: 'Update failed', body: err?.detail || err?.message || 'Could not update auto-renewal.' });
+    } finally {
+      setAutoRenewBusy(false);
     }
+  }
+
+  async function handleSaveSipModify(e) {
+    e.preventDefault();
+    if (!sipModifyTarget) return;
+    const invId = sipModifyTarget.investmentId || sipModifyTarget.id;
+    setSipModifyBusy(true);
+    try {
+      await investmentService.modifySip(invId, {
+        monthlyAmount: Number(sipModifyAmount),
+        debitDay: Number(sipModifyDay),
+        fundCategory: sipModifyCategory,
+      });
+      toast({ title: 'SIP modified', body: `Updated SIP ${invId} parameters.` });
+      setSipModifyTarget(null);
+      setRefresh((r) => r + 1);
+    } catch (err) {
+      toast({ variant: 'error', title: 'Modification failed', body: err?.detail || err?.message || 'Could not modify SIP.' });
+    } finally {
+      setSipModifyBusy(false);
+    }
+  }
+
+  async function handleSubmitWithdrawal(e) {
+    e.preventDefault();
+    if (!withdrawTarget) return;
+    const invId = withdrawTarget.investmentId || withdrawTarget.id;
+    setWithdrawError('');
+    setWithdrawBusy(true);
+    try {
+      await investmentService.requestWithdrawal(invId, {
+        requestType: withdrawType,
+        ...(withdrawType === 'PARTIAL_WITHDRAWAL' && withdrawAmount ? { requestedAmount: Number(withdrawAmount) } : {}),
+        payoutAccountId: withdrawAccountId || undefined,
+        reason: withdrawReason.trim() || 'Customer requested via NetBanking',
+      });
+      toast({ title: 'Withdrawal processed', body: `Request (${statusLabel(withdrawType)}) submitted for ${invId}.` });
+      setWithdrawTarget(null);
+      setRefresh((r) => r + 1);
+    } catch (err) {
+      setWithdrawError(err?.detail || err?.message || 'Unable to process withdrawal request.');
+    } finally {
+      setWithdrawBusy(false);
+    }
+  }
+
+  function openWithdrawModal(holding, defaultType = 'PREMATURE_CLOSURE') {
+    setWithdrawError('');
+    setWithdrawType(defaultType);
+    setWithdrawAmount('');
+    setWithdrawAccountId(holding.fundingAccountId || accounts[0]?.accountId || accounts[0]?.id || '');
+    setWithdrawReason('Customer requested via NetBanking');
+    setWithdrawTarget(holding);
   }
 
   if (loading) return <PageLoading />;
 
+  const commonDocActions = (h) => (
+    <>
+      <Button size="xs" variant="ghost" onClick={() => openCertificate(h)}>Certificate</Button>
+      <Button size="xs" variant="ghost" onClick={() => openTransactions(h)}>Txns</Button>
+    </>
+  );
+
   const columnsFor = (kind) => {
     const base = [
-      { key: 'product', label: 'Product', render: (h) => <span className="font-medium text-ink-900">{h.productName || h.fundName || KIND_META[kind].label}</span> },
+      { key: 'product', label: 'Product', render: (h) => <span className="font-medium text-ink-900">{h.productName || (h.productCode ? titleizeSlug(h.productCode) : null) || KIND_META[kind].label}</span> },
     ];
     if (kind === 'FD') {
       return [
@@ -672,9 +832,27 @@ export default function InvestmentsPage() {
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'matVal', label: 'Maturity value', align: 'right', render: (h) => <span className="tnum font-semibold">{formatINR(h.maturityValue ?? h.maturityAmount)}</span> },
         { key: 'status', label: 'Status', render: (h) => <StatusChip status={h.status} /> },
-        { key: 'actions', label: 'Actions', render: (h) => h.status === 'ACTIVE' ? (
-          <Button size="xs" variant="secondary" onClick={() => handlePrematureClosure(h.investmentId || h.id)}>Close Early</Button>
-        ) : null },
+        { key: 'actions', label: 'Actions', render: (h) => (
+          <div className="flex flex-wrap gap-1.5">
+            {commonDocActions(h)}
+            {h.status === 'ACTIVE' && (
+              <>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    setAutoRenewEnabled(Boolean(h.autoRenewal));
+                    setMaturityInstruction(h.maturityInstruction || (h.autoRenewal ? 'RENEW_PRINCIPAL_AND_INTEREST' : 'CREDIT_MATURITY_TO_ACCOUNT'));
+                    setAutoRenewTarget(h);
+                  }}
+                >
+                  Auto-Renew
+                </Button>
+                <Button size="xs" variant="secondary" onClick={() => openWithdrawModal(h, 'PREMATURE_CLOSURE')}>Withdraw</Button>
+              </>
+            )}
+          </div>
+        ) },
       ];
     }
     if (kind === 'RD') {
@@ -686,26 +864,43 @@ export default function InvestmentsPage() {
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'matVal', label: 'Maturity value', align: 'right', render: (h) => <span className="tnum font-semibold">{formatINR(h.maturityValue ?? h.maturityAmount)}</span> },
         { key: 'status', label: 'Status', render: (h) => <StatusChip status={h.status} /> },
+        { key: 'actions', label: 'Actions', render: (h) => (
+          <div className="flex flex-wrap gap-1.5">
+            {commonDocActions(h)}
+            <Button size="xs" variant="secondary" onClick={() => openSchedules(h)}>Schedule</Button>
+            {h.status === 'ACTIVE' && (
+              <Button size="xs" variant="secondary" onClick={() => openWithdrawModal(h, 'PREMATURE_CLOSURE')}>Withdraw</Button>
+            )}
+          </div>
+        ) },
       ];
     }
     if (kind === 'SSY') {
       return [
         ...base,
         { key: 'child', label: 'Child Name', render: (h) => h.ssyGirlChildName || h.girlChildName || h.name || '—' },
-        { key: 'principal', label: 'Deposited', align: 'right', render: (h) => <span className="tnum">{formatINR(h.principalAmount || h.depositAmount || h.annualDeposit)}</span> },
+        { key: 'principal', label: 'Deposited', align: 'right', render: (h) => <span className="tnum">{formatINR(h.totalInvested || h.principalAmount || h.depositAmount || h.annualDeposit)}</span> },
         { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.interestRate != null ? `${Number(h.interestRate).toFixed(2)}% p.a.` : '—'}</span> },
         { key: 'start', label: 'Start date', render: (h) => formatDate(h.startDate || h.bookingDate) },
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'status', label: 'Status', render: (h) => <StatusChip status={h.status} /> },
-        { key: 'actions', label: 'Actions', render: (h) => h.status === 'ACTIVE' ? (
-          <Button size="xs" variant="secondary" onClick={() => {
-            setContributeError('');
-            setContributeSource('INTERNAL_ACCOUNT');
-            setContributeAccountId(accounts[0]?.accountId || '');
-            setContributeAmount(String(h.annualDeposit || 5000));
-            setContributeTarget(h);
-          }}>Contribute</Button>
-        ) : null },
+        { key: 'actions', label: 'Actions', render: (h) => (
+          <div className="flex flex-wrap gap-1.5">
+            {commonDocActions(h)}
+            {h.status === 'ACTIVE' && (
+              <>
+                <Button size="xs" variant="secondary" onClick={() => {
+                  setContributeError('');
+                  setContributeSource('INTERNAL_ACCOUNT');
+                  setContributeAccountId(accounts[0]?.accountId || accounts[0]?.id || '');
+                  setContributeAmount(String(h.annualDeposit || 5000));
+                  setContributeTarget(h);
+                }}>Contribute</Button>
+                <Button size="xs" variant="secondary" onClick={() => openWithdrawModal(h, 'PARTIAL_WITHDRAWAL')}>Withdraw</Button>
+              </>
+            )}
+          </div>
+        ) },
       ];
     }
     // SIP
@@ -716,7 +911,23 @@ export default function InvestmentsPage() {
       { key: 'start', label: 'Start date', render: (h) => formatDate(h.startDate || h.bookingDate) },
       { key: 'status', label: 'Status', render: (h) => <StatusChip status={h.status} /> },
       { key: 'actions', label: 'Manage', render: (h) => (
-        <div className="flex gap-1.5">
+        <div className="flex flex-wrap gap-1.5">
+          {commonDocActions(h)}
+          <Button size="xs" variant="secondary" onClick={() => openSchedules(h)}>Schedule</Button>
+          {(h.status === 'ACTIVE' || h.status === 'PAUSED') && (
+            <Button
+              size="xs"
+              variant="secondary"
+              onClick={() => {
+                setSipModifyAmount(String(monthlyOf(h) || 5000));
+                setSipModifyDay(String(h.sipDebitDay || 5));
+                setSipModifyCategory(h.sipFundCategory || 'LARGE_CAP_EQUITY');
+                setSipModifyTarget(h);
+              }}
+            >
+              Modify
+            </Button>
+          )}
           {h.status === 'ACTIVE' && <Button size="xs" variant="secondary" onClick={() => handleSipAction(h.investmentId || h.id, 'pause')}>Pause</Button>}
           {h.status === 'PAUSED' && <Button size="xs" variant="secondary" onClick={() => handleSipAction(h.investmentId || h.id, 'resume')}>Resume</Button>}
           {(h.status === 'ACTIVE' || h.status === 'PAUSED') && <Button size="xs" variant="ghost" onClick={() => handleSipAction(h.investmentId || h.id, 'cancel')}>Cancel</Button>}
@@ -749,7 +960,7 @@ export default function InvestmentsPage() {
                 <Meta.icon className="h-5 w-5 text-midnight-700" aria-hidden /> {Meta.label}
                 <span className="text-sm font-normal text-ink-500">({grouped[kind].length})</span>
               </h3>
-              <Table columns={columnsFor(kind)} rows={grouped[kind]} rowKey={(h) => h.id} />
+              <Table columns={columnsFor(kind)} rows={grouped[kind]} rowKey={(h) => h.investmentId || h.id} />
               {kind === 'SIP' && (
                 <p className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-500">
                   <Info className="mt-0.5 h-4 w-4 shrink-0 text-midnight-600" aria-hidden />
@@ -870,8 +1081,260 @@ export default function InvestmentsPage() {
               disabled={contributeBusy}
             />
           </Field>
-          {contributeError && <FormError error={contributeError} />}
+          {contributeError && <FormError message={contributeError} />}
         </div>
+      </Modal>
+
+      {/* Investment Certificate Modal */}
+      <Modal
+        open={Boolean(certData)}
+        onClose={() => setCertData(null)}
+        title={`Deposit / Investment Certificate${certData?.certificateNumber ? ` · ${certData.certificateNumber}` : ''}`}
+        wide
+      >
+        {certLoading ? (
+          <p className="py-6 text-center text-sm text-ink-500">Loading certificate...</p>
+        ) : certData ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-midnight-200 bg-midnight-50 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-midnight-700">
+                    {certData.productType} · {certData.productCode ? titleizeSlug(certData.productCode) : ''}
+                  </p>
+                  <p className="tnum mt-0.5 text-sm font-semibold text-midnight-950">
+                    Certificate #{certData.certificateNumber || certData.investmentId}
+                  </p>
+                </div>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                  {certData.returnsGuaranteed ? 'Guaranteed Return' : 'Market-Linked'}
+                </span>
+              </div>
+              <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 text-xs">
+                <div>
+                  <dt className="text-ink-500">Principal / Monthly</dt>
+                  <dd className="tnum font-semibold text-ink-900">{formatINR(certData.principalOrMonthly)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Total Invested</dt>
+                  <dd className="tnum font-semibold text-ink-900">{formatINR(certData.totalInvested)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Interest Rate</dt>
+                  <dd className="tnum font-semibold text-ink-900">
+                    {certData.lockedInterestRate != null ? `${Number(certData.lockedInterestRate).toFixed(2)}% p.a.` : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Start Date</dt>
+                  <dd className="font-semibold text-ink-900">{formatDate(certData.startDate)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Maturity Date</dt>
+                  <dd className="font-semibold text-ink-900">{formatDate(certData.maturityDate)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Projected Maturity Value</dt>
+                  <dd className="tnum font-semibold text-ink-900">{formatINR(certData.maturityValue)}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Funding Account</dt>
+                  <dd className="font-semibold text-ink-900">{certData.fundingAccountMasked || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Issued At</dt>
+                  <dd className="font-semibold text-ink-900">{formatDateTime(certData.issuedAt)}</dd>
+                </div>
+              </dl>
+            </div>
+            {certData.disclaimer && (
+              <p className="text-xs leading-relaxed text-ink-500">{certData.disclaimer}</p>
+            )}
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Installment Schedule Modal (RD / SIP) */}
+      <Modal
+        open={Boolean(scheduleTarget)}
+        onClose={() => setScheduleTarget(null)}
+        title={`Installment Schedule · ${scheduleTarget?.investmentId || scheduleTarget?.id || ''}`}
+        wide
+      >
+        {scheduleLoading ? (
+          <p className="py-6 text-center text-sm text-ink-500">Loading installment schedule...</p>
+        ) : scheduleRows.length === 0 ? (
+          <p className="py-6 text-center text-sm text-ink-500">No installment schedules found for this investment.</p>
+        ) : (
+          <div className="max-h-[420px] overflow-y-auto">
+            <Table
+              columns={[
+                { key: 'num', label: '#', render: (r) => r.installmentNumber },
+                { key: 'due', label: 'Due Date', render: (r) => formatDate(r.dueDate) },
+                { key: 'amt', label: 'Amount', align: 'right', render: (r) => <span className="tnum">{formatINR(r.amount)}</span> },
+                { key: 'paid', label: 'Paid', align: 'right', render: (r) => <span className="tnum">{r.paidAmount != null ? formatINR(r.paidAmount) : '—'}</span> },
+                { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
+              ]}
+              rows={scheduleRows}
+              rowKey={(r) => r.scheduleId || r.installmentNumber}
+            />
+          </div>
+        )}
+      </Modal>
+
+      {/* Investment Transactions Modal */}
+      <Modal
+        open={Boolean(txnTarget)}
+        onClose={() => setTxnTarget(null)}
+        title={`Transaction Statement · ${txnTarget?.investmentId || txnTarget?.id || ''}`}
+        wide
+      >
+        {txnLoading ? (
+          <p className="py-6 text-center text-sm text-ink-500">Loading transactions...</p>
+        ) : txnRows.length === 0 ? (
+          <p className="py-6 text-center text-sm text-ink-500">No transactions recorded yet.</p>
+        ) : (
+          <div className="max-h-[420px] overflow-y-auto">
+            <Table
+              columns={[
+                { key: 'date', label: 'Date', render: (r) => formatDateTime(r.completedAt || r.createdAt) },
+                { key: 'type', label: 'Type', render: (r) => statusLabel(r.transactionType) },
+                { key: 'dir', label: 'Direction', render: (r) => statusLabel(r.direction) },
+                { key: 'amt', label: 'Amount', align: 'right', render: (r) => <span className="tnum">{formatINR(r.amount)}</span> },
+                { key: 'status', label: 'Status', render: (r) => <StatusChip status={r.status} /> },
+                { key: 'remarks', label: 'Remarks', render: (r) => r.remarks || '—' },
+              ]}
+              rows={txnRows}
+              rowKey={(r) => r.transactionId}
+            />
+          </div>
+        )}
+      </Modal>
+
+      {/* FD Auto-Renewal Modal */}
+      <Modal
+        open={Boolean(autoRenewTarget)}
+        onClose={() => { if (!autoRenewBusy) setAutoRenewTarget(null); }}
+        title={`FD Auto-Renewal · ${autoRenewTarget?.investmentId || autoRenewTarget?.id || ''}`}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" disabled={autoRenewBusy} onClick={() => setAutoRenewTarget(null)}>Cancel</Button>
+            <Button variant="primary" loading={autoRenewBusy} onClick={handleSaveAutoRenewal}>Save Preference</Button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <label className="flex items-center gap-2.5 text-sm font-medium text-ink-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={autoRenewEnabled}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setAutoRenewEnabled(checked);
+                setMaturityInstruction(checked ? 'RENEW_PRINCIPAL_AND_INTEREST' : 'CREDIT_MATURITY_TO_ACCOUNT');
+              }}
+              className="h-4 w-4 accent-bank-primary"
+            />
+            Enable automatic renewal on maturity
+          </label>
+          <Field label="Maturity Instruction">
+            <Select value={maturityInstruction} onChange={(e) => setMaturityInstruction(e.target.value)}>
+              <option value="CREDIT_MATURITY_TO_ACCOUNT">Credit principal &amp; interest to funding account</option>
+              <option value="RENEW_PRINCIPAL_AND_INTEREST">Renew principal &amp; interest for same tenure</option>
+              <option value="RENEW_PRINCIPAL_ONLY">Renew principal only, credit interest</option>
+            </Select>
+          </Field>
+        </div>
+      </Modal>
+
+      {/* Modify SIP Modal */}
+      <Modal
+        open={Boolean(sipModifyTarget)}
+        onClose={() => { if (!sipModifyBusy) setSipModifyTarget(null); }}
+        title={`Modify SIP · ${sipModifyTarget?.investmentId || sipModifyTarget?.id || ''}`}
+      >
+        <form onSubmit={handleSaveSipModify} className="space-y-4">
+          <Field label="Monthly Amount (₹)" required>
+            <Input
+              type="number"
+              min="500"
+              step="100"
+              value={sipModifyAmount}
+              onChange={(e) => setSipModifyAmount(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Monthly Debit Day (1–28)" required>
+            <Input
+              type="number"
+              min="1"
+              max="28"
+              value={sipModifyDay}
+              onChange={(e) => setSipModifyDay(e.target.value)}
+              required
+            />
+          </Field>
+          <Field label="Fund Category" required>
+            <Select value={sipModifyCategory} onChange={(e) => setSipModifyCategory(e.target.value)}>
+              {SIP_CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </Select>
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={sipModifyBusy} onClick={() => setSipModifyTarget(null)}>Cancel</Button>
+            <Button type="submit" loading={sipModifyBusy}>Save Changes</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Withdrawal / Premature Closure Modal */}
+      <Modal
+        open={Boolean(withdrawTarget)}
+        onClose={() => { if (!withdrawBusy) setWithdrawTarget(null); }}
+        title={`Withdrawal / Closure · ${withdrawTarget?.investmentId || withdrawTarget?.id || ''}`}
+      >
+        <form onSubmit={handleSubmitWithdrawal} className="space-y-4">
+          <FormError message={withdrawError} />
+          <Field label="Request Type" required>
+            <Select value={withdrawType} onChange={(e) => setWithdrawType(e.target.value)} disabled={withdrawBusy}>
+              <option value="PREMATURE_CLOSURE">Premature Closure</option>
+              <option value="PARTIAL_WITHDRAWAL">Partial Withdrawal</option>
+              <option value="MATURITY_PAYOUT">Maturity Payout</option>
+            </Select>
+          </Field>
+          {withdrawType === 'PARTIAL_WITHDRAWAL' && (
+            <Field label="Withdrawal Amount (₹)" required>
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                value={withdrawAmount}
+                onChange={(e) => setWithdrawAmount(e.target.value)}
+                required
+                disabled={withdrawBusy}
+              />
+            </Field>
+          )}
+          <Field label="Payout Account" required>
+            <Select value={withdrawAccountId} onChange={(e) => setWithdrawAccountId(e.target.value)} disabled={withdrawBusy}>
+              <option value="">Select payout account</option>
+              <AccountOptions accounts={accounts} />
+            </Select>
+          </Field>
+          <Field label="Reason">
+            <Input
+              type="text"
+              value={withdrawReason}
+              onChange={(e) => setWithdrawReason(e.target.value)}
+              disabled={withdrawBusy}
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={withdrawBusy} onClick={() => setWithdrawTarget(null)}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={withdrawBusy}>Submit Request</Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

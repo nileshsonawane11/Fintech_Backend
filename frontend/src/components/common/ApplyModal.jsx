@@ -408,7 +408,8 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
   useEffect(() => {
     if (!isModalOpen) return undefined;
     openerRef.current = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
+    const count = Number(document.body.dataset.scrollLockCount || 0) + 1;
+    document.body.dataset.scrollLockCount = String(count);
     document.body.style.overflow = 'hidden';
 
     const onKey = (e) => {
@@ -429,7 +430,13 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     }, 50);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
+      const nextCount = Math.max(0, Number(document.body.dataset.scrollLockCount || 1) - 1);
+      if (nextCount === 0) {
+        document.body.style.overflow = '';
+        delete document.body.dataset.scrollLockCount;
+      } else {
+        document.body.dataset.scrollLockCount = String(nextCount);
+      }
       document.removeEventListener('keydown', onKey);
       if (openerRef.current && typeof openerRef.current.focus === 'function') {
         openerRef.current.focus();

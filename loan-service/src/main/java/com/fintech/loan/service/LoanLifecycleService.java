@@ -437,28 +437,26 @@ public class LoanLifecycleService {
     @Transactional
     public LoanDisbursementResponse disburseLoan(String applicationId, String remarks,
                                                  String actorId, String actorRole) {
-        LoanApplication app = findApplicationOrThrow(applicationId);
+        LoanApplication app = applicationRepository.findWithLockByLoanApplicationId(applicationId)
+                .orElseThrow(() -> ApiException.notFound("LOAN_APPLICATION_NOT_FOUND",
+                        "Loan application not found: " + applicationId));
         LoanApplicationStatus current = parseStatus(app.getStatus());
 
-        if (current == LoanApplicationStatus.DISBURSED && disbursementService != null) {
-            LoanOffer offer = sanctionedOfferRepository
-                    .findFirstByLoanApplicationIdOrderByCreatedAtDesc(app.getLoanApplicationId())
-                    .orElseThrow(() -> ApiException.unprocessable("OFFER_NOT_FOUND",
-                            "No sanctioned offer found for loan application: " + applicationId));
-            LoanDisbursementService.DisbursementExecutionResult res =
-                    disbursementService.executeDisbursement(app, offer, null, actorId);
-            LoanAccount acc = res.loanAccount();
-            return new LoanDisbursementResponse(
-                    app.getLoanApplicationId(), acc.getLoanAccountId(), acc.getDisbursementAccountId(),
-                    acc.getDisbursedAmount(), acc.getInterestRate(), acc.getTenureMonths(),
-                    acc.getEmiAmount(), acc.getCurrency(), "DISBURSED",
-                    acc.getDisbursementDate(), acc.getNextDueDate(), app.getDisbursedAt()
-            );
+        if (current == LoanApplicationStatus.DISBURSED
+                || loanAccountRepository.findByLoanApplicationId(app.getLoanApplicationId()).isPresent()) {
+            throw ApiException.conflict("LOAN_ALREADY_DISBURSED",
+                    "Loan application " + app.getLoanApplicationId() + " has already been disbursed.");
+        }
+
+        if (current != LoanApplicationStatus.OFFER_ACCEPTED
+                && current != LoanApplicationStatus.DISBURSEMENT_PENDING) {
+            throw ApiException.unprocessable("INVALID_DISBURSEMENT_STATE",
+                    "Loan application must be in OFFER_ACCEPTED or DISBURSEMENT_PENDING before disbursement. Current status: " + current.name());
         }
 
         if (current == LoanApplicationStatus.OFFER_ACCEPTED) {
             transitionStatus(app, LoanApplicationStatus.DISBURSEMENT_PENDING, actorId, actorRole,
-                    "Disbursement initiated automatically prior to settlement", "DISBURSEMENT_INITIATED");
+                    "Disbursement initiated prior to settlement", "DISBURSEMENT_INITIATED");
         }
 
         LoanOffer offer = sanctionedOfferRepository

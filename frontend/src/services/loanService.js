@@ -33,6 +33,29 @@ export const loanService = {
     return apiRequest('/api/v1/loans/applications');
   },
 
+  async getActiveOffers(productCode) {
+    const query = productCode ? `?productCode=${encodeURIComponent(productCode)}` : '';
+    return apiRequest(`/api/v1/loans/offers/active${query}`);
+  },
+
+  async getSanctionedOffer(applicationId) {
+    return apiRequest(`/api/v1/loans/applications/${encodeURIComponent(applicationId)}/offer`);
+  },
+
+  async submitAdditionalInfo(applicationId, payload) {
+    return apiRequest(`/api/v1/loans/applications/${encodeURIComponent(applicationId)}/additional-info`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async cancelApplication(applicationId, reason = 'Cancelled by customer') {
+    return apiRequest(`/api/v1/loans/applications/${encodeURIComponent(applicationId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  },
+
   async applyForLoan({
     productCode,
     requestedAmount,
@@ -78,7 +101,7 @@ export const loanService = {
   },
 
   async acceptOffer(offerId, { acceptedTermsVersion = 'v2026-10-01', disbursementAccountId }) {
-    return apiRequest(`/api/v1/loans/offers/${offerId}/accept`, {
+    return apiRequest(`/api/v1/loans/offers/${encodeURIComponent(offerId)}/accept`, {
       method: 'POST',
       body: JSON.stringify({ acceptedTermsVersion, disbursementAccountId })
     });
@@ -95,6 +118,19 @@ export const loanService = {
         amount: Number(amount),
         paymentMethod,
         repaymentAccountId: repaymentAccountId || undefined,
+        installmentId: installmentId || undefined,
+      })
+    });
+  },
+
+  async confirmRazorpayRepayment(loanAccountId, { paymentId, razorpayPaymentId, amount, currency = 'INR', installmentId }) {
+    return apiRequest(`/api/v1/loans/${encodeURIComponent(loanAccountId)}/repayments/razorpay/confirm`, {
+      method: 'POST',
+      body: JSON.stringify({
+        paymentId,
+        razorpayPaymentId: razorpayPaymentId || undefined,
+        amount: Number(amount),
+        currency,
         installmentId: installmentId || undefined,
       })
     });

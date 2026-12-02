@@ -132,8 +132,8 @@ public class CardController {
     }
 
     @PostMapping("/{cardId}/block")
-    @Operation(summary = "Permanently Block Card",
-            description = "Permanently locks the card against any future authorization attempts due to theft, loss, or fraud.")
+    @Operation(summary = "Block Card (Temporary or Permanent)",
+            description = "Temporarily freezes or permanently locks the card against authorization attempts.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Card blocked successfully",
                     content = @Content(schema = @Schema(implementation = BlockCardResponse.class))),
@@ -151,6 +151,26 @@ public class CardController {
             request = new BlockCardRequest();
         }
         BlockCardResponse response = cardService.blockCard(identitySubject, cardId, request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{cardId}/unblock")
+    @Operation(summary = "Unblock Temporarily Blocked Card",
+            description = "Unblocks a temporarily frozen card and restores ACTIVE status.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Card unblocked successfully",
+                    content = @Content(schema = @Schema(implementation = CardResponse.class))),
+            @ApiResponse(responseCode = "404", description = "Card not found"),
+            @ApiResponse(responseCode = "409", description = "Card is not blocked"),
+            @ApiResponse(responseCode = "422", description = "Permanently blocked card cannot be unblocked"),
+            @ApiResponse(responseCode = "401", description = "Unauthorized")
+    })
+    public ResponseEntity<CardResponse> unblockCard(
+            @AuthenticationPrincipal Jwt jwt,
+            @Parameter(description = "Card identifier", example = "CARD-3001")
+            @PathVariable String cardId) {
+        String identitySubject = jwt.getSubject();
+        CardResponse response = cardService.unblockCard(identitySubject, cardId);
         return ResponseEntity.ok(response);
     }
 

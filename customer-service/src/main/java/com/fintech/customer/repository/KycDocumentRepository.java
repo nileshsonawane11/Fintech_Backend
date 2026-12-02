@@ -11,6 +11,9 @@ public interface KycDocumentRepository
         extends JpaRepository<KycDocument, UUID> {
 
     Optional<KycDocument>
+    findByDocumentReferenceId(String documentReferenceId);
+
+    Optional<KycDocument>
     findByDocumentReferenceIdAndCustomerProfile_IdentitySubject(
             String documentReferenceId,
             String identitySubject

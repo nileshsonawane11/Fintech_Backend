@@ -1,5 +1,5 @@
 // Bank Manager & Staff Operations Service
-import { apiRequest, FACTORY_SITE_CONTENT, FACTORY_SETTINGS, getContent, getSettings, maskPan } from './api.js';
+import { apiRequest, BASE_URL, FACTORY_SITE_CONTENT, FACTORY_SETTINGS, getContent, getManagerToken, getSettings, maskPan } from './api.js';
 
 export const PERMISSION_CATALOGUE = [
   { code: 'customers.read', label: 'View customer directory', module: 'Customers' },
@@ -166,6 +166,17 @@ function normalizeKycRow(raw) {
       dob: cust.dob || raw.dob || null,
       address: normalizeAddress(cust.address || raw.address),
     },
+    documents: Array.isArray(raw.documents)
+      ? raw.documents.map((d) => ({
+          ...d,
+          name: d.fileName || d.name || '—',
+          fileName: d.fileName || d.name || '—',
+          type: d.documentType || d.type || '',
+          documentType: d.documentType || d.type || '',
+          state: d.status || d.state || 'PENDING',
+          status: d.status || d.state || 'PENDING',
+        }))
+      : [],
   };
 }
 
@@ -957,6 +968,41 @@ export const managerService = {
       method: 'POST',
       isManager: true,
       body: JSON.stringify({ remarks, riskCategory: 'HIGH' })
+    });
+  },
+
+  async fetchKycDocumentPreview(documentReferenceId) {
+    const token = getManagerToken();
+    const url = `${BASE_URL}/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/content`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData?.detail || errData?.message || 'Failed to load KYC document preview');
+    }
+    const blob = await response.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: blob.type || '',
+      isObjectUrl: true,
+    };
+  },
+
+  async verifyKycDocument(documentReferenceId) {
+    return apiRequest(`/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/verify`, {
+      method: 'POST',
+      isManager: true,
+    });
+  },
+
+  async rejectKycDocument(documentReferenceId) {
+    return apiRequest(`/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/reject`, {
+      method: 'POST',
+      isManager: true,
     });
   },
 

@@ -91,7 +91,7 @@ const MANAGER_TITLES = {
 
 export const ManagerPortalPage = () => {
   const { managerUser, managerLogout } = useAuth();
-  const dbTick = useDbTick(15000);
+  const dbTick = useDbTick();
   const navigate = useNavigate();
   const { isDemo } = useServerMode();
   const location = useLocation();
@@ -190,7 +190,7 @@ export const ManagerPortalPage = () => {
           <p className="text-xs text-ink-500 truncate">{managerUser?.roleTitle || managerUser?.role || 'BANK_MANAGER'}</p>
         </div>
 
-        <nav className="mt-4 flex-1 space-y-0.5 overflow-y-auto px-1" aria-label="Staff console">
+        <nav className="mt-4 flex-1 min-h-0 space-y-0.5 overflow-y-auto px-1 [scrollbar-width:thin]" aria-label="Staff console">
           {visibleNav.map((n, i) =>
             n.group ? (
               <p key={i} className="px-3 pb-1 pt-4 text-xs font-semibold uppercase tracking-wider text-ink-500">
@@ -246,7 +246,7 @@ export const ManagerPortalPage = () => {
               {MANAGER_TITLES[activeSection] || 'Operations Terminal'}
             </h1>
           </div>
-          <div className="flex items-center gap-4"><StaffEventsBell managerUser={managerUser} dbTick={dbTick} />
+          <div className="flex items-center gap-4"><StaffEventsBell managerUser={managerUser} dbTick={dbTick} activeSection={activeSection} />
             <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-porcelain-50 px-3 py-1 text-xs text-ink-600">
               <span className="h-2 w-2 rounded-full bg-bank-primary" aria-hidden />
               <span>{managerUser?.fullName || managerUser?.name || 'Staff User'}</span>
@@ -276,7 +276,7 @@ export const ManagerPortalPage = () => {
             <span className="inline-block truncate rounded-full bg-porcelain-100 px-2.5 py-0.5 text-xs font-semibold text-ink-900 border border-ink-200">{managerUser?.roleTitle || managerUser?.role || 'BANK_MANAGER'}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <StaffEventsBell managerUser={managerUser} dbTick={dbTick} />
+            <StaffEventsBell managerUser={managerUser} dbTick={dbTick} activeSection={activeSection} />
           
           <button
             onClick={handleLogout}

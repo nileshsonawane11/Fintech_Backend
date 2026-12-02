@@ -20,7 +20,7 @@ function eventIcon(section) {
   }
 }
 
-export default function StaffEventsBell({ managerUser, dbTick = 0 }) {
+export default function StaffEventsBell({ managerUser, dbTick = 0, activeSection = '' }) {
   const navigate = useNavigate();
   const rootRef = useRef(null);
   const [open, setOpen] = useState(false);
@@ -38,7 +38,7 @@ export default function StaffEventsBell({ managerUser, dbTick = 0 }) {
 
   useEffect(() => {
     load();
-  }, [load, dbTick]);
+  }, [load, dbTick, activeSection]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -175,7 +175,7 @@ export default function StaffEventsBell({ managerUser, dbTick = 0 }) {
                 Mark alerts read
               </button>
             ) : (
-              <span className="text-[11px] text-ink-500">Auto-refreshes live</span>
+              <span className="text-[11px] text-ink-500">Updates on section change</span>
             )}
             <button
               type="button"

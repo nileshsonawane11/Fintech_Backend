@@ -153,14 +153,36 @@ public class RepaymentAccountService {
         repaymentAccountRepository.save(target);
     }
 
+    @Transactional
     public LoanRepaymentAccount resolveActiveRepaymentAccount(String loanAccountId, String requestedRepaymentAccountId) {
         if (requestedRepaymentAccountId != null && !requestedRepaymentAccountId.isBlank()) {
-            LoanRepaymentAccount acc = findOwnedRepaymentAccount(loanAccountId, requestedRepaymentAccountId);
-            if (acc.getStatus() != RepaymentAccountStatus.ACTIVE) {
-                throw ApiException.unprocessable("REPAYMENT_ACCOUNT_INACTIVE",
-                        "Selected repayment account is not ACTIVE.");
+            var byRepaymentId = repaymentAccountRepository.findByRepaymentAccountId(requestedRepaymentAccountId);
+            if (byRepaymentId.isPresent()) {
+                LoanRepaymentAccount acc = byRepaymentId.get();
+                if (!acc.getLoanAccountId().equals(loanAccountId)) {
+                    throw ApiException.forbidden("REPAYMENT_ACCOUNT_MISMATCH",
+                            "Repayment account does not belong to loan account " + loanAccountId);
+                }
+                if (acc.getStatus() != RepaymentAccountStatus.ACTIVE) {
+                    throw ApiException.unprocessable("REPAYMENT_ACCOUNT_INACTIVE",
+                            "Selected repayment account is not ACTIVE.");
+                }
+                return acc;
             }
-            return acc;
+
+            var byExternalId = repaymentAccountRepository.findByLoanAccountIdAndExternalAccountIdAndStatus(
+                    loanAccountId, requestedRepaymentAccountId, RepaymentAccountStatus.ACTIVE);
+            if (byExternalId.isPresent()) {
+                return byExternalId.get();
+            }
+
+            LoanAccount loan = accessHelper.getOwnedOrStaffLoanAccount(loanAccountId, null, true);
+            String ownerSubject = loan.getIdentitySubject() != null ? loan.getIdentitySubject() : loan.getCustomerId();
+            addRepaymentAccount(loanAccountId, new RegisterRepaymentAccountRequest(requestedRepaymentAccountId, false), ownerSubject);
+            return repaymentAccountRepository.findByLoanAccountIdAndExternalAccountIdAndStatus(
+                            loanAccountId, requestedRepaymentAccountId, RepaymentAccountStatus.ACTIVE)
+                    .orElseThrow(() -> ApiException.notFound("REPAYMENT_ACCOUNT_NOT_FOUND",
+                            "Repayment account not found: " + requestedRepaymentAccountId));
         }
         return repaymentAccountRepository.findByLoanAccountIdAndPrimaryTrueAndStatus(
                         loanAccountId, RepaymentAccountStatus.ACTIVE)

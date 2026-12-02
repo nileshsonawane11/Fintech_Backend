@@ -95,9 +95,12 @@ function Toggle({ checked, onChange, disabled, label }) {
 }
 
 /* One issued card: visual, billing band (credit), controls, limits, services. */
-function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUnblockRequest, onRefresh }) {
+function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUnblockRequest, unblockingId, onRefresh }) {
   const { toast } = useToast();
-  const blocked = card.status === 'BLOCKED';
+  const blocked = card.status === 'BLOCKED' || card.status === 'FROZEN';
+  const isTemporaryBlock = card.blockType === 'TEMPORARY'
+    || card.blockReason === 'TEMPORARY_FREEZE'
+    || card.status === 'FROZEN';
   const disabled = blocked || card.status !== 'ACTIVE';
   const isCredit = card.kind === 'CREDIT';
 
@@ -680,11 +683,12 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
               </Button>
             </>
           )}
-          {blocked && card.blockType === 'TEMPORARY' && (
+          {blocked && isTemporaryBlock && (
             <Button
               type="button"
               variant="primary"
               size="sm"
+              loading={unblockingId === (card.cardId || card.id)}
               onClick={() => onUnblockRequest(card)}
               className="bg-emerald-700 hover:bg-emerald-800 text-white"
             >
@@ -875,6 +879,7 @@ export default function CardsPage() {
   const [blockMode, setBlockMode] = useState('TEMPORARY'); // 'TEMPORARY' or 'PERMANENT'
   const [permConfirmed, setPermConfirmed] = useState(false);
   const [blocking, setBlocking] = useState(false);
+  const [unblockingId, setUnblockingId] = useState(null);
   const [applyAccountOpen, setApplyAccountOpen] = useState(false);
 
   // ---- apply form state ----
@@ -938,7 +943,10 @@ export default function CardsPage() {
     traceForm('CardBlock', { cardId: blockTarget.id, blockMode });
     setBlocking(true);
     try {
-      await cardService.blockCard(blockTarget.id, { blockType: blockMode, reason: 'CUSTOMER_REQUEST' });
+      await cardService.blockCard(blockTarget.id, {
+        blockType: blockMode,
+        reason: blockMode === 'TEMPORARY' ? 'TEMPORARY_FREEZE' : 'CUSTOMER_REQUEST',
+      });
       toast({
         tone: 'success',
         title: 'Card blocked',
@@ -961,8 +969,10 @@ export default function CardsPage() {
 
   async function confirmUnblock(targetCard) {
     if (!targetCard) return;
+    const cardId = targetCard.cardId || targetCard.id;
+    setUnblockingId(cardId);
     try {
-      await cardService.unblockCard(targetCard.id);
+      await cardService.unblockCard(cardId);
       toast({
         tone: 'success',
         title: 'Card unblocked',
@@ -975,6 +985,8 @@ export default function CardsPage() {
         title: 'Could not unblock card',
         body: err?.detail || err?.message || 'Please try again.'
       });
+    } finally {
+      setUnblockingId(null);
     }
   }
 
@@ -1063,6 +1075,7 @@ export default function CardsPage() {
                 actorName={actorName}
                 onBlockRequest={setBlockTarget}
                 onUnblockRequest={confirmUnblock}
+                unblockingId={unblockingId}
                 onRefresh={() => setRefreshCount((c) => c + 1)}
               />
             ))}

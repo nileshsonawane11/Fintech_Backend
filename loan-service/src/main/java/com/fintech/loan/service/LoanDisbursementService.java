@@ -176,7 +176,7 @@ public class LoanDisbursementService {
 
             try {
                 LedgerPostingResponseDto ledgerResp = ledgerServiceClient.postBatch(
-                        disbursement.getDisbursementReference(), ledgerReq);
+                        "DISB-" + app.getLoanApplicationId(), ledgerReq);
                 disbursement.setLedgerTransactionReference(ledgerResp.transactionId());
                 disbursement.setAccountTransactionReference(ledgerResp.creditLedgerEntryId());
             } catch (ApiException ex) {

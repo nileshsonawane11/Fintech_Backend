@@ -17,10 +17,14 @@ const TAB_DEFS = [
   { id: 'DOCUMENT_VERIFICATION', label: 'Document Verification' },
   { id: 'UNDER_REVIEW', label: 'Under Review' },
   { id: 'APPROVED', label: 'Approved' },
+  { id: 'OFFER_ACCEPTED', label: 'Offer Accepted' },
+  { id: 'DISBURSEMENT_PENDING', label: 'Disbursement Pending' },
   { id: 'REJECTED', label: 'Rejected' },
   { id: 'INFO_REQUIRED', label: 'Info Required' },
   { id: 'DISBURSED', label: 'Disbursed' },
 ];
+
+const DISBURSABLE_STATUSES = ['OFFER_ACCEPTED', 'DISBURSEMENT_PENDING'];
 
 const REJECT_CODES = [
   { value: 'INSUFFICIENT_INCOME', label: 'Income insufficient for the requested amount' },
@@ -119,7 +123,13 @@ export default function ManagerLoansPage() {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getLoanApplications());
       const q = query.trim().toLowerCase();
-      const filtered = all.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+      const filtered = all.filter((r) => {
+        const matchesTab = !tab || tab === 'ALL'
+          || r.status === tab
+          || (tab === 'INFO_REQUIRED' && r.status === 'DOCS_REQUESTED')
+          || (tab === 'APPROVED' && r.status === 'SANCTIONED');
+        return matchesTab && (!q || JSON.stringify(r).toLowerCase().includes(q));
+      });
       setAllRows(all);
       setRows(filtered);
       setLoadError('');
@@ -186,7 +196,11 @@ export default function ManagerLoansPage() {
     ...t,
     count: t.id === 'ALL'
       ? allRows.length
-      : allRows.filter((r) => r.status === t.id || (t.id === 'INFO_REQUIRED' && r.status === 'DOCS_REQUESTED') || (t.id === 'APPROVED' && r.status === 'SANCTIONED')).length,
+      : allRows.filter((r) =>
+          r.status === t.id
+          || (t.id === 'INFO_REQUIRED' && r.status === 'DOCS_REQUESTED')
+          || (t.id === 'APPROVED' && r.status === 'SANCTIONED')
+        ).length,
   }));
 
   const customer = detail?.customer || null;
@@ -287,18 +301,20 @@ export default function ManagerLoansPage() {
       setDisburseResult(loan);
       setDisburseOpen(false);
       setRefreshKey((k) => k + 1);
-      if (loan?.accountId && detail.customerId) {
+      const disbursedAccId = loan?.disbursementAccountId || loan?.accountId;
+      if (disbursedAccId && detail.customerId) {
         try {
           const { accounts } = await managerService.getCustomerDetail(detail.customerId);
-          setCreditedAccount((accounts || []).find((a) => a.id === loan.accountId) || null);
+          setCreditedAccount((accounts || []).find((a) => (a.accountId || a.id) === disbursedAccId) || null);
         } catch {
           setCreditedAccount(null);
         }
       }
+      const refId = loan?.loanAccountId || loan?.disbursementRef;
       toast({
         title: 'Loan disbursed',
-        body: loan?.disbursementRef
-          ? `${formatINR(loan.principal ?? detail.amount)} credited · reference ${loan.disbursementRef}.`
+        body: refId
+          ? `${formatINR(loan.principalAmount ?? loan.principal ?? detail.amount)} credited · reference ${refId}.`
           : 'The loan amount has been credited to the customer account.',
       });
     } catch (err) {
@@ -455,7 +471,14 @@ export default function ManagerLoansPage() {
                 </div>
               ) : detail.status === 'DISBURSED' ? (
                 <p className="text-[13px] text-ink-500">This loan has been disbursed. No further actions are available.</p>
-              ) : detail.status === 'APPROVED' ? (
+              ) : (detail.status === 'APPROVED' || detail.status === 'SANCTIONED') ? (
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[13px] text-ink-600">
+                    Sanctioned offer sent. Waiting for the customer to accept the offer before disbursement.
+                  </p>
+                  <Button variant="secondary" size="sm" onClick={() => setDetailId(null)}>Close</Button>
+                </div>
+              ) : DISBURSABLE_STATUSES.includes(detail.status) ? (
                 <div className="space-y-3">
                   <FormError message={formError} />
                   {disburseResult ? (
@@ -464,15 +487,17 @@ export default function ManagerLoansPage() {
                         <CheckCircle2 className="h-4 w-4" aria-hidden /> Disbursement complete
                       </p>
                       <dl className="mt-1 divide-y divide-ink-50">
-                        <DetailRow label="Disbursement reference">{disburseResult.disbursementRef || '—'}</DetailRow>
-                        <DetailRow label="Amount credited">{formatINR(disburseResult.principal ?? detail.amount)}</DetailRow>
-                        <DetailRow label="Credited account">{creditedAccount?.accountNumber ? maskId(creditedAccount.accountNumber) : maskId(disburseResult.accountId)}</DetailRow>
+                        <DetailRow label="Loan / Disbursement ref">{disburseResult.loanAccountId || disburseResult.disbursementRef || '—'}</DetailRow>
+                        <DetailRow label="Amount credited">{formatINR(disburseResult.principalAmount ?? disburseResult.principal ?? detail.amount)}</DetailRow>
+                        <DetailRow label="Credited account">{creditedAccount?.accountNumber ? maskId(creditedAccount.accountNumber) : maskId(disburseResult.disbursementAccountId || disburseResult.accountId)}</DetailRow>
                       </dl>
                     </div>
                   ) : (
                     <>
                       <p className="text-[13px] leading-relaxed text-ink-500">
-                        This application is approved. Disbursing credits {formatINR(detail.amount)} to the customer&apos;s account and starts the EMI schedule.
+                        {detail.status === 'OFFER_ACCEPTED'
+                          ? `Customer has accepted the sanctioned offer. Disbursing credits ${formatINR(detail.sanctionedAmount ?? detail.amount)} to the customer's account and starts the EMI schedule.`
+                          : `This application is ${statusLabel(detail.status).toLowerCase()}. Disbursing credits ${formatINR(detail.sanctionedAmount ?? detail.amount)} to the customer's account and starts the EMI schedule.`}
                       </p>
                       <div className="flex justify-end">
                         <Button disabled={isAuditor} title={isAuditor ? 'Auditor access is read-only' : undefined} onClick={() => setDisburseOpen(true)}>Disburse Loan</Button>
@@ -567,7 +592,7 @@ export default function ManagerLoansPage() {
         footer={(
           <>
             <Button variant="secondary" onClick={() => setDisburseOpen(false)} disabled={submitting}>Cancel</Button>
-            <Button loading={submitting} onClick={confirmDisburse}>Confirm Disbursement</Button>
+            <Button loading={submitting} disabled={submitting} onClick={confirmDisburse}>Confirm Disbursement</Button>
           </>
         )}
       >

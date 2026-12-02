@@ -420,6 +420,58 @@ public class KycDocumentService {
                 });
     }
 
+    @Transactional(readOnly = true)
+    public DocumentResponse getDocumentForOps(String documentReferenceId) {
+        return toResponse(getDocumentByReference(documentReferenceId));
+    }
+
+    @Transactional(readOnly = true)
+    public Path getDocumentPathForOps(String documentReferenceId) {
+        KycDocument document = getDocumentByReference(documentReferenceId);
+        try {
+            if (document.getStorageKey() == null || !storage.exists(document.getStorageKey())) {
+                throw new ApiException(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "DOCUMENT_FILE_NOT_FOUND",
+                        "The stored document is unavailable."
+                );
+            }
+            return storage.getPath(document.getStorageKey());
+        } catch (IOException ex) {
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "DOCUMENT_STORAGE_UNAVAILABLE",
+                    "Document storage is temporarily unavailable."
+            );
+        }
+    }
+
+    @Transactional
+    public DocumentResponse verifyDocumentForOps(String documentReferenceId) {
+        KycDocument document = getDocumentByReference(documentReferenceId);
+        document.markValidated();
+        documentRepository.save(document);
+        return toResponse(document);
+    }
+
+    @Transactional
+    public DocumentResponse rejectDocumentForOps(String documentReferenceId) {
+        KycDocument document = getDocumentByReference(documentReferenceId);
+        document.markRejected();
+        documentRepository.save(document);
+        return toResponse(document);
+    }
+
+    private KycDocument getDocumentByReference(String reference) {
+        return documentRepository
+                .findByDocumentReferenceId(reference)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        "DOCUMENT_NOT_FOUND",
+                        "The requested document was not found."
+                ));
+    }
+
     private KycDocument getOwnedDocument(
             String reference,
             String subject) {
