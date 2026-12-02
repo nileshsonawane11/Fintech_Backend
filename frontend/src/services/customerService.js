@@ -62,6 +62,46 @@ export const customerService = {
     });
   },
 
+  // Generate Secure Download URL for KYC Document
+  async createDocumentDownloadUrl(documentReferenceId) {
+    return apiRequest(`/api/v1/customers/me/kyc/documents/${documentReferenceId}/download-url`, {
+      method: 'POST'
+    });
+  },
+
+  // Fetch KYC Document binary via secure download URL and return an object URL for preview
+  async fetchDocumentPreview(documentReferenceId) {
+    const { downloadUrl } = await this.createDocumentDownloadUrl(documentReferenceId);
+    if (!downloadUrl) {
+      throw new Error('Download URL was not returned by the server.');
+    }
+    const resolvedUrl = downloadUrl.startsWith('http')
+      ? downloadUrl
+      : `${BASE_URL}${downloadUrl.startsWith('/') ? '' : '/'}${downloadUrl}`;
+    const token = getAccessToken();
+    const response = await fetch(resolvedUrl, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-Correlation-Id': generateUUID()
+      }
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw {
+        status: response.status,
+        code: errData?.code || 'DOWNLOAD_FAILED',
+        detail: errData?.detail || errData?.message || 'Failed to load document preview'
+      };
+    }
+    const blob = await response.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: blob.type || '',
+      isObjectUrl: true
+    };
+  },
+
   // Upload KYC Document metadata & obtain upload URL (Section 3.3)
   async requestDocumentUpload({ documentType, fileName, contentType, contentSizeBytes }) {
     return apiRequest('/api/v1/customers/me/kyc/documents', {

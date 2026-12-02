@@ -1,9 +1,9 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, FileText, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import { Eye, FileText, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import {
   Button, Card, Checkbox, Field, FormError, Input, Modal, PageLoading,
-  SectionHeader, StatusChip, useToast,
+  SectionHeader, Select, StatusChip, useToast,
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
@@ -17,6 +17,56 @@ const DOC_TYPES = [
 ];
 
 const EDITABLE_STATUSES = ['NOT_STARTED', 'PENDING', 'REJECTED', 'INFO_REQUIRED'];
+const DELETE_LOCKED_STATUSES = new Set(['SUBMITTED', 'APPROVED', 'VERIFIED']);
+
+const GENDER_OPTIONS = [
+  { value: 'MALE', label: 'Male' },
+  { value: 'FEMALE', label: 'Female' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+const OCCUPATION_OPTIONS = [
+  { value: 'SALARIED', label: 'Salaried' },
+  { value: 'SELF_EMPLOYED', label: 'Self-employed' },
+  { value: 'BUSINESS', label: 'Business' },
+  { value: 'STUDENT', label: 'Student' },
+  { value: 'RETIRED', label: 'Retired' },
+  { value: 'OTHER', label: 'Other' },
+];
+
+const INCOME_RANGE_OPTIONS = [
+  { value: 'BELOW_500000', label: 'Below ₹5,00,000' },
+  { value: '500000_1000000', label: '₹5,00,000 – ₹10,00,000' },
+  { value: '1000000_2500000', label: '₹10,00,000 – ₹25,00,000' },
+  { value: 'ABOVE_2500000', label: 'Above ₹25,00,000' },
+];
+
+const VALID_OCCUPATIONS = new Set(OCCUPATION_OPTIONS.map((o) => o.value));
+const VALID_INCOME_RANGES = new Set(INCOME_RANGE_OPTIONS.map((o) => o.value));
+
+function normalizeOccupation(value) {
+  if (!value) return '';
+  const upper = String(value).trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (VALID_OCCUPATIONS.has(upper)) return upper;
+  if (upper.includes('SALARIED') || upper.includes('ENGINEER') || upper.includes('EMPLOYEE')) return 'SALARIED';
+  if (upper.includes('SELF')) return 'SELF_EMPLOYED';
+  if (upper.includes('BUSINESS')) return 'BUSINESS';
+  if (upper.includes('STUDENT')) return 'STUDENT';
+  if (upper.includes('RETIRED')) return 'RETIRED';
+  return 'OTHER';
+}
+
+function normalizeIncomeRange(value) {
+  if (value == null || value === '') return '';
+  const str = String(value).trim().toUpperCase();
+  if (VALID_INCOME_RANGES.has(str)) return str;
+  const num = Number(value);
+  if (Number.isNaN(num) || num <= 0) return '';
+  if (num < 500000) return 'BELOW_500000';
+  if (num <= 1000000) return '500000_1000000';
+  if (num <= 2500000) return '1000000_2500000';
+  return 'ABOVE_2500000';
+}
 
 function Row({ label, children }) {
   return (
@@ -28,7 +78,53 @@ function Row({ label, children }) {
 }
 
 function emptyDocs() {
-  return Object.fromEntries(DOC_TYPES.map((d) => [d.type, { name: '', state: '', dataUrl: null, size: null }]));
+  return Object.fromEntries(
+    DOC_TYPES.map((d) => [d.type, { name: '', state: '', dataUrl: null, size: null, documentReferenceId: '', documentType: '' }])
+  );
+}
+
+function mapServerDocsToSlots(serverDocs = [], prevDocs = {}) {
+  const next = emptyDocs();
+  const prevByRef = new Map();
+  for (const prev of Object.values(prevDocs)) {
+    if (prev?.documentReferenceId) {
+      prevByRef.set(prev.documentReferenceId, prev);
+    }
+  }
+
+  for (const d of serverDocs) {
+    const rawType = String(d.documentType || d.type || '').toUpperCase();
+    const fileName = d.fileName || d.name || '';
+    const lowerName = fileName.toLowerCase();
+
+    let targetSlot = null;
+    if (next[rawType]) {
+      targetSlot = rawType;
+    } else if (rawType === 'IDENTITY_PROOF' || rawType === 'PASSPORT' || rawType === 'DRIVING_LICENCE' || rawType === 'VOTER_ID') {
+      if (/photo|pic|selfie|portrait/.test(lowerName) && !next.PHOTO.documentReferenceId) {
+        targetSlot = 'PHOTO';
+      } else if (/aadha+r/.test(lowerName) && !next.AADHAAR.documentReferenceId) {
+        targetSlot = 'AADHAAR';
+      } else if (!next.AADHAAR.documentReferenceId) {
+        targetSlot = 'AADHAAR';
+      } else if (!next.PHOTO.documentReferenceId) {
+        targetSlot = 'PHOTO';
+      }
+    }
+
+    if (targetSlot && !next[targetSlot].documentReferenceId) {
+      const prevMatch = d.documentReferenceId ? prevByRef.get(d.documentReferenceId) : null;
+      next[targetSlot] = {
+        name: fileName,
+        state: d.status || d.state || 'UPLOADED',
+        dataUrl: d.dataUrl || prevMatch?.dataUrl || null,
+        size: d.contentSizeBytes ?? d.size ?? null,
+        documentReferenceId: d.documentReferenceId || '',
+        documentType: rawType || customerService.mapDocumentType(targetSlot),
+      };
+    }
+  }
+  return next;
 }
 
 function getDocFallbackDataUrl(type, name) {
@@ -65,15 +161,16 @@ export default function KycPage() {
   const [refresh, setRefresh] = useState(0);
 
   const [form, setForm] = useState({
-    fullName: '', pan: '', dob: '', mobile: '',
-    line1: '', city: '', state: '', pin: '',
-    occupation: '', annualIncome: '',
+    fullName: '', pan: '', dob: '', gender: 'MALE', mobile: '',
+    line1: '', line2: '', city: '', state: '', pin: '',
+    occupation: '', annualIncomeRange: '',
   });
   const [docs, setDocs] = useState(emptyDocs);
   const [stagedDocs, setStagedDocs] = useState({});
   const [previewDoc, setPreviewDoc] = useState(null);
   const [uploadingDoc, setUploadingDoc] = useState({});
   const [deletingDoc, setDeletingDoc] = useState({});
+  const [viewingDoc, setViewingDoc] = useState({});
 
   const [consent, setConsent] = useState(false);
   const [errors, setErrors] = useState({});
@@ -97,36 +194,35 @@ export default function KycPage() {
     return () => { live = false; };
   }, [customerId, refresh]);
 
-  // Prefill the form + document list from the current record, once per customer.
+  console.log(data)
+
+  // Prefill the form from the current customer record, once per customer.
   useEffect(() => {
     const customer = data?.customer;
-    if (!customer || initialisedFor.current === customer.id) return;
-    initialisedFor.current = customer.id;
+    const custKey = customer?.customerId || customer?.id;
+    if (!customer || initialisedFor.current === custKey) return;
+    initialisedFor.current = custKey;
+    const recentAddr = customer.customerAddress?.[customer.customerAddress.length - 1];
     setForm({
       fullName: customer.fullName || '',
       pan: customer.pan || '',
-      dob: customer.dob || '',
-      mobile: customer.mobile || '',
-      line1: customer.address?.line1 || '',
-      city: customer.address?.city || '',
-      state: customer.address?.state || '',
-      pin: customer.address?.pin || '',
-      occupation: customer.occupation || '',
-      annualIncome: customer.annualIncome != null ? String(customer.annualIncome) : '',
+      dob: customer.dateOfBirth || customer.dob || '',
+      gender: customer.gender || 'MALE',
+      mobile: customer.mobileNumber || customer.mobile || '',
+      line1: customer.address?.line1 || recentAddr?.addressLine1 || '',
+      line2: customer.address?.line2 || recentAddr?.addressLine2 || '',
+      city: customer.address?.city || recentAddr?.city || '',
+      state: customer.address?.state || recentAddr?.state || '',
+      pin: customer.address?.pin || recentAddr?.postalCode || '',
+      occupation: normalizeOccupation(customer.occupation),
+      annualIncomeRange: normalizeIncomeRange(customer.annualIncomeRange || customer.annualIncome),
     });
-    const next = emptyDocs();
-    for (const d of data?.kycCase?.documents || []) {
-      const key = String(d.type || d.documentType || '').toUpperCase();
-      if (next[key]) {
-        next[key] = {
-          name: d.name || d.fileName || '',
-          state: d.state || 'UPLOADED',
-          dataUrl: d.dataUrl || null,
-          size: d.size || null,
-        };
-      }
-    }
-    setDocs(next);
+  }, [data?.customer]);
+
+  // Sync uploaded document slots from the server document list.
+  useEffect(() => {
+    if (!data) return;
+    setDocs((prev) => mapServerDocsToSlots(data.documents || [], prev));
   }, [data]);
 
   if (loading && !data) return <PageLoading />;
@@ -139,9 +235,12 @@ export default function KycPage() {
     );
   }
 
+  // console.log(data)
+
   const customer = data?.customer || {};
-  const kycCase = data?.kycCase || null;
-  const kycStatus = customer.kycStatus || 'NOT_STARTED';
+  const kycCase = data?.kyc || null;
+  const kycStatus = data?.kyc?.status || 'NOT_STARTED';
+  const canDeleteDocs = !DELETE_LOCKED_STATUSES.has(String(kycStatus).toUpperCase());
   const showForm = editing || (EDITABLE_STATUSES.includes(kycStatus) && !justSubmitted);
 
   const set = (key) => (e) => {
@@ -177,29 +276,55 @@ export default function KycPage() {
     if (!staged) return;
     setUploadingDoc((prev) => ({ ...prev, [type]: true }));
     try {
-      await customerService.uploadDocumentMultipart({
-        documentType: customerService.mapDocumentType(type),
+      const mappedType = customerService.mapDocumentType(type);
+      const docResponse = await customerService.uploadDocumentMultipart({
+        documentType: mappedType,
         documentName: staged.name,
         file: staged.file,
       });
+
+      const documentReferenceId = docResponse?.documentReferenceId || '';
+      const serverDocType = docResponse?.documentType || mappedType;
+
       setDocs((prev) => ({
         ...prev,
         [type]: {
-          name: staged.name,
-          state: 'UPLOADED',
+          name: docResponse?.fileName || staged.name,
+          state: docResponse?.status || 'UPLOADED',
           dataUrl: staged.dataUrl,
-          size: staged.size
-        }
+          size: docResponse?.contentSizeBytes ?? staged.size,
+          documentReferenceId,
+          documentType: serverDocType,
+        },
       }));
+
+      setData((prev) => {
+        if (!prev) return prev;
+        const uploadedRecord = {
+          ...docResponse,
+          documentType: serverDocType,
+          fileName: docResponse?.fileName || staged.name,
+          status: docResponse?.status || 'UPLOADED',
+          contentSizeBytes: docResponse?.contentSizeBytes ?? staged.size,
+          documentReferenceId,
+        };
+        return {
+          ...prev,
+          documents: [
+            uploadedRecord,
+            ...(prev.documents || []).filter((item) => item.documentReferenceId !== documentReferenceId),
+          ],
+        };
+      });
+
       setStagedDocs((prev) => {
         const next = { ...prev };
         delete next[type];
         return next;
       });
       toast({ title: 'Document uploaded', body: `${staged.name} has been uploaded to your KYC record.` });
-      setRefresh((r) => r + 1);
     } catch (err) {
-      toast({ variant: 'error', title: 'Upload failed', body: err?.message || 'Failed to upload document.' });
+      toast({ variant: 'error', title: 'Upload failed', body: err?.detail || err?.message || 'Failed to upload document.' });
     } finally {
       setUploadingDoc((prev) => ({ ...prev, [type]: false }));
     }
@@ -213,29 +338,119 @@ export default function KycPage() {
     });
   }
 
-  function handleViewDoc(type, doc) {
-    const dataUrl = doc?.dataUrl || getDocFallbackDataUrl(type, doc?.name);
+  function closePreviewModal() {
+    if (previewDoc?.isObjectUrl && previewDoc?.dataUrl) {
+      URL.revokeObjectURL(previewDoc.dataUrl);
+    }
+    setPreviewDoc(null);
+  }
+
+  async function handleViewDoc(type, doc) {
+    const docName = doc?.name || doc?.fileName || type;
+    const documentReferenceId = doc?.documentReferenceId;
+
+    if (documentReferenceId) {
+      const viewKey = documentReferenceId || type;
+      setViewingDoc((prev) => ({ ...prev, [viewKey]: true }));
+      try {
+        const preview = await customerService.fetchDocumentPreview(documentReferenceId);
+        setPreviewDoc({
+          type,
+          name: docName,
+          dataUrl: preview.url,
+          mimeType: preview.mimeType,
+          isObjectUrl: preview.isObjectUrl,
+        });
+        return;
+      } catch (err) {
+        if (doc?.dataUrl) {
+          setPreviewDoc({
+            type,
+            name: docName,
+            dataUrl: doc.dataUrl,
+            mimeType: doc?.mimeType || '',
+            isObjectUrl: false,
+          });
+          return;
+        }
+        toast({
+          variant: 'error',
+          title: 'Could not load document',
+          body: err?.detail || err?.message || 'Failed to fetch secure download URL.',
+        });
+        return;
+      } finally {
+        setViewingDoc((prev) => {
+          const next = { ...prev };
+          delete next[viewKey];
+          return next;
+        });
+      }
+    }
+
+    if (doc?.dataUrl) {
+      setPreviewDoc({
+        type,
+        name: docName,
+        dataUrl: doc.dataUrl,
+        mimeType: doc?.mimeType || '',
+        isObjectUrl: false,
+      });
+      return;
+    }
+
     setPreviewDoc({
       type,
-      name: doc?.name || type,
-      dataUrl
+      name: docName,
+      dataUrl: getDocFallbackDataUrl(type, docName),
+      mimeType: 'image/svg+xml',
+      isObjectUrl: false,
     });
   }
 
-  async function handleDeleteDoc(type) {
-    setDeletingDoc((prev) => ({ ...prev, [type]: true }));
+  async function handleDeleteDoc(documentReferenceId, type) {
+    if (!canDeleteDocs) {
+      toast({
+        variant: 'error',
+        title: 'Delete not allowed',
+        body: `Documents cannot be deleted when KYC status is ${statusLabel(kycStatus).toLowerCase()}.`,
+      });
+      return;
+    }
+    const deleteKey = documentReferenceId || type;
+    setDeletingDoc((prev) => ({ ...prev, [deleteKey]: true }));
     try {
-      await customerService.deleteKycDocument(type);
-      setDocs((prev) => ({
-        ...prev,
-        [type]: { name: '', state: '', dataUrl: null, size: null }
-      }));
+      if (documentReferenceId) {
+        await customerService.deleteKycDocument(documentReferenceId);
+        setData((prev) => (prev ? {
+          ...prev,
+          documents: (prev.documents || []).filter(
+            (item) => item.documentReferenceId !== documentReferenceId
+          ),
+        } : prev));
+      }
+      setDocs((prev) => {
+        const next = { ...prev };
+        if (documentReferenceId) {
+          for (const slot of Object.keys(next)) {
+            if (next[slot]?.documentReferenceId === documentReferenceId) {
+              next[slot] = { name: '', state: '', dataUrl: null, size: null, documentReferenceId: '', documentType: '' };
+            }
+          }
+        } else if (type && next[type]) {
+          next[type] = { name: '', state: '', dataUrl: null, size: null, documentReferenceId: '', documentType: '' };
+        }
+        return next;
+      });
       toast({ title: 'Document deleted', body: 'Document has been removed from your record.' });
-      setRefresh((r) => r + 1);
     } catch (err) {
-      toast({ variant: 'error', title: 'Delete failed', body: err?.message || 'Failed to delete document.' });
+      toast({ variant: 'error', title: 'Delete failed', body: err?.detail || err?.message || 'Failed to delete document.' });
     } finally {
-      setDeletingDoc((prev) => ({ ...prev, [type]: false }));
+      setDeletingDoc((prev) => {
+        const next = { ...prev };
+        delete next[deleteKey];
+        return next;
+      });
     }
   }
 
@@ -244,6 +459,7 @@ export default function KycPage() {
     if (!form.fullName.trim()) next.fullName = 'Enter your full name as on your PAN.';
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(form.pan.trim())) next.pan = 'Enter a valid PAN (for example, ABCDE1234F).';
     if (!form.dob) next.dob = 'Enter your date of birth.';
+    if (!form.gender) next.gender = 'Select your gender.';
     const digits = form.mobile.replace(/\D/g, '');
     const local = digits.length > 10 ? digits.slice(-10) : digits;
     if (!/^[6-9]\d{9}$/.test(local)) next.mobile = 'Enter a valid 10-digit Indian mobile number.';
@@ -251,10 +467,12 @@ export default function KycPage() {
     if (!form.city.trim()) next.city = 'Enter your city.';
     if (!form.state.trim()) next.state = 'Enter your state.';
     if (!/^\d{6}$/.test(form.pin.trim())) next.pin = 'Enter a valid 6-digit PIN code.';
-    if (!form.occupation.trim()) next.occupation = 'Enter your occupation.';
-    if (!(Number(form.annualIncome) > 0)) next.annualIncome = 'Enter your annual income.';
+    if (!form.occupation) next.occupation = 'Select your occupation.';
+    if (!form.annualIncomeRange) next.annualIncomeRange = 'Select your annual income range.';
     for (const d of DOC_TYPES) {
-      if (!docs[d.type]?.name && !stagedDocs[d.type]?.name) {
+      if (stagedDocs[d.type] && !docs[d.type]?.documentReferenceId) {
+        next[`doc_${d.type}`] = `Click Upload to upload your ${d.label.toLowerCase()} before submitting.`;
+      } else if (!docs[d.type]?.documentReferenceId && !docs[d.type]?.name) {
         next[`doc_${d.type}`] = `Upload your ${d.label.toLowerCase()}.`;
       }
     }
@@ -266,49 +484,44 @@ export default function KycPage() {
   async function handleSubmit(e) {
     e.preventDefault();
     if (!validate()) return;
-    traceForm('KycSubmission', {
-      fullName: form.fullName.trim(),
-      pan: form.pan.trim().toUpperCase(),
-      dob: form.dob,
-      mobile: form.mobile,
-      address: {
-        line1: form.line1.trim(),
-        city: form.city.trim(),
-        state: form.state.trim(),
-        pin: form.pin.trim(),
-      },
-      occupation: form.occupation.trim(),
-      annualIncome: Number(form.annualIncome),
-    });
-    setSubmitting(true);
-    setFormError('');
-    const digits = form.mobile.replace(/\D/g, '');
-    const local = digits.length > 10 ? digits.slice(-10) : digits;
+
+    const documentReferences = DOC_TYPES
+      .map((d) => {
+        const doc = docs[d.type];
+        if (!doc?.documentReferenceId) return null;
+        return {
+          documentType: doc.documentType || customerService.mapDocumentType(d.type),
+          documentReferenceId: doc.documentReferenceId,
+        };
+      })
+      .filter(Boolean);
+
     const payload = {
       fullName: form.fullName.trim(),
+      dateOfBirth: form.dob,
+      gender: form.gender,
       pan: form.pan.trim().toUpperCase(),
-      dob: form.dob,
-      mobile: local,
+      aadhaarConsent: Boolean(consent),
+      ...(kycCase?.kycCaseId ? { ckycNumber: kycCase.kycCaseId } : {}),
+      occupation: form.occupation,
+      annualIncomeRange: form.annualIncomeRange,
       address: {
-        line1: form.line1.trim(),
+        addressLine1: form.line1.trim(),
+        addressLine2: form.line2.trim(),
         city: form.city.trim(),
         state: form.state.trim(),
-        pin: form.pin.trim(),
+        postalCode: form.pin.trim(),
+        country: 'INDIA',
+        addressType: 'CURRENT',
       },
-      occupation: form.occupation.trim(),
-      annualIncome: Number(form.annualIncome),
+      documentReferences,
     };
-    const documents = DOC_TYPES.map((d) => {
-      const doc = docs[d.type];
-      const staged = stagedDocs[d.type];
-      return {
-        name: doc?.name || staged?.name || `${d.type.toLowerCase()}.pdf`,
-        type: d.type,
-        dataUrl: doc?.dataUrl || staged?.dataUrl || null,
-        size: doc?.size || staged?.size || null,
-        state: 'UPLOADED',
-      };
-    });
+
+    traceForm('KycSubmission', payload);
+
+    setSubmitting(true);
+    setFormError('');
+
     try {
       await customerService.submitKyc(payload);
       setJustSubmitted(true);
@@ -318,14 +531,14 @@ export default function KycPage() {
       setRefresh((r) => r + 1);
       toast({ title: 'KYC submitted', body: 'Your details are now pending review by a FinEdge officer.' });
     } catch (err) {
-      setFormError(err?.message || 'We could not submit your KYC. Please check the details and try again.');
+      setFormError(err?.detail || err?.message || 'We could not submit your KYC. Please check the details and try again.');
     } finally {
       setSubmitting(false);
     }
   }
 
-  const cutomerAddressesCount = customer?.customerAddress.length;
-  const customerRecentAddress = customer?.customerAddress[cutomerAddressesCount-1];
+  const customerAddresses = customer?.customerAddress || [];
+  const customerRecentAddress = customerAddresses[customerAddresses.length - 1];
 
   const addressText = customerRecentAddress
       ? [customerRecentAddress.addressLine1, customerRecentAddress.addressLine2, customerRecentAddress.city, customerRecentAddress.state, customerRecentAddress.postalCode].filter(Boolean).join(', ')
@@ -350,11 +563,11 @@ export default function KycPage() {
           </div>
           <div>
             <p className="text-xs font-medium text-ink-500">Case ID</p>
-            <p className="tnum mt-1 text-sm font-semibold text-ink-900">{kycCase?.id || '—'}</p>
+            <p className="tnum mt-1 text-sm font-semibold text-ink-900">{kycCase?.kycCaseId || '—'}</p>
           </div>
           <div>
             <p className="text-xs font-medium text-ink-500">Submitted on</p>
-            <p className="mt-1 text-sm font-semibold text-ink-900">{kycCase?.submittedAt ? formatDateTime(kycCase.submittedAt) : '—'}</p>
+            <p className="mt-1 text-sm font-semibold text-ink-900">{kycCase?.estimatedCompletionTime ? formatDateTime(kycCase.estimatedCompletionTime) : '—'}</p>
           </div>
           {kycStatus === 'PENDING' && (
             <p className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-600">
@@ -390,40 +603,55 @@ export default function KycPage() {
           </dl>
           <div className="mt-5">
             <p className="mb-2 text-[13px] font-semibold text-ink-800">Documents on file</p>
-            {(kycCase?.documents || []).length === 0 ? (
-              <p className="text-sm text-ink-500">No documents on file yet.</p>
-            ) : (
-              <ul className="space-y-2">
-                {kycCase.documents.map((d, i) => (
-                  <li key={`${d.type}-${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-100 bg-porcelain-50 px-3 py-2.5">
-                    <span className="flex items-center gap-2 text-sm text-ink-800">
-                      <FileText className="h-4 w-4 text-midnight-700 shrink-0" aria-hidden />
-                      <span className="font-medium">{d.name || statusLabel(d.type)}</span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <StatusChip status={d.state || 'UPLOADED'} />
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => handleViewDoc(d.type, d)}
-                      >
-                        <Eye className="h-3.5 w-3.5 mr-1" />
-                        View
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={() => handleDeleteDoc(d.type)}
-                        loading={deletingDoc[d.type]}
-                      >
-                        <Trash2 className="h-3.5 w-3.5 mr-1" />
-                        Delete
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {(() => {
+              const serverDocuments = (kycCase?.documents && kycCase.documents.length > 0)
+                ? kycCase.documents
+                : (data?.documents || []);
+              if (serverDocuments.length === 0) {
+                return <p className="text-sm text-ink-500">No documents on file yet.</p>;
+              }
+              return (
+                <ul className="space-y-2">
+                  {serverDocuments.map((d, i) => {
+                    const docType = d.documentType || d.type;
+                    const docName = d.fileName || d.name || statusLabel(docType);
+                    const docState = d.status || d.state || 'UPLOADED';
+                    const docKey = d.documentReferenceId || docType;
+                    return (
+                      <li key={d.documentReferenceId || `${docType}-${i}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ink-100 bg-porcelain-50 px-3 py-2.5">
+                        <span className="flex items-center gap-2 text-sm text-ink-800">
+                          <FileText className="h-4 w-4 text-midnight-700 shrink-0" aria-hidden />
+                          <span className="font-medium">{docName}</span>
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <StatusChip status={docState} />
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleViewDoc(docType, { ...d, name: docName })}
+                            loading={Boolean(viewingDoc[docKey])}
+                          >
+                            <Eye className="h-3.5 w-3.5 mr-1" />
+                            View
+                          </Button>
+                          {canDeleteDocs && (
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => handleDeleteDoc(d.documentReferenceId, docType)}
+                              loading={Boolean(deletingDoc[docKey])}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 mr-1" />
+                              Delete
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              );
+            })()}
           </div>
         </Card>
       ) : (
@@ -446,6 +674,14 @@ export default function KycPage() {
               <Field label="Date of birth" required error={errors.dob}>
                 <Input type="date" value={form.dob} onChange={set('dob')} error={errors.dob} />
               </Field>
+              <Field label="Gender" required error={errors.gender}>
+                <Select value={form.gender} onChange={set('gender')} error={errors.gender}>
+                  <option value="">Select gender</option>
+                  {GENDER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </Select>
+              </Field>
               <Field label="Mobile number" required error={errors.mobile} hint="10-digit number registered with Aadhaar">
                 <Input type="tel" inputMode="numeric" autoComplete="tel" value={form.mobile} onChange={set('mobile')} error={errors.mobile} />
               </Field>
@@ -453,9 +689,14 @@ export default function KycPage() {
 
             <fieldset className="space-y-4">
               <legend className="text-sm font-semibold text-ink-900">Residential address</legend>
-              <Field label="Address line 1" required error={errors.line1}>
-                <Input type="text" autoComplete="street-address" value={form.line1} onChange={set('line1')} placeholder="Flat, building, street" error={errors.line1} />
-              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Address line 1" required error={errors.line1}>
+                  <Input type="text" autoComplete="street-address" value={form.line1} onChange={set('line1')} placeholder="Flat, building, street" error={errors.line1} />
+                </Field>
+                <Field label="Address line 2" error={errors.line2}>
+                  <Input type="text" value={form.line2} onChange={set('line2')} placeholder="Landmark, locality (optional)" error={errors.line2} />
+                </Field>
+              </div>
               <div className="grid gap-4 sm:grid-cols-3">
                 <Field label="City" required error={errors.city}>
                   <Input type="text" value={form.city} onChange={set('city')} error={errors.city} />
@@ -471,10 +712,20 @@ export default function KycPage() {
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Occupation" required error={errors.occupation}>
-                <Input type="text" value={form.occupation} onChange={set('occupation')} placeholder="For example, Software engineer" error={errors.occupation} />
+                <Select value={form.occupation} onChange={set('occupation')} error={errors.occupation}>
+                  <option value="">Select occupation</option>
+                  {OCCUPATION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </Select>
               </Field>
-              <Field label="Annual income (₹)" required error={errors.annualIncome}>
-                <Input type="number" min="1" step="1000" value={form.annualIncome} onChange={set('annualIncome')} error={errors.annualIncome} />
+              <Field label="Annual income range" required error={errors.annualIncomeRange}>
+                <Select value={form.annualIncomeRange} onChange={set('annualIncomeRange')} error={errors.annualIncomeRange}>
+                  <option value="">Select annual income range</option>
+                  {INCOME_RANGE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </Select>
               </Field>
             </div>
 
@@ -542,20 +793,23 @@ export default function KycPage() {
                               type="button"
                               variant="secondary"
                               onClick={() => handleViewDoc(d.type, doc)}
+                              loading={Boolean(viewingDoc[doc.documentReferenceId || d.type])}
                             >
                               <Eye className="h-3.5 w-3.5 mr-1" />
                               View
                             </Button>
-                            <Button
-                              size="sm"
-                              type="button"
-                              variant="danger"
-                              onClick={() => handleDeleteDoc(d.type)}
-                              loading={deletingDoc[d.type]}
-                            >
-                              <Trash2 className="h-3.5 w-3.5 mr-1" />
-                              Delete
-                            </Button>
+                            {canDeleteDocs && (
+                              <Button
+                                size="sm"
+                                type="button"
+                                variant="danger"
+                                onClick={() => handleDeleteDoc(doc.documentReferenceId, d.type)}
+                                loading={Boolean(deletingDoc[doc.documentReferenceId || d.type])}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 mr-1" />
+                                Delete
+                              </Button>
+                            )}
                             <label className="inline-flex cursor-pointer items-center gap-1 text-xs font-semibold text-ink-600 hover:text-bank-primary ml-auto py-1 px-2 rounded hover:bg-porcelain-100">
                               Replace
                               <input
@@ -621,22 +875,16 @@ export default function KycPage() {
       {/* Document Viewer Modal */}
       <Modal
         open={Boolean(previewDoc)}
-        onClose={() => setPreviewDoc(null)}
+        onClose={closePreviewModal}
         title={`KYC Document: ${previewDoc?.name || ''}`}
         wide
       >
         <div className="flex flex-col items-center justify-center p-2 min-h-[350px]">
-          {previewDoc?.dataUrl?.startsWith('data:image/') ? (
+          {previewDoc?.mimeType?.startsWith('image/') || previewDoc?.dataUrl?.startsWith('data:image/') ? (
             <img
               src={previewDoc.dataUrl}
               alt={previewDoc.name}
               className="max-h-[70vh] max-w-full rounded border border-ink-100 object-contain shadow-xs"
-            />
-          ) : previewDoc?.dataUrl?.startsWith('data:application/pdf') ? (
-            <iframe
-              src={previewDoc.dataUrl}
-              title={previewDoc.name}
-              className="h-[70vh] w-full rounded border border-ink-100"
             />
           ) : (
             <iframe
@@ -647,7 +895,7 @@ export default function KycPage() {
           )}
         </div>
         <div className="mt-4 flex justify-end">
-          <Button variant="secondary" onClick={() => setPreviewDoc(null)}>
+          <Button variant="secondary" onClick={closePreviewModal}>
             Close
           </Button>
         </div>
