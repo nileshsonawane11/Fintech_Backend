@@ -19,23 +19,6 @@ public interface IdempotencyRecordRepository extends JpaRepository<IdempotencyRe
     Optional<IdempotencyRecord> findByIdempotencyKeyAndOperation(String idempotencyKey, String operation);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
-    @Query(value = """
-            INSERT INTO idempotency_records (
-                id, idempotency_key, operation, request_hash, processing_status, created_at, expires_at
-            ) VALUES (
-                :id, :idempotencyKey, :operation, :requestHash, :processingStatus, :createdAt, :expiresAt
-            )
-            ON CONFLICT (idempotency_key) DO NOTHING
-            """, nativeQuery = true)
-    int insertIfAbsent(@Param("id") UUID id,
-                       @Param("idempotencyKey") String idempotencyKey,
-                       @Param("operation") String operation,
-                       @Param("requestHash") String requestHash,
-                       @Param("processingStatus") String processingStatus,
-                       @Param("createdAt") Instant createdAt,
-                       @Param("expiresAt") Instant expiresAt);
-
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
             UPDATE IdempotencyRecord r
             SET r.processingStatus = com.fintech.ledger.enums.ProcessingStatus.PROCESSING,

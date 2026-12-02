@@ -30,15 +30,15 @@ const FD_TENURE_MONTHS = [1, 3, 9, 12, 36, 48, 84];
 const RD_TENURE_MONTHS = [12, 18, 36, 60];
 
 function kindOf(h) {
-  return String(h.kind || h.type || '').toUpperCase();
+  return String(h.productType || h.type || '').toUpperCase();
 }
 function monthlyOf(h) {
-  return h.monthly ?? h.monthlyAmount ?? null;
+  return h.monthlyAmount ?? h.monthlyAmount ?? null;
 }
 
 function AccountOptions({ accounts }) {
   return accounts.map((a) => (
-    <option key={a.id} value={a.id}>
+    <option key={a.accountId} value={a.accountId}>
       {(a.productName || a.type || 'Account')} · {maskAccount(a.accountNumber)} · {formatINR(a.balance)}
     </option>
   ));
@@ -239,7 +239,7 @@ function RdForm({ customerId, accounts, onBooked }) {
     setFormError('');
     try {
       const inv = await investmentService.submitApplication({
-        productCode: 'RD_CLASSIC_001',
+        productCode: 'RD_FLEXI_001',
         amount: m,
         tenureMonths,
         fundingAccountId: accountId,
@@ -351,7 +351,7 @@ function SipForm({ customerId, accounts, onBooked }) {
         tenureMonths,
         fundingAccountId: accountId,
         fundName,
-        debitDate: Number(debitDate) || 5,
+        sipDebitDay: Number(debitDate) || 5,
         consentAccepted: true,
         disclosureVersion: 'v1.0',
         immediateBook: true,
@@ -487,13 +487,13 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
     setFormError('');
     try {
       const inv = await investmentService.submitApplication({
-        productCode: 'SSY_GOVT_001',
+        productCode: 'SSY_GOV_001',
         amount: amt,
         fundingAccountId: accountId,
-        childName: childName.trim(),
-        childDob,
-        guardianName: guardianName.trim(),
-        guardianRelationship,
+        ssyGirlChildName: childName.trim(),
+        ssyGirlChildDob: childDob,
+        ssyGuardianName: guardianName.trim(),
+        ssyGuardianRelationship: guardianRelationship,
         consentAccepted: true,
         disclosureVersion: 'v1.0',
         immediateBook: true,
@@ -666,8 +666,8 @@ export default function InvestmentsPage() {
     if (kind === 'FD') {
       return [
         ...base,
-        { key: 'principal', label: 'Principal', align: 'right', render: (h) => <span className="tnum">{formatINR(h.principal)}</span> },
-        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.rate != null ? `${Number(h.rate).toFixed(2)}% p.a.` : '—'}</span> },
+        { key: 'principal', label: 'Principal', align: 'right', render: (h) => <span className="tnum">{formatINR(h.principalAmount)}</span> },
+        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.interestRate != null ? `${Number(h.interestRate).toFixed(2)}% p.a.` : '—'}</span> },
         { key: 'start', label: 'Start date', render: (h) => formatDate(h.startDate || h.bookingDate) },
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'matVal', label: 'Maturity value', align: 'right', render: (h) => <span className="tnum font-semibold">{formatINR(h.maturityValue ?? h.maturityAmount)}</span> },
@@ -681,7 +681,7 @@ export default function InvestmentsPage() {
       return [
         ...base,
         { key: 'monthly', label: 'Monthly', align: 'right', render: (h) => <span className="tnum">{formatINR(monthlyOf(h))}</span> },
-        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.rate != null ? `${Number(h.rate).toFixed(2)}% p.a.` : '—'}</span> },
+        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.interestRate != null ? `${Number(h.interestRate).toFixed(2)}% p.a.` : '—'}</span> },
         { key: 'start', label: 'Start date', render: (h) => formatDate(h.startDate || h.bookingDate) },
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'matVal', label: 'Maturity value', align: 'right', render: (h) => <span className="tnum font-semibold">{formatINR(h.maturityValue ?? h.maturityAmount)}</span> },
@@ -691,9 +691,9 @@ export default function InvestmentsPage() {
     if (kind === 'SSY') {
       return [
         ...base,
-        { key: 'child', label: 'Child Name', render: (h) => h.childName || h.girlChildName || h.name || '—' },
-        { key: 'principal', label: 'Deposited', align: 'right', render: (h) => <span className="tnum">{formatINR(h.principal || h.depositAmount || h.annualDeposit)}</span> },
-        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.rate != null ? `${Number(h.rate).toFixed(2)}% p.a.` : '—'}</span> },
+        { key: 'child', label: 'Child Name', render: (h) => h.ssyGirlChildName || h.girlChildName || h.name || '—' },
+        { key: 'principal', label: 'Deposited', align: 'right', render: (h) => <span className="tnum">{formatINR(h.principalAmount || h.depositAmount || h.annualDeposit)}</span> },
+        { key: 'rate', label: 'Rate', align: 'right', render: (h) => <span className="tnum">{h.interestRate != null ? `${Number(h.interestRate).toFixed(2)}% p.a.` : '—'}</span> },
         { key: 'start', label: 'Start date', render: (h) => formatDate(h.startDate || h.bookingDate) },
         { key: 'mat', label: 'Maturity date', render: (h) => formatDate(h.maturityDate) },
         { key: 'status', label: 'Status', render: (h) => <StatusChip status={h.status} /> },
@@ -701,7 +701,7 @@ export default function InvestmentsPage() {
           <Button size="xs" variant="secondary" onClick={() => {
             setContributeError('');
             setContributeSource('INTERNAL_ACCOUNT');
-            setContributeAccountId(accounts[0]?.id || '');
+            setContributeAccountId(accounts[0]?.accountId || '');
             setContributeAmount(String(h.annualDeposit || 5000));
             setContributeTarget(h);
           }}>Contribute</Button>

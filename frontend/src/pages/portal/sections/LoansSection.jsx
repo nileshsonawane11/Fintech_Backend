@@ -38,57 +38,6 @@ import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js
 import { accountService } from '../../../services/accountService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
-const LOAN_PURPOSES_BY_SLUG = {
-  'home-loan': [
-    'Purchase of ready-to-move property',
-    'Under-construction residential unit',
-    'Self-construction on own plot',
-    'Home improvement or major renovation',
-    'Balance transfer of existing home loan',
-  ],
-  'business-loan': [
-    'Working capital and operating expenses',
-    'Raw material and inventory bulk purchase',
-    'Machinery, tools, and plant equipment',
-    'Retail outlet or office branch expansion',
-    'Receivables financing & gap funding',
-  ],
-  'agriculture-loan': [
-    'Kharif / Rabi seasonal crop cultivation',
-    'Farm mechanization & tractor purchase',
-    'Drip irrigation & borewell installation',
-    'Dairy, livestock & cattle farming',
-    'Horticulture, poultry & allied agro-projects',
-  ],
-  'gold-loan': [
-    'Immediate personal liquidity need',
-    'Agricultural working capital',
-    'Small business funding requirement',
-    'Emergency medical expenses',
-    'Education fee payment',
-  ],
-  'loan-against-property': [
-    'Business expansion and capital infusion',
-    'Debt consolidation & high-cost loan closure',
-    'Higher education for family members',
-    'Major medical treatments and procedures',
-    'Lawful personal financial requirement',
-  ],
-  'education-loan': [
-    'Undergraduate degree program',
-    'Postgraduate / Master degree program',
-    'Professional diploma / certification',
-    'Doctoral / Research fellowship program',
-    'Overseas university education',
-  ],
-  'vehicle-loan': [
-    'New personal 4-wheeler purchase',
-    'Pre-owned / certified used car purchase',
-    'Two-wheeler purchase (scooter/motorcycle)',
-    'Commercial light vehicle purchase',
-  ],
-};
-
 const EMPLOYMENT_TYPES = [
   'Salaried',
   'Self-employed professional',
@@ -113,7 +62,7 @@ function accountLabel(account) {
 
 export default function LoansPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
 
@@ -144,7 +93,7 @@ export default function LoansPage() {
   }, [applyParam]);
   const [amount, setAmount] = useState('2500000');
   const [tenure, setTenure] = useState('120');
-  const [purpose, setPurpose] = useState('Purchase of ready-to-move property');
+  const [purpose, setPurpose] = useState('Residential apartment purchase');
   const [monthlyIncome, setMonthlyIncome] = useState('95000');
   const [employmentType, setEmploymentType] = useState(EMPLOYMENT_TYPES[0]);
   const [employerName, setEmployerName] = useState('Tata Consultancy Services');
@@ -193,9 +142,9 @@ export default function LoansPage() {
           setApplications(apps);
           setLoans(myLoans);
           setAccountId((prev) => {
-            if (prev && accs.some((a) => (a.id || a.accountId) === prev)) return prev;
+            if (prev && accs.some((a) => a.accountId === prev)) return prev;
             const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
-            return active ? (active.id || active.accountId || '') : '';
+            return active ? active.id : '';
           });
         }
         setLoadError('');
@@ -208,7 +157,9 @@ export default function LoansPage() {
     return () => {
       live = false;
     };
-  }, [customerId, dbTick]);
+  });
+
+  console.log(applications)
 
   // When the product changes, keep the tenure inside its allowed range.
   useEffect(() => {
@@ -219,11 +170,7 @@ export default function LoansPage() {
       const clamped = Math.max(product.tenureMinMonths, Math.min(product.tenureMaxMonths, Math.round(n)));
       return String(clamped);
     });
-    const allowedPurposes = LOAN_PURPOSES_BY_SLUG[productSlug] || [];
-    if (allowedPurposes.length > 0) {
-      setPurpose((prev) => (allowedPurposes.includes(prev) ? prev : allowedPurposes[0]));
-    }
-    setFieldErrors((prev) => ({ ...prev, amount: undefined, tenure: undefined, monthlyIncome: undefined, purpose: undefined }));
+    setFieldErrors((prev) => ({ ...prev, amount: undefined, tenure: undefined, monthlyIncome: undefined }));
   }, [productSlug]);
 
   const emiPreview = useMemo(() => {
@@ -305,15 +252,14 @@ export default function LoansPage() {
     setSubmitting(true);
     try {
       const app = await loanService.applyForLoan({
-        productCode: product.code || product.slug,
+        productCode: product.productCode || product.slug,
         requestedAmount: Number(amount),
         tenureMonths: Number(tenure),
         purpose: purpose.trim(),
         monthlyIncome: Number(monthlyIncome),
         employmentType,
         employerName: employerName.trim(),
-        disbursementAccountId: accountId,
-        existingMonthlyEMIs: Number(existingEmis) || 0,
+        accountId,
       });
       setSuccessApp(app);
       setApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);
@@ -374,12 +320,14 @@ export default function LoansPage() {
 
               <Field label="Employment type" required error={fieldErrors.employmentType}>
                 <Select
-                  value={employmentType}
-                  onChange={(e) => setEmploymentType(e.target.value)}
-                  error={fieldErrors.employmentType}
+                    value={employmentType}
+                    onChange={(e) => setEmploymentType(e.target.value)}
+                    error={fieldErrors.employmentType}
                 >
-                  {EMPLOYMENT_TYPES.map((t) => (
-                    <option key={t} value={t}>{t}</option>
+                  {(product.eligibility.employment).map((p, idx) => (
+                      <option key={idx} value={p}>
+                        {p}
+                      </option>
                   ))}
                 </Select>
               </Field>
@@ -465,32 +413,24 @@ export default function LoansPage() {
                 >
                   <option value="">Choose an account</option>
                   {accounts.map((a) => (
-                    <option key={a.id || a.accountId} value={a.id || a.accountId}>{accountLabel(a)}</option>
+                    <option key={a.accountId} value={a.accountId}>{accountLabel(a)}</option>
                   ))}
                 </Select>
               </Field>
             </div>
 
             <Field label="Purpose of the loan" required error={fieldErrors.purpose}>
-              {(LOAN_PURPOSES_BY_SLUG[productSlug] || []).length > 0 ? (
-                <Select
+              <Select
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
                   error={fieldErrors.purpose}
-                >
-                  {(LOAN_PURPOSES_BY_SLUG[productSlug] || []).map((p) => (
-                    <option key={p} value={p}>{p}</option>
-                  ))}
-                </Select>
-              ) : (
-                <Input
-                  type="text"
-                  placeholder="Enter purpose of loan"
-                  value={purpose}
-                  onChange={(e) => setPurpose(e.target.value)}
-                  error={fieldErrors.purpose}
-                />
-              )}
+              >
+                {(product.features).map((p, idx) => (
+                    <option key={idx} value={p}>
+                      {p}
+                    </option>
+                ))}
+              </Select>
             </Field>
 
             {product && (
@@ -651,19 +591,19 @@ export default function LoansPage() {
             {applications.map((app) => {
               const appProduct = getLoanBySlug(app.productSlug);
               const productName = app.productName || appProduct?.name || 'Loan';
-              const rate = app.rate ?? appProduct?.rateMin;
+              const rate = app.baseInterestRate ?? appProduct?.rateMin;
               const isGold = app.productSlug === 'gold-loan';
-              const steps = (app.steps || []).map((s) => ({
+              const steps = (app.history || []).map((s) => ({
                 ...s,
-                date: s.date ? formatDate(s.date) : '—',
+                date: s.changedAt ? formatDate(s.changedAt) : '—',
               }));
               return (
-                <Card key={app.id} className="p-5 sm:p-6">
+                <Card key={app.loanApplicationId} className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="text-base font-semibold text-midnight-950">{productName}</p>
                       <p className="mt-0.5 text-[13px] text-ink-500">
-                        Reference {app.id} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
+                        Reference {app.loanApplicationId} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
                       </p>
                     </div>
                     <StatusChip status={app.status} />
@@ -672,7 +612,7 @@ export default function LoansPage() {
                   <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
                     <div>
                       <dt className="text-xs text-ink-500">Amount</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.amount)}</dd>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.requestedAmount)}</dd>
                     </div>
                     <div>
                       <dt className="text-xs text-ink-500">Tenure</dt>
@@ -683,7 +623,7 @@ export default function LoansPage() {
                     <div>
                       <dt className="text-xs text-ink-500">{isGold ? 'Repayment' : 'Indicative EMI'}</dt>
                       <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {isGold ? 'Bullet repayment at maturity' : (app.emi ? formatINR(app.emi) : '—')}
+                        {isGold ? 'Bullet repayment at maturity' : (app.indicativeEmi ? formatINR(app.indicativeEmi) : '—')}
                       </dd>
                     </div>
                     <div>
@@ -727,24 +667,24 @@ export default function LoansPage() {
         ) : (
           <div className="space-y-4">
             {loans.map((loan) => {
-              const expanded = expandedLoanId === loan.id;
+              const expanded = expandedLoanId === loan.loanAccountId;
               const scheduleRows = (loan.schedule || []).map((row) => ({
                 ...row,
                 dueDateLabel: formatDate(row.dueDate),
               }));
               return (
-                <Card key={loan.id} className="p-5 sm:p-6">
+                <Card key={loan.loanAccountId} className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-base font-semibold text-midnight-950">{loan.productName || 'Loan'}</p>
+                      <p className="text-base font-semibold text-midnight-950">{loan.productCode || 'Loan'}</p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-500">
                         <span className="inline-flex items-center gap-1">
                           <BadgeCheck className="h-4 w-4 text-midnight-700" aria-hidden />
-                          Disbursement ref {loan.disbursementRef || '—'}
+                          Disbursement ref: {loan.loanApplicationId || '—'}
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <CalendarDays className="h-4 w-4 text-midnight-700" aria-hidden />
-                          Started {formatDate(loan.startDate)}
+                          Started {formatDate(loan.disbursementDate)}
                         </span>
                       </p>
                     </div>
@@ -754,12 +694,12 @@ export default function LoansPage() {
                   <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
                     <div>
                       <dt className="text-xs text-ink-500">Principal</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(loan.principal)}</dd>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(loan.principalAmount)}</dd>
                     </div>
                     <div>
                       <dt className="text-xs text-ink-500">Rate</dt>
                       <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {loan.rate != null ? `${Number(loan.rate).toFixed(2)}% p.a.` : '—'}
+                        {loan.interestRate != null ? `${Number(loan.interestRate).toFixed(2)}% p.a.` : '—'}
                       </dd>
                     </div>
                     <div>
@@ -771,7 +711,7 @@ export default function LoansPage() {
                     <div>
                       <dt className="text-xs text-ink-500">Monthly EMI</dt>
                       <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {loan.emi ? formatINR(loan.emi) : '—'}
+                        {loan.emiAmount ? formatINR(loan.emiAmount) : '—'}
                       </dd>
                     </div>
                   </dl>

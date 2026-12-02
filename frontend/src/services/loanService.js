@@ -34,20 +34,21 @@ export const loanService = {
   },
 
   async applyForLoan({
-    productCode = 'PL_SALARIED_001',
+    productCode,
     requestedAmount,
-    tenureMonths = 36,
-    purpose = 'Personal Financial Requirement',
-    employmentType = 'SALARIED',
+    tenureMonths,
+    purpose,
+    employmentType,
     monthlyIncome = 50000,
+    accountId,
     employerName = 'Enterprise',
     incomeDetails,
     disbursementAccountId,
     existingMonthlyEMIs = 0,
     creditBureauConsent = true
   }) {
-    const normalizedPurpose = String(purpose || 'Personal Financial Requirement').slice(0, 100);
-    const empType = String(employmentType || 'SALARIED')
+    const normalizedPurpose = String(purpose);
+    const empType = String(employmentType)
       .trim()
       .toUpperCase()
       .replace(/[\s-]+/g, '_');
@@ -64,6 +65,8 @@ export const loanService = {
         requestedAmount: Number(requestedAmount),
         tenureMonths: Number(tenureMonths) || 36,
         purpose: normalizedPurpose,
+        loanPurpose: normalizedPurpose,
+        disbursementAccountId: accountId,
         creditBureauConsent: Boolean(creditBureauConsent),
         incomeDetails: incomeDetails || {
           employmentType: empType,

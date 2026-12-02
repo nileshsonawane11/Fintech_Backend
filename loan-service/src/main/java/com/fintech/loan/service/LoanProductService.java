@@ -6,6 +6,7 @@ import com.fintech.loan.dto.request.LoanProductFeeRequest;
 import com.fintech.loan.dto.request.ProductManagementRequests.*;
 import com.fintech.loan.dto.request.UpdateLoanProductRequest;
 import com.fintech.loan.dto.response.DynamicOfferResponses.DynamicOfferResponse;
+import com.fintech.loan.dto.response.LoanProductDetailListResponse;
 import com.fintech.loan.dto.response.LoanProductListResponse;
 import com.fintech.loan.dto.response.LoanProductResponse;
 import com.fintech.loan.dto.response.LoanProductResponses.*;
@@ -386,33 +387,77 @@ public class LoanProductService {
     // Public / Customer Operations (Active, non-deleted products only)
     // =====================================================================
 
+
     @Transactional(readOnly = true)
-    public LoanProductListResponse getProducts(String loanType) {
+    public LoanProductDetailListResponse getProducts(String loanType) {
+
         List<LoanProduct> products;
+
+        // 1. Fetch active loan products
         if (loanType != null && !loanType.isBlank()) {
+
             LoanCategory category;
+
             try {
-                category = LoanCategory.valueOf(loanType.trim().toUpperCase());
+                category = LoanCategory.valueOf(
+                        loanType.trim().toUpperCase(Locale.ROOT)
+                );
             } catch (IllegalArgumentException ex) {
-                throw ApiException.badRequest("INVALID_LOAN_CATEGORY",
-                        "Invalid loan category: " + loanType);
+                throw ApiException.badRequest(
+                        "INVALID_LOAN_CATEGORY",
+                        "Invalid loan category: " + loanType
+                );
             }
-            products = productRepository.findAllByLoanCategoryAndStatusAndDeletedFalseOrderByProductNameAsc(
-                    category, ProductStatus.ACTIVE);
+
+            products = productRepository
+                    .findAllByLoanCategoryAndStatusAndDeletedFalseOrderByProductNameAsc(
+                            category,
+                            ProductStatus.ACTIVE
+                    );
+
         } else {
-            products = productRepository.findAllByStatusAndDeletedFalseOrderByProductNameAsc(ProductStatus.ACTIVE);
+
+            products = productRepository
+                    .findAllByStatusAndDeletedFalseOrderByProductNameAsc(
+                            ProductStatus.ACTIVE
+                    );
         }
 
-        List<UUID> ids = products.stream().map(LoanProduct::getId).toList();
-        Map<UUID, LoanProductFee> feesByProductId = ids.isEmpty() ? Map.of() :
-                feeRepository.findAllByProductIdIn(ids).stream()
-                        .collect(Collectors.toMap(LoanProductFee::getProductId, Function.identity()));
+        if (products.isEmpty()) {
+            return new LoanProductDetailListResponse(List.of());
+        }
 
-        List<LoanProductResponse> responseList = products.stream()
-                .map(p -> toPublicListItem(p, feesByProductId.get(p.getId())))
+        // 2. Collect product IDs
+        List<UUID> productIds = products.stream()
+                .map(LoanProduct::getId)
                 .toList();
 
-        return new LoanProductListResponse(responseList);
+        // 3. Fetch all fees in a single query
+        Map<UUID, LoanProductFee> feesByProductId =
+                feeRepository.findAllByProductIdIn(productIds)
+                        .stream()
+                        .collect(Collectors.toMap(
+                                LoanProductFee::getProductId,
+                                Function.identity(),
+                                (existing, replacement) -> {
+                                    throw new IllegalStateException(
+                                            "Multiple fee records found for product: "
+                                                    + existing.getProductId()
+                                    );
+                                }
+                        ));
+
+        // 4. Convert entities into response DTOs
+        List<PublicLoanProductDetailResponse> responseList =
+                products.stream()
+                        .map(product -> toPublicDetailResponse(
+                                product,
+                                feesByProductId.get(product.getId())
+                        ))
+                        .toList();
+
+        // 5. Return response
+        return new LoanProductDetailListResponse(responseList);
     }
 
     @Transactional(readOnly = true)
