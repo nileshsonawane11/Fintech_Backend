@@ -93,7 +93,7 @@ spring:
             - id: customer-service
               uri: lb://CUSTOMER-SERVICE
               predicates:
-                - Path=/api/v1/customers/**,/ops/api/v1/kyc/**
+                - Path=/api/v1/customers/**,/ops/api/v1/kyc/**,/ops/api/v1/support/**
 
             # Ledger and Transaction Service (Account specific ledger endpoints routed first)
             - id: ledger-service
@@ -135,7 +135,7 @@ spring:
             - id: notification-service
               uri: lb://NOTIFICATION-SERVICE
               predicates:
-                - Path=/api/v1/notifications/**,/api/v1/support/**,/ops/api/v1/support/**
+                - Path=/api/v1/notifications/**,/api/v1/support/**
 
 eureka:
   client:

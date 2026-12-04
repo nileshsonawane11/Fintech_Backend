@@ -10,12 +10,18 @@ import java.util.UUID;
 
 public interface SupportTicketRepository extends JpaRepository<SupportTicket, UUID> {
 
-    @EntityGraph(attributePaths = {"messages"})
+    @EntityGraph(attributePaths = {"messages", "customerProfile"})
     List<SupportTicket> findAllByCustomerProfile_IdentitySubjectOrderByUpdatedAtDesc(String identitySubject);
 
-    @EntityGraph(attributePaths = {"messages"})
+    @EntityGraph(attributePaths = {"messages", "customerProfile"})
     Optional<SupportTicket> findByTicketNumberAndCustomerProfile_IdentitySubject(
             String ticketNumber,
             String identitySubject
     );
+
+    @EntityGraph(attributePaths = {"messages", "customerProfile"})
+    List<SupportTicket> findAllByOrderByUpdatedAtDesc();
+
+    @EntityGraph(attributePaths = {"messages", "customerProfile"})
+    Optional<SupportTicket> findByTicketNumber(String ticketNumber);
 }

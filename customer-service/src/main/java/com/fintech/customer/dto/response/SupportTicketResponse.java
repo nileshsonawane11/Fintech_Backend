@@ -6,6 +6,9 @@ import java.util.List;
 public record SupportTicketResponse(
         String id,
         String ticketNumber,
+        String customerId,
+        String customerName,
+        String customerEmail,
         String category,
         String priority,
         String status,

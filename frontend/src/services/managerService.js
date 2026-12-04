@@ -658,7 +658,7 @@ export const managerService = {
         loanAppsPending: queueSummary(loanApps, LOAN_PENDING_STATUSES),
         cardAppsPending: queueSummary(cardApps, CARD_PENDING_STATUSES),
         investmentAppsPending: queueSummary(pendingInvApps, pendingInvStatuses),
-        ticketsOpen: queueSummary(openTickets, ['OPEN', 'IN_PROGRESS', 'PENDING']),
+        ticketsOpen: queueSummary(openTickets, ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'PENDING']),
       },
     };
   },
@@ -1168,29 +1168,52 @@ export const managerService = {
   },
 
   // Support Tickets
-  async listAllTickets() {
-    const tickets = await safeList('/ops/api/v1/support/tickets');
+  async listAllTickets({ status, category, priority, q } = {}) {
+    const params = new URLSearchParams();
+    if (status && status !== 'ALL') params.set('status', status);
+    if (category && category !== 'ALL') params.set('category', category);
+    if (priority && priority !== 'ALL') params.set('priority', priority);
+    if (q && q.trim()) params.set('q', q.trim());
+    const qs = params.toString();
+    const tickets = await safeList(`/ops/api/v1/support/tickets${qs ? `?${qs}` : ''}`);
     return tickets.map((t) => ({
       ...t,
-      id: t.id || t.ticketId,
-      ticketId: t.ticketId || t.id,
-      customer: t.customer || { customerId: t.customerId, fullName: t.customerName || t.customerId || 'Customer' },
+      id: t.ticketNumber || t.id || t.ticketId,
+      ticketNumber: t.ticketNumber || t.id || t.ticketId,
+      ticketId: t.ticketId || t.ticketNumber || t.id,
+      customer: t.customer || {
+        customerId: t.customerId,
+        fullName: t.customerName || t.customerId || 'Customer',
+        email: t.customerEmail || null,
+      },
     }));
+  },
+
+  async getTicketSummary() {
+    return apiRequest('/ops/api/v1/support/tickets/summary', { isManager: true });
   },
 
   async replyTicket(ticketId, payload = {}) {
     return apiRequest(`/ops/api/v1/support/tickets/${encodeURIComponent(ticketId)}/reply`, {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify(payload)
+      body: JSON.stringify({
+        body: payload.body,
+        actor: payload.actor,
+        actorRole: payload.actorRole,
+        ...(payload.status ? { status: payload.status } : {}),
+      })
     });
   },
 
-  async setTicketStatus(ticketId, status) {
+  async setTicketStatus(ticketId, status, note = null) {
     return apiRequest(`/ops/api/v1/support/tickets/${encodeURIComponent(ticketId)}/status`, {
       method: 'PATCH',
       isManager: true,
-      body: JSON.stringify({ status })
+      body: JSON.stringify({
+        status,
+        ...(note ? { note } : {}),
+      })
     });
   },
 
