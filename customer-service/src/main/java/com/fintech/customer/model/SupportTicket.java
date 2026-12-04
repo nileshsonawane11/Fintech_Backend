@@ -145,6 +145,38 @@ public class SupportTicket {
         this.updatedAt = Instant.now();
     }
 
+    public void recordStaffReply(SupportTicketStatus nextStatus) {
+        if (nextStatus != null) {
+            updateStatus(nextStatus);
+        } else if (this.status == SupportTicketStatus.OPEN) {
+            this.status = SupportTicketStatus.IN_PROGRESS;
+            this.updatedAt = Instant.now();
+        } else {
+            this.updatedAt = Instant.now();
+        }
+    }
+
+    public void updateStatus(SupportTicketStatus newStatus) {
+        if (newStatus == null) return;
+        Instant now = Instant.now();
+        this.status = newStatus;
+        switch (newStatus) {
+            case RESOLVED -> {
+                if (this.resolvedAt == null) this.resolvedAt = now;
+                this.closedAt = null;
+            }
+            case CLOSED -> {
+                if (this.resolvedAt == null) this.resolvedAt = now;
+                if (this.closedAt == null) this.closedAt = now;
+            }
+            case OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER -> {
+                this.resolvedAt = null;
+                this.closedAt = null;
+            }
+        }
+        this.updatedAt = now;
+    }
+
     public void recordFeedback(short rating, String feedback) {
         this.satisfactionRating = rating;
         this.satisfactionFeedback = feedback;

@@ -1,6 +1,8 @@
 package com.fintech.customer.service;
 
 import com.fintech.customer.dto.request.CreateSupportTicketRequest;
+import com.fintech.customer.dto.request.OpsReplySupportTicketRequest;
+import com.fintech.customer.dto.request.OpsUpdateTicketStatusRequest;
 import com.fintech.customer.dto.request.ReopenSupportTicketRequest;
 import com.fintech.customer.dto.request.ReplySupportTicketRequest;
 import com.fintech.customer.dto.request.SupportFeedbackRequest;
@@ -255,6 +257,118 @@ public class SupportTicketService {
         return toResponse(ticketRepository.save(ticket));
     }
 
+    @Transactional(readOnly = true)
+    public List<SupportTicketResponse> listAllTickets(
+            String statusFilter,
+            String categoryFilter,
+            String priorityFilter,
+            String query
+    ) {
+        List<SupportTicket> all = ticketRepository.findAllByOrderByUpdatedAtDesc();
+
+        String normalizedStatus = statusFilter != null ? statusFilter.trim().toUpperCase(Locale.ROOT) : "";
+        String normalizedCategory = categoryFilter != null ? categoryFilter.trim().toUpperCase(Locale.ROOT) : "";
+        String normalizedPriority = priorityFilter != null ? priorityFilter.trim().toUpperCase(Locale.ROOT) : "";
+        String normalizedQuery = query != null ? query.trim().toLowerCase(Locale.ROOT) : "";
+
+        return all.stream()
+                .filter(t -> normalizedStatus.isEmpty() || "ALL".equals(normalizedStatus)
+                        || t.getStatus().name().equals(normalizedStatus))
+                .filter(t -> normalizedCategory.isEmpty() || "ALL".equals(normalizedCategory)
+                        || t.getCategory().equalsIgnoreCase(normalizedCategory))
+                .filter(t -> normalizedPriority.isEmpty() || "ALL".equals(normalizedPriority)
+                        || t.getPriority().name().equals(normalizedPriority))
+                .filter(t -> normalizedQuery.isEmpty() || matchesQuery(t, normalizedQuery))
+                .map(this::toResponse)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public SupportSummaryResponse getOpsSummary() {
+        List<SupportTicket> all = ticketRepository.findAllByOrderByUpdatedAtDesc();
+        long open = 0;
+        long inProgress = 0;
+        long waitingOnCustomer = 0;
+        long resolved = 0;
+        long closed = 0;
+
+        for (SupportTicket t : all) {
+            switch (t.getStatus()) {
+                case OPEN -> open++;
+                case IN_PROGRESS -> inProgress++;
+                case WAITING_ON_CUSTOMER -> waitingOnCustomer++;
+                case RESOLVED -> resolved++;
+                case CLOSED -> closed++;
+            }
+        }
+
+        return new SupportSummaryResponse(
+                all.size(), open, inProgress, waitingOnCustomer, resolved, closed
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public SupportTicketResponse getTicketByNumber(String ticketNumber) {
+        return toResponse(findTicketByNumber(ticketNumber));
+    }
+
+    @Transactional
+    public SupportTicketResponse replyAsStaff(
+            String staffSubject,
+            String ticketNumber,
+            OpsReplySupportTicketRequest request
+    ) {
+        SupportTicket ticket = findTicketByNumber(ticketNumber);
+        String senderName = request.actor() != null && !request.actor().isBlank()
+                ? request.actor().trim()
+                : "FinEdge Support";
+
+        ticket.addMessage(SupportTicketMessage.create(
+                "STAFF",
+                senderName,
+                staffSubject,
+                request.body().trim()
+        ));
+        ticket.recordStaffReply(request.status());
+
+        return toResponse(ticketRepository.save(ticket));
+    }
+
+    @Transactional
+    public SupportTicketResponse updateTicketStatus(
+            String staffSubject,
+            String ticketNumber,
+            OpsUpdateTicketStatusRequest request
+    ) {
+        SupportTicket ticket = findTicketByNumber(ticketNumber);
+        SupportTicketStatus previous = ticket.getStatus();
+        SupportTicketStatus next = request.status();
+
+        if (previous != next) {
+            ticket.updateStatus(next);
+            String note = request.note() != null && !request.note().isBlank()
+                    ? " Note: " + request.note().trim()
+                    : "";
+            ticket.addMessage(SupportTicketMessage.create(
+                    "SYSTEM",
+                    "FinEdge Support Desk",
+                    staffSubject,
+                    "Ticket status updated from " + previous.name() + " to " + next.name() + "." + note
+            ));
+        }
+
+        return toResponse(ticketRepository.save(ticket));
+    }
+
+    private SupportTicket findTicketByNumber(String ticketNumber) {
+        return ticketRepository.findByTicketNumber(ticketNumber)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        "SUPPORT_TICKET_NOT_FOUND",
+                        "Support ticket was not found."
+                ));
+    }
+
     private SupportTicket findOwnedTicket(String identitySubject, String ticketNumber) {
         return ticketRepository
                 .findByTicketNumberAndCustomerProfile_IdentitySubject(ticketNumber, identitySubject)
@@ -277,14 +391,20 @@ public class SupportTicketService {
     }
 
     private boolean matchesQuery(SupportTicket ticket, String q) {
+        CustomerProfile profile = ticket.getCustomerProfile();
         return ticket.getTicketNumber().toLowerCase(Locale.ROOT).contains(q)
                 || ticket.getSubject().toLowerCase(Locale.ROOT).contains(q)
                 || ticket.getDescription().toLowerCase(Locale.ROOT).contains(q)
                 || (ticket.getRelatedTransactionRef() != null
-                    && ticket.getRelatedTransactionRef().toLowerCase(Locale.ROOT).contains(q));
+                    && ticket.getRelatedTransactionRef().toLowerCase(Locale.ROOT).contains(q))
+                || (profile != null && profile.getCustomerId() != null
+                    && profile.getCustomerId().toLowerCase(Locale.ROOT).contains(q))
+                || (profile != null && profile.getFullName() != null
+                    && profile.getFullName().toLowerCase(Locale.ROOT).contains(q));
     }
 
     private SupportTicketResponse toResponse(SupportTicket ticket) {
+        CustomerProfile profile = ticket.getCustomerProfile();
         List<SupportTicketMessageResponse> messageResponses = ticket.getMessages().stream()
                 .map(m -> new SupportTicketMessageResponse(
                         m.getId(),
@@ -298,6 +418,9 @@ public class SupportTicketService {
         return new SupportTicketResponse(
                 ticket.getTicketNumber(),
                 ticket.getTicketNumber(),
+                profile != null ? profile.getCustomerId() : null,
+                profile != null ? profile.getFullName() : null,
+                profile != null ? profile.getEmailMasked() : null,
                 ticket.getCategory(),
                 ticket.getPriority().name(),
                 ticket.getStatus().name(),
