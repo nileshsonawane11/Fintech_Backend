@@ -22,6 +22,9 @@ public class BlockCardResponse {
     @Schema(description = "Recorded blocking reason", example = "LOST")
     private String reason;
 
+    @Schema(description = "Block type (TEMPORARY or PERMANENT)", example = "TEMPORARY")
+    private String blockType;
+
     public String getId() { return id; }
     public void setId(String id) {
         this.id = id;
@@ -42,4 +45,7 @@ public class BlockCardResponse {
 
     public String getReason() { return reason; }
     public void setReason(String reason) { this.reason = reason; }
+
+    public String getBlockType() { return blockType; }
+    public void setBlockType(String blockType) { this.blockType = blockType; }
 }

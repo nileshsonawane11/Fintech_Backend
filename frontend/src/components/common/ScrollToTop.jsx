@@ -12,6 +12,10 @@ export const ScrollToTop = () => {
   const navType = useNavigationType();
 
   useEffect(() => {
+    if (typeof document !== 'undefined' && !document.querySelector('[role="dialog"]')) {
+      document.body.style.overflow = '';
+      delete document.body.dataset.scrollLockCount;
+    }
     if (hash) {
       const targetId = hash.replace('#', '');
       const scrollToTarget = () => {

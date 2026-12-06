@@ -1,6 +1,7 @@
 package com.fintech.customer.controller;
 
 import com.fintech.customer.dto.request.ApproveKycRequest;
+import com.fintech.customer.dto.response.DocumentResponse;
 import com.fintech.customer.dto.response.KycApplicationDetailsResponse;
 import com.fintech.customer.dto.response.KycApprovalResponse;
 import com.fintech.customer.dto.response.OpsKycApplicationResponse;
@@ -12,6 +13,7 @@ import com.fintech.customer.model.kyc.state.KycStatus;
 import com.fintech.customer.model.kyc.state.RiskCategory;
 import com.fintech.customer.repository.CustomerProfileRepository;
 import com.fintech.customer.repository.KycCaseRepository;
+import com.fintech.customer.service.KycDocumentService;
 import com.fintech.customer.service.KycOperationsService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -22,11 +24,19 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 
 import java.security.Principal;
 import java.time.Instant;
@@ -43,16 +53,19 @@ public class OpsKycController {
     private final KycCaseRepository kycCaseRepository;
     private final CustomerProfileRepository customerProfileRepository;
     private final KycOperationsService kycOperationsService;
+    private final KycDocumentService kycDocumentService;
 
     @Autowired(required = false)
     private ApplicationEventPublisher applicationEventPublisher;
 
     public OpsKycController(KycCaseRepository kycCaseRepository,
                             CustomerProfileRepository customerProfileRepository,
-                            KycOperationsService kycOperationsService) {
+                            KycOperationsService kycOperationsService,
+                            KycDocumentService kycDocumentService) {
         this.kycCaseRepository = kycCaseRepository;
         this.customerProfileRepository = customerProfileRepository;
         this.kycOperationsService = kycOperationsService;
+        this.kycDocumentService = kycDocumentService;
     }
 
     @GetMapping("/applications")
@@ -232,5 +245,44 @@ public class OpsKycController {
         );
 
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/documents/{documentReferenceId}/content")
+    @Transactional(readOnly = true)
+    @Operation(summary = "View KYC Document Content", description = "Stream raw file bytes of a customer KYC document for officer inspection")
+    public ResponseEntity<Resource> viewDocumentContent(
+            @Parameter(description = "Document reference UUID") @PathVariable("documentReferenceId") String documentReferenceId) {
+
+        Path path = kycDocumentService.getDocumentPathForOps(documentReferenceId);
+        DocumentResponse document = kycDocumentService.getDocumentForOps(documentReferenceId);
+        Resource resource = new FileSystemResource(path);
+
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(document.contentType()))
+                .header(
+                        HttpHeaders.CONTENT_DISPOSITION,
+                        ContentDisposition.inline()
+                                .filename(document.fileName(), StandardCharsets.UTF_8)
+                                .build()
+                                .toString()
+                )
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(resource);
+    }
+
+    @PostMapping("/documents/{documentReferenceId}/verify")
+    @Transactional
+    @Operation(summary = "Verify KYC Document", description = "Manually mark a customer KYC document as validated")
+    public ResponseEntity<DocumentResponse> verifyDocument(
+            @Parameter(description = "Document reference UUID") @PathVariable("documentReferenceId") String documentReferenceId) {
+        return ResponseEntity.ok(kycDocumentService.verifyDocumentForOps(documentReferenceId));
+    }
+
+    @PostMapping("/documents/{documentReferenceId}/reject")
+    @Transactional
+    @Operation(summary = "Reject KYC Document", description = "Manually mark a customer KYC document as rejected")
+    public ResponseEntity<DocumentResponse> rejectDocument(
+            @Parameter(description = "Document reference UUID") @PathVariable("documentReferenceId") String documentReferenceId) {
+        return ResponseEntity.ok(kycDocumentService.rejectDocumentForOps(documentReferenceId));
     }
 }

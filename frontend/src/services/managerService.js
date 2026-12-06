@@ -1,5 +1,5 @@
 // Bank Manager & Staff Operations Service
-import { apiRequest, FACTORY_SITE_CONTENT, FACTORY_SETTINGS, getContent, getSettings, maskPan } from './api.js';
+import { apiRequest, BASE_URL, FACTORY_SITE_CONTENT, FACTORY_SETTINGS, getContent, getManagerToken, getSettings, maskPan } from './api.js';
 
 export const PERMISSION_CATALOGUE = [
   { code: 'customers.read', label: 'View customer directory', module: 'Customers' },
@@ -166,6 +166,17 @@ function normalizeKycRow(raw) {
       dob: cust.dob || raw.dob || null,
       address: normalizeAddress(cust.address || raw.address),
     },
+    documents: Array.isArray(raw.documents)
+      ? raw.documents.map((d) => ({
+          ...d,
+          name: d.fileName || d.name || '—',
+          fileName: d.fileName || d.name || '—',
+          type: d.documentType || d.type || '',
+          documentType: d.documentType || d.type || '',
+          state: d.status || d.state || 'PENDING',
+          status: d.status || d.state || 'PENDING',
+        }))
+      : [],
   };
 }
 
@@ -647,7 +658,7 @@ export const managerService = {
         loanAppsPending: queueSummary(loanApps, LOAN_PENDING_STATUSES),
         cardAppsPending: queueSummary(cardApps, CARD_PENDING_STATUSES),
         investmentAppsPending: queueSummary(pendingInvApps, pendingInvStatuses),
-        ticketsOpen: queueSummary(openTickets, ['OPEN', 'IN_PROGRESS', 'PENDING']),
+        ticketsOpen: queueSummary(openTickets, ['OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'PENDING']),
       },
     };
   },
@@ -960,6 +971,41 @@ export const managerService = {
     });
   },
 
+  async fetchKycDocumentPreview(documentReferenceId) {
+    const token = getManagerToken();
+    const url = `${BASE_URL}/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/content`;
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData?.detail || errData?.message || 'Failed to load KYC document preview');
+    }
+    const blob = await response.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: blob.type || '',
+      isObjectUrl: true,
+    };
+  },
+
+  async verifyKycDocument(documentReferenceId) {
+    return apiRequest(`/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/verify`, {
+      method: 'POST',
+      isManager: true,
+    });
+  },
+
+  async rejectKycDocument(documentReferenceId) {
+    return apiRequest(`/ops/api/v1/kyc/documents/${encodeURIComponent(documentReferenceId)}/reject`, {
+      method: 'POST',
+      isManager: true,
+    });
+  },
+
   // Account Applications Review
   async getAccountApplications() {
     const [apps, dir, products] = await Promise.all([
@@ -1122,29 +1168,52 @@ export const managerService = {
   },
 
   // Support Tickets
-  async listAllTickets() {
-    const tickets = await safeList('/ops/api/v1/support/tickets');
+  async listAllTickets({ status, category, priority, q } = {}) {
+    const params = new URLSearchParams();
+    if (status && status !== 'ALL') params.set('status', status);
+    if (category && category !== 'ALL') params.set('category', category);
+    if (priority && priority !== 'ALL') params.set('priority', priority);
+    if (q && q.trim()) params.set('q', q.trim());
+    const qs = params.toString();
+    const tickets = await safeList(`/ops/api/v1/support/tickets${qs ? `?${qs}` : ''}`);
     return tickets.map((t) => ({
       ...t,
-      id: t.id || t.ticketId,
-      ticketId: t.ticketId || t.id,
-      customer: t.customer || { customerId: t.customerId, fullName: t.customerName || t.customerId || 'Customer' },
+      id: t.ticketNumber || t.id || t.ticketId,
+      ticketNumber: t.ticketNumber || t.id || t.ticketId,
+      ticketId: t.ticketId || t.ticketNumber || t.id,
+      customer: t.customer || {
+        customerId: t.customerId,
+        fullName: t.customerName || t.customerId || 'Customer',
+        email: t.customerEmail || null,
+      },
     }));
+  },
+
+  async getTicketSummary() {
+    return apiRequest('/ops/api/v1/support/tickets/summary', { isManager: true });
   },
 
   async replyTicket(ticketId, payload = {}) {
     return apiRequest(`/ops/api/v1/support/tickets/${encodeURIComponent(ticketId)}/reply`, {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify(payload)
+      body: JSON.stringify({
+        body: payload.body,
+        actor: payload.actor,
+        actorRole: payload.actorRole,
+        ...(payload.status ? { status: payload.status } : {}),
+      })
     });
   },
 
-  async setTicketStatus(ticketId, status) {
+  async setTicketStatus(ticketId, status, note = null) {
     return apiRequest(`/ops/api/v1/support/tickets/${encodeURIComponent(ticketId)}/status`, {
       method: 'PATCH',
       isManager: true,
-      body: JSON.stringify({ status })
+      body: JSON.stringify({
+        status,
+        ...(note ? { note } : {}),
+      })
     });
   },
 

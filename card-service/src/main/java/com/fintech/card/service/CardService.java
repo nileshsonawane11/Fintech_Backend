@@ -68,7 +68,12 @@ public class CardService {
         }
 
         LocalDateTime blockedAt = LocalDateTime.now(ZoneOffset.UTC);
+        String resolvedBlockType = "TEMPORARY".equalsIgnoreCase(request.getBlockType())
+                || "TEMPORARY_FREEZE".equalsIgnoreCase(request.getReason())
+                ? "TEMPORARY"
+                : "PERMANENT";
         card.setStatus("BLOCKED");
+        card.setBlockType(resolvedBlockType);
         card.setBlockedAt(blockedAt);
         card.setBlockReason(request.getReason());
         card.setBlockRemarks(request.getRemarks());
@@ -78,10 +83,12 @@ public class CardService {
                 resolveRecipient(card, identitySubject),
                 "CARD_BLOCKED",
                 card.getCardId(),
-                "Card Blocked",
-                "Your card (" + card.getMaskedCardNumber() + ") has been blocked.",
+                "TEMPORARY".equals(resolvedBlockType) ? "Card Temporarily Blocked" : "Card Blocked",
+                "Your card (" + card.getMaskedCardNumber() + ") has been "
+                        + ("TEMPORARY".equals(resolvedBlockType) ? "temporarily blocked." : "blocked."),
                 "CRITICAL",
                 java.util.Map.of("cardId", card.getCardId(), "maskedCardNumber", card.getMaskedCardNumber(),
+                        "blockType", resolvedBlockType,
                         "reason", request.getReason() != null ? request.getReason() : "")
         );
 
@@ -89,9 +96,52 @@ public class CardService {
         response.setId(card.getCardId());
         response.setCardId(card.getCardId());
         response.setStatus("BLOCKED");
+        response.setBlockType(resolvedBlockType);
         response.setBlockedAt(blockedAt.atOffset(ZoneOffset.UTC));
         response.setReason(request.getReason());
         return response;
+    }
+
+    @Transactional
+    public CardResponse unblockCard(String identitySubject, String cardId) {
+        Card card = findCardOrThrow(cardId);
+
+        if (!isCardOwnedBy(card, identitySubject)) {
+            throw new ApiException("CARD_NOT_FOUND", "Card not found: " + cardId, HttpStatus.NOT_FOUND);
+        }
+
+        if (!"BLOCKED".equals(card.getStatus())) {
+            throw new ApiException("CARD_NOT_BLOCKED", "Card is not blocked", HttpStatus.CONFLICT);
+        }
+
+        String effectiveBlockType = card.getBlockType();
+        if (effectiveBlockType == null && "TEMPORARY_FREEZE".equalsIgnoreCase(card.getBlockReason())) {
+            effectiveBlockType = "TEMPORARY";
+        }
+        if (!"TEMPORARY".equalsIgnoreCase(effectiveBlockType)) {
+            throw new ApiException("PERMANENT_BLOCK_CANNOT_BE_UNBLOCKED",
+                    "Permanently blocked cards cannot be unblocked. Please request a replacement card.",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        card.setStatus("ACTIVE");
+        card.setBlockType(null);
+        card.setBlockedAt(null);
+        card.setBlockReason(null);
+        card.setBlockRemarks(null);
+        cardRepository.save(card);
+
+        enqueueCardNotification(
+                resolveRecipient(card, identitySubject),
+                "CARD_UNBLOCKED",
+                card.getCardId(),
+                "Card Unblocked",
+                "Your card (" + card.getMaskedCardNumber() + ") has been unblocked and is active again.",
+                "NORMAL",
+                java.util.Map.of("cardId", card.getCardId(), "maskedCardNumber", card.getMaskedCardNumber())
+        );
+
+        return toCardResponse(card);
     }
 
     @Transactional
@@ -279,6 +329,12 @@ public class CardService {
         dto.setCardNumber(card.getMaskedCardNumber());
         dto.setNumber(card.getMaskedCardNumber());
         dto.setStatus(card.getStatus());
+        String effectiveBlockType = card.getBlockType();
+        if (effectiveBlockType == null && "BLOCKED".equals(card.getStatus())
+                && "TEMPORARY_FREEZE".equalsIgnoreCase(card.getBlockReason())) {
+            effectiveBlockType = "TEMPORARY";
+        }
+        dto.setBlockType(effectiveBlockType);
         dto.setLinkedAccountId(card.getLinkedAccountId());
         dto.setExpiryMonth(card.getExpiryMonth());
         dto.setExpiryYear(card.getExpiryYear());

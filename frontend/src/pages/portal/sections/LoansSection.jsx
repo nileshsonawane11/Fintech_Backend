@@ -28,9 +28,10 @@ import {
   StatusChip,
   Stepper,
   Table,
+  Textarea,
   useToast,
 } from '../../../components/ui.jsx';
-import { formatDate, formatINR, formatINRWhole, maskAccount } from '../../../lib/format.js';
+import { formatDate, formatDateTime, formatINR, formatINRWhole, maskAccount, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { LOANS, getLoanBySlug } from '../../../data/products.js';
 import { calculateEMI } from '../../../lib/finance.js';
 import { loanService } from '../../../services/loanService.js';
@@ -60,9 +61,24 @@ function accountLabel(account) {
   return `${type} · ${maskAccount(account.accountNumber)} · ${formatINR(account.balance)}`;
 }
 
+function canAcceptLoanOffer(app) {
+  const s = String(app?.status || '').toUpperCase();
+  return ['APPROVED', 'SANCTIONED', 'OFFER_GENERATED', 'OFFER_EXTENDED'].includes(s);
+}
+
+function canCancelLoanApp(app) {
+  const s = String(app?.status || '').toUpperCase();
+  return ['SUBMITTED', 'PENDING', 'UNDER_REVIEW', 'ON_HOLD', 'NEEDS_INFO', 'INFO_REQUIRED'].includes(s);
+}
+
+function needsInfoLoanApp(app) {
+  const s = String(app?.status || '').toUpperCase();
+  return s === 'NEEDS_INFO' || s === 'INFO_REQUIRED';
+}
+
 export default function LoansPage() {
   const { user } = useAuth();
-  useDbTick();
+  const dbTick = useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
 
@@ -71,12 +87,33 @@ export default function LoansPage() {
   const [accounts, setAccounts] = useState([]);
   const [applications, setApplications] = useState([]);
   const [loans, setLoans] = useState([]);
+  const [refresh, setRefresh] = useState(0);
   const [repayTarget, setRepayTarget] = useState(null);
+  const [repayInstallmentId, setRepayInstallmentId] = useState('');
   const [repaySource, setRepaySource] = useState('INTERNAL_ACCOUNT');
   const [repayAccountId, setRepayAccountId] = useState('');
   const [repayAmount, setRepayAmount] = useState('');
   const [repayBusy, setRepayBusy] = useState(false);
   const [repayError, setRepayError] = useState('');
+
+  // Accept Sanctioned Offer modal state
+  const [offerModalApp, setOfferModalApp] = useState(null);
+  const [offerDetails, setOfferDetails] = useState(null);
+  const [offerLoading, setOfferLoading] = useState(false);
+  const [offerDisbursementAcc, setOfferDisbursementAcc] = useState('');
+  const [offerAcceptedTerms, setOfferAcceptedTerms] = useState(false);
+  const [offerBusy, setOfferBusy] = useState(false);
+  const [offerError, setOfferError] = useState('');
+
+  // Additional Info & Cancel state
+  const [infoModalApp, setInfoModalApp] = useState(null);
+  const [infoText, setInfoText] = useState('');
+  const [infoBusy, setInfoBusy] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
+
+  // Schedule cache by loanAccountId
+  const [schedulesByLoan, setSchedulesByLoan] = useState({});
+  const [scheduleLoadingId, setScheduleLoadingId] = useState(null);
   const dataKeyRef = useRef('');
 
   // Form default product is Home Loan (catalogue lead)
@@ -119,6 +156,8 @@ export default function LoansPage() {
     [productSlug],
   );
 
+  const loadData = () => setRefresh((r) => r + 1);
+
   useEffect(() => {
     let live = true;
     if (!customerId) {
@@ -142,14 +181,14 @@ export default function LoansPage() {
           setApplications(apps);
           setLoans(myLoans);
           setAccountId((prev) => {
-            if (prev && accs.some((a) => a.accountId === prev)) return prev;
+            if (prev && accs.some((a) => (a.accountId || a.id) === prev)) return prev;
             const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
-            return active ? active.id : '';
+            return active ? (active.accountId || active.id) : '';
           });
         }
         setLoadError('');
       } catch (err) {
-        if (live) setLoadError(err?.message || 'We could not load your loans. Please try again.');
+        if (live) setLoadError(err?.detail || err?.message || 'We could not load your loans. Please try again.');
       } finally {
         if (live) setLoading(false);
       }
@@ -157,9 +196,126 @@ export default function LoansPage() {
     return () => {
       live = false;
     };
-  });
+  }, [customerId, refresh, dbTick]);
 
-  console.log(applications)
+  async function openAcceptOfferModal(app) {
+    const appId = app.loanApplicationId || app.id;
+    setOfferModalApp(app);
+    setOfferDetails(null);
+    setOfferError('');
+    setOfferAcceptedTerms(false);
+    setOfferDisbursementAcc(app.disbursementAccountId || accounts[0]?.accountId || accounts[0]?.id || '');
+    setOfferLoading(true);
+    try {
+      const details = await loanService.getSanctionedOffer(appId);
+      setOfferDetails(details);
+      if (details?.disbursementAccountId) {
+        setOfferDisbursementAcc(details.disbursementAccountId);
+      }
+    } catch (err) {
+      if (app.offerId || app.appliedOffer?.offerId) {
+        setOfferDetails({
+          offerId: app.offerId || app.appliedOffer?.offerId,
+          loanApplicationId: appId,
+          sanctionedAmount: app.appliedOffer?.approvedAmount ?? app.requestedAmount,
+          interestRate: app.appliedOffer?.interestRate ?? app.effectiveInterestRate ?? app.baseInterestRate,
+          tenureMonths: app.appliedOffer?.tenureMonths ?? app.tenureMonths,
+          estimatedEmi: app.appliedOffer?.emi ?? app.indicativeEmi,
+          status: app.status,
+          disbursementAccountId: app.disbursementAccountId,
+        });
+      } else {
+        setOfferError(err?.detail || err?.message || 'Could not load sanctioned offer details.');
+      }
+    } finally {
+      setOfferLoading(false);
+    }
+  }
+
+  async function handleAcceptOffer() {
+    const offerId = offerDetails?.offerId || offerModalApp?.offerId || offerModalApp?.appliedOffer?.offerId;
+    if (!offerId) {
+      setOfferError('Sanctioned offer ID is missing.');
+      return;
+    }
+    if (!offerAcceptedTerms) {
+      setOfferError('Please accept the sanctioned loan terms & conditions to proceed.');
+      return;
+    }
+    setOfferBusy(true);
+    setOfferError('');
+    try {
+      await loanService.acceptOffer(offerId, {
+        acceptedTermsVersion: 'v2026-10-01',
+        disbursementAccountId: offerDisbursementAcc || undefined,
+      });
+      toast({
+        title: 'Loan offer accepted',
+        body: `Offer ${offerId} accepted. Your loan is being disbursed to your selected account.`,
+      });
+      setOfferModalApp(null);
+      setOfferDetails(null);
+      dataKeyRef.current = '';
+      loadData();
+    } catch (err) {
+      setOfferError(err?.detail || err?.message || 'Could not accept the loan offer. Please try again.');
+    } finally {
+      setOfferBusy(false);
+    }
+  }
+
+  async function handleCancelLoanApplication(app) {
+    const appId = app.loanApplicationId || app.id;
+    setCancellingId(appId);
+    try {
+      await loanService.cancelApplication(appId, 'Cancelled by customer from portal');
+      toast({ title: 'Application cancelled', body: `Loan application ${appId} has been cancelled.` });
+      dataKeyRef.current = '';
+      loadData();
+    } catch (err) {
+      toast({ variant: 'error', title: 'Cancellation failed', body: err?.detail || err?.message || 'Could not cancel application.' });
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  async function handleSubmitAdditionalInfo(e) {
+    e.preventDefault();
+    if (!infoModalApp || !infoText.trim()) return;
+    const appId = infoModalApp.loanApplicationId || infoModalApp.id;
+    setInfoBusy(true);
+    try {
+      await loanService.submitAdditionalInfo(appId, { remarks: infoText.trim(), info: infoText.trim() });
+      toast({ title: 'Information submitted', body: `Additional details sent for ${appId}.` });
+      setInfoModalApp(null);
+      setInfoText('');
+      dataKeyRef.current = '';
+      loadData();
+    } catch (err) {
+      toast({ variant: 'error', title: 'Submission failed', body: err?.detail || err?.message || 'Could not submit information.' });
+    } finally {
+      setInfoBusy(false);
+    }
+  }
+
+  async function toggleLoanSchedule(loanId) {
+    if (expandedLoanId === loanId) {
+      setExpandedLoanId(null);
+      return;
+    }
+    setExpandedLoanId(loanId);
+    if (schedulesByLoan[loanId]) return;
+    setScheduleLoadingId(loanId);
+    try {
+      const res = await loanService.getRepaymentSchedule(loanId);
+      const rows = Array.isArray(res) ? res : res?.installments || res?.schedule || res?.data || [];
+      setSchedulesByLoan((prev) => ({ ...prev, [loanId]: rows }));
+    } catch {
+      setSchedulesByLoan((prev) => ({ ...prev, [loanId]: [] }));
+    } finally {
+      setScheduleLoadingId(null);
+    }
+  }
 
   // When the product changes, keep the tenure inside its allowed range.
   useEffect(() => {
@@ -261,12 +417,20 @@ export default function LoansPage() {
         employerName: employerName.trim(),
         accountId,
       });
-      setSuccessApp(app);
-      setApplications((prev) => [app, ...prev.filter((a) => a.id !== app.id)]);
+      const appId = app.loanApplicationId || app.id;
+      setSuccessApp({
+        ...app,
+        id: appId,
+        productName: product.name,
+        amount: app.requestedAmount ?? Number(amount),
+        tenureMonths: app.tenureMonths ?? Number(tenure),
+        emi: app.indicativeEmi,
+      });
+      setApplications((prev) => [app, ...prev.filter((a) => (a.loanApplicationId || a.id) !== appId)]);
       toast({
         tone: 'success',
         title: 'Loan application submitted',
-        body: `Reference ${app.id}. You can track it below while our team reviews it.`,
+        body: `Reference ${appId}. You can track it below while our team reviews it.`,
       });
     } catch (err) {
       setFormError(err?.detail || err?.message || 'Loan request could not be processed. Please try again.');
@@ -589,21 +753,27 @@ export default function LoansPage() {
         ) : (
           <div className="space-y-4">
             {applications.map((app) => {
+              const appId = app.loanApplicationId || app.id;
               const appProduct = getLoanBySlug(app.productSlug);
-              const productName = app.productName || appProduct?.name || 'Loan';
-              const rate = app.baseInterestRate ?? appProduct?.rateMin;
-              const isGold = app.productSlug === 'gold-loan';
+              const productName = app.productName || appProduct?.name || (app.productCode ? titleizeSlug(app.productCode) : 'Loan');
+              const rate = app.effectiveInterestRate ?? app.baseInterestRate ?? appProduct?.rateMin;
+              const isGold = app.productSlug === 'gold-loan' || app.productCode === 'GOLD_LOAN';
               const steps = (app.history || []).map((s) => ({
-                ...s,
+                label: statusLabel(s.newStatus || s.label),
+                state: s.state || 'done',
                 date: s.changedAt ? formatDate(s.changedAt) : '—',
               }));
+              const isOfferReady = canAcceptLoanOffer(app);
+              const isNeedsInfo = needsInfoLoanApp(app);
+              const isCancellable = canCancelLoanApp(app);
+
               return (
-                <Card key={app.loanApplicationId} className="p-5 sm:p-6">
+                <Card key={appId} className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <p className="text-base font-semibold text-midnight-950">{productName}</p>
                       <p className="mt-0.5 text-[13px] text-ink-500">
-                        Reference {app.loanApplicationId} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
+                        Reference {appId} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
                       </p>
                     </div>
                     <StatusChip status={app.status} />
@@ -612,7 +782,7 @@ export default function LoansPage() {
                   <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
                     <div>
                       <dt className="text-xs text-ink-500">Amount</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.requestedAmount)}</dd>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.appliedOffer?.approvedAmount ?? app.requestedAmount)}</dd>
                     </div>
                     <div>
                       <dt className="text-xs text-ink-500">Tenure</dt>
@@ -623,7 +793,7 @@ export default function LoansPage() {
                     <div>
                       <dt className="text-xs text-ink-500">{isGold ? 'Repayment' : 'Indicative EMI'}</dt>
                       <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {isGold ? 'Bullet repayment at maturity' : (app.indicativeEmi ? formatINR(app.indicativeEmi) : '—')}
+                        {isGold ? 'Bullet repayment at maturity' : ((app.appliedOffer?.emi ?? app.indicativeEmi) ? formatINR(app.appliedOffer?.emi ?? app.indicativeEmi) : '—')}
                       </dd>
                     </div>
                     <div>
@@ -639,6 +809,38 @@ export default function LoansPage() {
                       <Briefcase className="mt-0.5 h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
                       <span>{app.purpose}</span>
                     </p>
+                  )}
+
+                  {(isOfferReady || isNeedsInfo || isCancellable) && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-ink-100 pt-4">
+                      {isOfferReady && (
+                        <Button type="button" size="sm" onClick={() => openAcceptOfferModal(app)}>
+                          <CheckCircle2 className="h-4 w-4 mr-1" aria-hidden />
+                          View &amp; Accept Loan Offer
+                        </Button>
+                      )}
+                      {isNeedsInfo && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => { setInfoModalApp(app); setInfoText(''); }}
+                        >
+                          Submit Additional Info
+                        </Button>
+                      )}
+                      {isCancellable && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleCancelLoanApplication(app)}
+                          loading={cancellingId === appId}
+                        >
+                          Cancel Application
+                        </Button>
+                      )}
+                    </div>
                   )}
 
                   {steps.length > 0 && (
@@ -667,16 +869,32 @@ export default function LoansPage() {
         ) : (
           <div className="space-y-4">
             {loans.map((loan) => {
-              const expanded = expandedLoanId === loan.loanAccountId;
-              const scheduleRows = (loan.schedule || []).map((row) => ({
-                ...row,
-                dueDateLabel: formatDate(row.dueDate),
-              }));
+              const loanId = loan.loanAccountId || loan.id;
+              const expanded = expandedLoanId === loanId;
+              const rawSchedule = schedulesByLoan[loanId] || loan.schedule || [];
+              const scheduleRows = rawSchedule.map((row, idx) => {
+                const emiVal = Number(row.emiAmount ?? row.emi ?? row.totalAmount ?? 0);
+                const paidVal = Number(row.paidAmount ?? 0);
+                const penaltyVal = Number(row.penaltyAmount ?? row.chargesAmount ?? row.penalty ?? row.lateFee ?? 0);
+                const remainingVal = row.remainingAmount != null
+                  ? Number(row.remainingAmount)
+                  : Math.max(0, emiVal + penaltyVal - paidVal);
+                return {
+                  installmentId: row.installmentId,
+                  month: row.installmentNumber ?? row.month ?? idx + 1,
+                  dueDateLabel: formatDate(row.dueDate),
+                  emi: emiVal,
+                  paid: row.paidAmount != null ? paidVal : null,
+                  remaining: remainingVal,
+                  penalty: penaltyVal,
+                  status: row.status || 'PENDING',
+                };
+              });
               return (
-                <Card key={loan.loanAccountId} className="p-5 sm:p-6">
+                <Card key={loanId} className="p-5 sm:p-6">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <p className="text-base font-semibold text-midnight-950">{loan.productCode || 'Loan'}</p>
+                      <p className="text-base font-semibold text-midnight-950">{titleizeSlug(loan.productCode) || 'Loan'}</p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-ink-500">
                         <span className="inline-flex items-center gap-1">
                           <BadgeCheck className="h-4 w-4 text-midnight-700" aria-hidden />
@@ -721,7 +939,8 @@ export default function LoansPage() {
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => setExpandedLoanId(expanded ? null : loan.id)}
+                      onClick={() => toggleLoanSchedule(loanId)}
+                      loading={scheduleLoadingId === loanId}
                       aria-expanded={expanded}
                     >
                       {expanded ? (
@@ -737,9 +956,10 @@ export default function LoansPage() {
                         size="sm"
                         onClick={() => {
                           setRepayError('');
+                          setRepayInstallmentId('');
                           setRepaySource('INTERNAL_ACCOUNT');
-                          setRepayAccountId(accounts[0]?.id || '');
-                          setRepayAmount(String(loan.emi || 1000));
+                          setRepayAccountId(accounts[0]?.accountId || accounts[0]?.id || '');
+                          setRepayAmount(String(loan.emiAmount || loan.emi || 1000));
                           setRepayTarget(loan);
                         }}
                       >
@@ -761,9 +981,53 @@ export default function LoansPage() {
                               { key: 'month', label: 'Month' },
                               { key: 'dueDate', label: 'Due date', render: (r) => r.dueDateLabel },
                               { key: 'emi', label: 'EMI', align: 'right', render: (r) => <span className="tnum">{formatINR(r.emi)}</span> },
-                              { key: 'principal', label: 'Principal', align: 'right', render: (r) => <span className="tnum">{formatINR(r.principal)}</span> },
-                              { key: 'interest', label: 'Interest', align: 'right', render: (r) => <span className="tnum">{formatINR(r.interest)}</span> },
-                              { key: 'balance', label: 'Balance', align: 'right', render: (r) => <span className="tnum">{formatINR(r.balance)}</span> },
+                              { key: 'paid', label: 'Paid', align: 'right', render: (r) => <span className="tnum">{r.paid != null ? formatINR(r.paid) : '—'}</span> },
+                              {
+                                key: 'remaining',
+                                label: 'Pending',
+                                align: 'right',
+                                render: (r) => {
+                                  if (String(r.status).toUpperCase() === 'PAID' || r.remaining <= 0) {
+                                    return <span className="text-ink-400">—</span>;
+                                  }
+                                  const isPartial = String(r.status).toUpperCase() === 'PARTIALLY_PAID';
+                                  return (
+                                    <span className={`tnum font-semibold ${isPartial ? 'text-warning-700' : 'text-ink-800'}`}>
+                                      {formatINR(r.remaining)}
+                                    </span>
+                                  );
+                                },
+                              },
+                              {
+                                key: 'penalty',
+                                label: 'Penalty',
+                                align: 'right',
+                                render: (r) => Number(r.penalty) > 0
+                                  ? <span className="tnum font-semibold text-danger-600">{formatINR(r.penalty)}</span>
+                                  : <span className="text-ink-400">—</span>,
+                              },
+                              { key: 'status', label: 'Settlement Status', render: (r) => <StatusChip status={r.status} /> },
+                              {
+                                key: 'pay',
+                                label: '',
+                                render: (r) => (String(r.status).toUpperCase() !== 'PAID' && r.remaining > 0 && String(loan.status || 'ACTIVE').toUpperCase() === 'ACTIVE') ? (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    variant="secondary"
+                                    onClick={() => {
+                                      setRepayError('');
+                                      setRepayInstallmentId(r.installmentId || '');
+                                      setRepaySource('INTERNAL_ACCOUNT');
+                                      setRepayAccountId(accounts[0]?.accountId || accounts[0]?.id || '');
+                                      setRepayAmount(String(r.remaining));
+                                      setRepayTarget(loan);
+                                    }}
+                                  >
+                                    Pay
+                                  </Button>
+                                ) : null,
+                              },
                             ]}
                             rows={scheduleRows}
                             rowKey={(r) => r.month}
@@ -806,8 +1070,9 @@ export default function LoansPage() {
                       amount: amt,
                       paymentMethod: 'INTERNAL_ACCOUNT',
                       repaymentAccountId: repayAccountId || undefined,
+                      installmentId: repayInstallmentId || undefined,
                     });
-                    toast({ variant: 'success', title: 'Repayment processed', description: 'Internal account repayment completed.' });
+                    toast({ variant: 'success', title: 'Repayment processed', description: 'Your selected bank account has been debited and the EMI schedule updated.' });
                   } else {
                     const verified = await executeRazorpayCheckoutFlow({
                       purpose: 'LOAN_REPAYMENT',
@@ -817,12 +1082,34 @@ export default function LoansPage() {
                       description: `Loan EMI Repayment (${loanId})`,
                       prefill: { name: user?.fullName || '', email: user?.email || '' },
                     });
-                    toast({ variant: 'success', title: 'Payment verified', description: `Razorpay payment ${verified.paymentId} verified.` });
+                    await loanService.confirmRazorpayRepayment(loanId, {
+                      paymentId: verified.paymentId,
+                      razorpayPaymentId: verified.razorpayPaymentId,
+                      amount: amt,
+                      currency: 'INR',
+                      installmentId: repayInstallmentId || undefined,
+                    });
+                    toast({ variant: 'success', title: 'Payment verified & settled', description: `Razorpay payment ${verified.paymentId} applied to your loan schedule.` });
                   }
                   setRepayTarget(null);
+                  setRepayInstallmentId('');
+                  setSchedulesByLoan((prev) => {
+                    const next = { ...prev };
+                    delete next[loanId];
+                    return next;
+                  });
+                  if (expandedLoanId === loanId) {
+                    loanService.getRepaymentSchedule(loanId)
+                      .then((res) => {
+                        const rows = Array.isArray(res) ? res : res?.installments || res?.schedule || res?.data || [];
+                        setSchedulesByLoan((prev) => ({ ...prev, [loanId]: rows }));
+                      })
+                      .catch(() => {});
+                  }
+                  dataKeyRef.current = '';
                   loadData();
                 } catch (err) {
-                  setRepayError(err.message || 'Repayment failed.');
+                  setRepayError(err?.detail || err?.message || 'Repayment failed.');
                 } finally {
                   setRepayBusy(false);
                 }
@@ -844,7 +1131,7 @@ export default function LoansPage() {
             <Field label="Debit Account" required>
               <Select value={repayAccountId} onChange={(e) => setRepayAccountId(e.target.value)} disabled={repayBusy}>
                 {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>{accountLabel(a)}</option>
+                  <option key={a.accountId || a.id} value={a.accountId || a.id}>{accountLabel(a)}</option>
                 ))}
               </Select>
             </Field>
@@ -861,6 +1148,131 @@ export default function LoansPage() {
           </Field>
           {repayError && <FormError error={repayError} />}
         </div>
+      </Modal>
+
+      {/* Accept Sanctioned Loan Offer Modal */}
+      <Modal
+        open={Boolean(offerModalApp)}
+        onClose={() => { if (!offerBusy) setOfferModalApp(null); }}
+        title="Accept Sanctioned Loan Offer"
+        wide
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" disabled={offerBusy} onClick={() => setOfferModalApp(null)}>
+              Close
+            </Button>
+            <Button
+              variant="primary"
+              loading={offerBusy}
+              disabled={offerLoading || !offerDetails?.offerId || !offerAcceptedTerms}
+              onClick={handleAcceptOffer}
+            >
+              Accept &amp; Disburse Loan
+            </Button>
+          </div>
+        }
+      >
+        {offerLoading ? (
+          <p className="py-6 text-center text-sm text-ink-500">Loading sanctioned offer details...</p>
+        ) : (
+          <div className="space-y-4">
+            <FormError message={offerError} />
+            {offerDetails && (
+              <>
+                <div className="rounded-lg border border-midnight-200 bg-midnight-50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-midnight-700">
+                      Offer {offerDetails.offerId}
+                    </p>
+                    <StatusChip status={offerDetails.status} />
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div>
+                      <dt className="text-xs text-ink-500">Sanctioned Amount</dt>
+                      <dd className="tnum text-sm font-semibold text-midnight-950">{formatINR(offerDetails.sanctionedAmount)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Interest Rate</dt>
+                      <dd className="tnum text-sm font-semibold text-midnight-950">
+                        {offerDetails.interestRate != null ? `${Number(offerDetails.interestRate).toFixed(2)}% p.a.` : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Tenure</dt>
+                      <dd className="tnum text-sm font-semibold text-midnight-950">
+                        {offerDetails.tenureMonths ? `${offerDetails.tenureMonths} months` : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Estimated EMI</dt>
+                      <dd className="tnum text-sm font-semibold text-midnight-950">
+                        {offerDetails.estimatedEmi != null ? formatINR(offerDetails.estimatedEmi) : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                  {offerDetails.expiresAt && (
+                    <p className="mt-2 text-xs text-ink-500">
+                      Offer valid until {formatDateTime(offerDetails.expiresAt)}
+                    </p>
+                  )}
+                </div>
+
+                <Field label="Disbursement Account" required>
+                  <Select
+                    value={offerDisbursementAcc}
+                    onChange={(e) => setOfferDisbursementAcc(e.target.value)}
+                    disabled={offerBusy}
+                  >
+                    <option value="">Select disbursement account</option>
+                    {accounts.map((a) => (
+                      <option key={a.accountId || a.id} value={a.accountId || a.id}>{accountLabel(a)}</option>
+                    ))}
+                  </Select>
+                </Field>
+
+                <label className="flex items-start gap-2.5 rounded-lg border border-ink-200 bg-porcelain-50 p-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={offerAcceptedTerms}
+                    onChange={(e) => setOfferAcceptedTerms(e.target.checked)}
+                    disabled={offerBusy}
+                    className="mt-0.5 h-4 w-4 accent-bank-primary"
+                  />
+                  <span className="text-xs leading-relaxed text-ink-700">
+                    I accept the sanctioned loan offer terms (v2026-10-01), repayment schedule, and authorize FinEdge Bank to disburse the sanctioned amount to my selected account.
+                  </span>
+                </label>
+              </>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Submit Additional Info Modal */}
+      <Modal
+        open={Boolean(infoModalApp)}
+        onClose={() => { if (!infoBusy) setInfoModalApp(null); }}
+        title={`Additional Information · ${infoModalApp?.loanApplicationId || ''}`}
+      >
+        <form onSubmit={handleSubmitAdditionalInfo} className="space-y-4">
+          <Field label="Details / Clarification" required>
+            <Textarea
+              rows={4}
+              value={infoText}
+              onChange={(e) => setInfoText(e.target.value)}
+              placeholder="Provide the requested clarification or additional details for your loan underwriter..."
+              required
+            />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={infoBusy} onClick={() => setInfoModalApp(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={infoBusy} disabled={!infoText.trim()}>
+              Submit Info
+            </Button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

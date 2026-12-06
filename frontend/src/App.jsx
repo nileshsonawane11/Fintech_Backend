@@ -59,7 +59,7 @@ function AppContent() {
   const isManagerRoute = location.pathname.startsWith('/manager');
   const isPortalRoute = location.pathname.startsWith('/portal');
   const isStandaloneRoute = isManagerRoute || isPortalRoute;
-  const routeAnimClass = isManagerRoute ? 'animate-route-manager' : 'animate-route-public';
+  const routeAnimClass = isStandaloneRoute ? 'animate-route-manager' : 'animate-route-public';
 
   const layoutKey = isManagerRoute ? 'manager-shell' : isPortalRoute ? 'portal-shell' : location.pathname;
   return (

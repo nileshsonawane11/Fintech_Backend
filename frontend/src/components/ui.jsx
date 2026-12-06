@@ -162,7 +162,7 @@ export function SectionHeader({ eyebrow, title, description, action, titleAs: Ti
 
 const STATUS_TONES = {
   success: ['APPROVED', 'ACTIVE', 'VERIFIED', 'SUCCESS', 'ISSUED', 'DISBURSED', 'RESOLVED', 'COMPLETED', 'OPEN_ACCOUNT'],
-  warning: ['PENDING', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'INFO_REQUIRED', 'IN_PROGRESS', 'SUBMITTED', 'PENDING_AUTHORIZATION'],
+  warning: ['PENDING', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'INFO_REQUIRED', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'SUBMITTED', 'PENDING_AUTHORIZATION'],
   danger: ['REJECTED', 'DECLINED', 'FAILED', 'BLOCKED', 'DENIED'],
   info: ['OPEN', 'NOT_STARTED'],
 };
@@ -359,14 +359,14 @@ export function Stepper({ steps, horizontalOnMobile = false }) {
         <li key={step.id || step.label || i} className="relative flex flex-1 gap-3 pb-5 last:pb-0 sm:flex-col sm:gap-0 sm:pb-0">
           {i < steps.length - 1 && (
             <>
-              <span className={`absolute left-3.5 top-7 h-[calc(100%-24px)] w-0.5 sm:hidden ${step.state === 'done' ? 'bg-bank-primary' : 'bg-green-700'}`} aria-hidden />
-              <span className={`absolute left-7 top-3.5 hidden h-0.5 w-[calc(100%-28px)] sm:block ${step.state === 'done' ? 'bg-bank-primary' : 'bg-green-700'}`} aria-hidden />
+              <span className={`absolute left-3.5 top-7 h-[calc(100%-24px)] w-0.5 sm:hidden ${step.state === 'done' ? 'bg-green-700' : 'bg-gray-300'}`} aria-hidden />
+              <span className={`absolute left-7 top-3.5 hidden h-0.5 w-[calc(100%-28px)] sm:block ${step.state === 'done' ? 'bg-green-700' : 'bg-gray-300'}`} aria-hidden />
             </>
           )}
           <span
             className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 text-xs font-bold ${
               step.state === 'done'
-                ? 'border-bank-primary bg-bank-primary text-green-700'
+                ? 'border-white-primary text-white bg-green-700'
                 : step.state === 'current'
                   ? 'border-bank-primary bg-bank-primary-light text-bank-primary ring-2 ring-bank-primary-border'
                   : 'border-line bg-green-700 text-white'
@@ -397,7 +397,8 @@ export function Modal({ open, isOpen, onClose, title, children, footer, wide = f
   useEffect(() => {
     if (!isActualOpen) return undefined;
     openerRef.current = document.activeElement;
-    const prevOverflow = document.body.style.overflow;
+    const count = Number(document.body.dataset.scrollLockCount || 0) + 1;
+    document.body.dataset.scrollLockCount = String(count);
     document.body.style.overflow = 'hidden';
     const onKey = (e) => { if (e.key === 'Escape') onCloseRef.current?.(); };
     document.addEventListener('keydown', onKey);
@@ -408,7 +409,13 @@ export function Modal({ open, isOpen, onClose, title, children, footer, wide = f
       if (focusables?.length) focusables[0].focus();
     }
     return () => {
-      document.body.style.overflow = prevOverflow;
+      const nextCount = Math.max(0, Number(document.body.dataset.scrollLockCount || 1) - 1);
+      if (nextCount === 0) {
+        document.body.style.overflow = '';
+        delete document.body.dataset.scrollLockCount;
+      } else {
+        document.body.dataset.scrollLockCount = String(nextCount);
+      }
       document.removeEventListener('keydown', onKey);
       if (openerRef.current && typeof openerRef.current.focus === 'function') {
         openerRef.current.focus();

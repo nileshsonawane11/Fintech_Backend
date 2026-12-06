@@ -62,6 +62,40 @@ export const customerService = {
     });
   },
 
+  // Generate Secure Download URL for KYC Document
+  async createDocumentDownloadUrl(documentReferenceId) {
+    return apiRequest(`/api/v1/customers/me/kyc/documents/${documentReferenceId}/download-url`, {
+      method: 'POST'
+    });
+  },
+
+  // Fetch KYC Document binary directly via GET /content and return an object URL for preview
+  async fetchDocumentPreview(documentReferenceId) {
+    const resolvedUrl = `${BASE_URL}/api/v1/customers/me/kyc/documents/${encodeURIComponent(documentReferenceId)}/content`;
+    const token = getAccessToken();
+    const response = await fetch(resolvedUrl, {
+      method: 'GET',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'X-Correlation-Id': generateUUID()
+      }
+    });
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      throw {
+        status: response.status,
+        code: errData?.code || 'DOWNLOAD_FAILED',
+        detail: errData?.detail || errData?.message || 'Failed to load document preview'
+      };
+    }
+    const blob = await response.blob();
+    return {
+      url: URL.createObjectURL(blob),
+      mimeType: blob.type || '',
+      isObjectUrl: true
+    };
+  },
+
   // Upload KYC Document metadata & obtain upload URL (Section 3.3)
   async requestDocumentUpload({ documentType, fileName, contentType, contentSizeBytes }) {
     return apiRequest('/api/v1/customers/me/kyc/documents', {
@@ -110,6 +144,73 @@ export const customerService = {
   async completeDocumentUpload(documentReferenceId) {
     return apiRequest(`/api/v1/customers/me/kyc/documents/${documentReferenceId}/complete`, {
       method: 'POST'
+    });
+  },
+
+  // Help & Support Tickets (Customer Service)
+  async listSupportTickets({ status, category, q } = {}) {
+    const params = new URLSearchParams();
+    if (status && status !== 'ALL') params.set('status', status);
+    if (category && category !== 'ALL') params.set('category', category);
+    if (q && q.trim()) params.set('q', q.trim());
+    const qs = params.toString();
+    return apiRequest(`/api/v1/customers/me/support/tickets${qs ? `?${qs}` : ''}`);
+  },
+
+  async getSupportSummary() {
+    return apiRequest('/api/v1/customers/me/support/tickets/summary');
+  },
+
+  async getSupportTicket(ticketNumber) {
+    return apiRequest(`/api/v1/customers/me/support/tickets/${encodeURIComponent(ticketNumber)}`);
+  },
+
+  async createSupportTicket({
+    category = 'OTHER',
+    priority = 'MEDIUM',
+    subject,
+    description,
+    relatedTransactionRef = null
+  }) {
+    return apiRequest('/api/v1/customers/me/support/tickets', {
+      method: 'POST',
+      body: JSON.stringify({
+        category,
+        priority,
+        subject: String(subject || '').trim(),
+        description: String(description || '').trim(),
+        relatedTransactionRef: relatedTransactionRef ? String(relatedTransactionRef).trim() : null
+      })
+    });
+  },
+
+  async replySupportTicket(ticketNumber, { body }) {
+    return apiRequest(`/api/v1/customers/me/support/tickets/${encodeURIComponent(ticketNumber)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ body: String(body || '').trim() })
+    });
+  },
+
+  async closeSupportTicket(ticketNumber) {
+    return apiRequest(`/api/v1/customers/me/support/tickets/${encodeURIComponent(ticketNumber)}/close`, {
+      method: 'POST'
+    });
+  },
+
+  async reopenSupportTicket(ticketNumber, { reason } = {}) {
+    return apiRequest(`/api/v1/customers/me/support/tickets/${encodeURIComponent(ticketNumber)}/reopen`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ? String(reason).trim() : null })
+    });
+  },
+
+  async submitSupportFeedback(ticketNumber, { rating, feedback }) {
+    return apiRequest(`/api/v1/customers/me/support/tickets/${encodeURIComponent(ticketNumber)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify({
+        rating: Number(rating),
+        feedback: feedback ? String(feedback).trim() : null
+      })
     });
   }
 };

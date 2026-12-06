@@ -461,20 +461,9 @@ function attachGlobalListeners() {
       dispatchLocalDbTick();
     }
   };
-  const onVisibility = () => {
-    if (typeof document !== 'undefined' && !document.hidden) {
-      const now = Date.now();
-      if (now - lastFocusCheckAt > 5000) {
-        lastFocusCheckAt = now;
-        invalidateApiReadCache();
-        dispatchLocalDbTick();
-      }
-    }
-  };
 
   window.addEventListener('finedge:db-bump', onLocalBump);
   window.addEventListener('storage', onStorage);
-  document.addEventListener('visibilitychange', onVisibility);
 
   const ch = ensureBroadcastChannel();
   const onChannelMsg = (e) => {
@@ -487,7 +476,6 @@ function attachGlobalListeners() {
   cleanupGlobalWindowListeners = () => {
     window.removeEventListener('finedge:db-bump', onLocalBump);
     window.removeEventListener('storage', onStorage);
-    document.removeEventListener('visibilitychange', onVisibility);
     if (ch) ch.removeEventListener('message', onChannelMsg);
     cleanupGlobalWindowListeners = null;
   };
@@ -500,8 +488,7 @@ function detachGlobalListeners() {
   }
 }
 
-export const useDbTick = (options = 0) => {
-  const pollMs = typeof options === 'number' ? options : (options?.pollMs || 0);
+export const useDbTick = () => {
   const [tick, setTick] = useState(globalDbTick);
 
   useEffect(() => {
@@ -509,20 +496,11 @@ export const useDbTick = (options = 0) => {
     dbTickListeners.add(onListener);
     attachGlobalListeners();
 
-    const timer = pollMs > 0
-      ? setInterval(() => {
-          if (typeof document === 'undefined' || !document.hidden) {
-            bumpDb({ sameTabOnly: true });
-          }
-        }, pollMs)
-      : null;
-
     return () => {
       dbTickListeners.delete(onListener);
       detachGlobalListeners();
-      if (timer) clearInterval(timer);
     };
-  }, [pollMs]);
+  }, []);
 
   return tick;
 };
