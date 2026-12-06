@@ -19,6 +19,7 @@ import {
   EyeOff,
   Landmark,
   CheckCircle2,
+  ArrowLeft,
   ArrowRight,
   KeyRound,
   ChevronDown,
@@ -590,6 +591,11 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
             Staff Operations Terminal →
           </Link>
         </p>
+        <div className="mt-4 flex justify-center">
+          <Button as={Link} to="/" variant="secondary" size="sm">
+            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to Portal
+          </Button>
+        </div>
       </div>
     </div>
   );
