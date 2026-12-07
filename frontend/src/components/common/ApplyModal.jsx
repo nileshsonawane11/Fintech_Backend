@@ -96,7 +96,8 @@ function calculateAge(dobString) {
 export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, initialAmount, initialTenure, initialCategory, initialTenureMonths }) => {
   const isModalOpen = open ?? isOpen;
   const { isDemo } = useServerMode();
-  const { submitApplication, user, accounts = [] } = useAuth();
+  const { submitApplication, user } = useAuth();
+  const [accounts, setAccounts] = useState([]);
   const modalRef = useRef(null);
   const firstInputRef = useRef(null);
   const openerRef = useRef(null);
@@ -357,6 +358,22 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
   const [branches, setBranches] = useState([]);
   const [ifscCheck, setIfscCheck] = useState(null);
   const [verifyingIfsc, setVerifyingIfsc] = useState(false);
+
+  useEffect(() => {
+    if (!isModalOpen || !user?.customerId) {
+      if (!user?.customerId) setAccounts([]);
+      return undefined;
+    }
+    let alive = true;
+    accountService.getAccounts()
+      .then((res) => {
+        if (!alive) return;
+        const list = Array.isArray(res) ? res : res?.data || res?.content || [];
+        setAccounts(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [isModalOpen, user?.customerId]);
 
   useEffect(() => {
     if (!isModalOpen || !isAccount) return;

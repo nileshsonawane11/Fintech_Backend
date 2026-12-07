@@ -4,7 +4,7 @@ import { Plus, Trash2, Users } from 'lucide-react';
 import { Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, maskAccount } from '../../../lib/format.js';
 import { accountService } from '../../../services/accountService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 const EMPTY_FORM = { name: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', bankName: '' };
@@ -12,7 +12,6 @@ const EMPTY_FORM = { name: '', accountNumber: '', confirmAccountNumber: '', ifsc
 export default function BeneficiariesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
-  useDbTick();
 
   const [beneficiaries, setBeneficiaries] = useState(null);
   const [accounts, setAccounts] = useState([]);

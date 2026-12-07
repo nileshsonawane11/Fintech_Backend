@@ -1,18 +1,22 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import { ConfirmationCheckmark } from '../../../components/common/ConfirmationCheckmark.jsx';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, BadgeIndianRupee, CheckCircle2, Landmark, Users } from 'lucide-react';
 import { Badge, Button, Card, Field, FormError, Input, PageLoading, SectionHeader, Select, Stepper, Tabs } from '../../../components/ui.jsx';
 import { formatDateTime, formatINR, maskAccount } from '../../../lib/format.js';
 import { RAILS, accountService } from '../../../services/accountService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
 
 export default function TransfersPage() {
   const { user } = useAuth();
-  useDbTick();
   const location = useLocation();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const [accounts, setAccounts] = useState(null);
   const [beneficiaries, setBeneficiaries] = useState(null);
@@ -31,28 +35,37 @@ export default function TransfersPage() {
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState(null);
 
-  const loadData = () => {
+  const customerId = user?.customerId;
+
+  const loadData = useCallback(() => {
     traceData('PortalTransfers');
-    if (!user?.customerId) return;
+    if (!customerId) return;
     const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
     Promise.all([accountService.getAccounts().then(toArr), accountService.getBeneficiaries().then(toArr)])
       .then(([accs, bens]) => {
+        if (!mountedRef.current) return;
         setAccounts(accs);
         setBeneficiaries(bens);
         setFromAccountId((prev) => prev || accs[0]?.accountId || accs[0]?.id || '');
-
-        // Preselect beneficiary if passed via location state or query
-        const queryParams = new URLSearchParams(location.search);
-        const preselectBeneId = location.state?.beneficiaryId || queryParams.get('beneficiary') || queryParams.get('beneficiaryId');
-        if (preselectBeneId && bens.some((b) => b.id === preselectBeneId)) {
-          setDestTab('BENEFICIARY');
-          setBeneficiaryId(preselectBeneId);
-        }
       })
-      .catch((e) => setLoadError(e.message || 'We could not load your accounts.'));
-  };
+      .catch((e) => {
+        if (mountedRef.current) setLoadError(e.message || 'We could not load your accounts.');
+      });
+  }, [customerId]);
 
-  useEffect(loadData, [user?.customerId, location]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (!beneficiaries) return;
+    const queryParams = new URLSearchParams(location.search);
+    const preselectBeneId = location.state?.beneficiaryId || queryParams.get('beneficiary') || queryParams.get('beneficiaryId');
+    if (preselectBeneId && beneficiaries.some((b) => b.id === preselectBeneId)) {
+      setDestTab('BENEFICIARY');
+      setBeneficiaryId(preselectBeneId);
+    }
+  }, [beneficiaries, location.search, location.state?.beneficiaryId]);
 
   const fromAccount = useMemo(() => (accounts || []).find((a) => a.accountId === fromAccountId) || null, [accounts, fromAccountId]);
   const beneficiary = useMemo(() => (beneficiaries || []).find((b) => b.id === beneficiaryId) || null, [beneficiaries, beneficiaryId]);

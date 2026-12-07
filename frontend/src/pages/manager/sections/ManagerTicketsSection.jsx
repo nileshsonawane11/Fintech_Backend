@@ -50,7 +50,7 @@ function normalizeTicketRow(t) {
 }
 
 export default function ManagerTicketsPage() {
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('support', { crossTabOnly: true });
   const { managerUser, user: custUser } = useAuth();
   const { toast } = useToast();
   const user = managerUser || custUser;

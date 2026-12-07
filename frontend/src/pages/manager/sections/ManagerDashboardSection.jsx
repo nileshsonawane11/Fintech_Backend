@@ -54,9 +54,11 @@ function eventIcon(section) {
   }
 }
 
+const MANAGER_DASHBOARD_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'support'];
+
 export default function ManagerDashboard() {
   const { managerUser } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(MANAGER_DASHBOARD_DOMAINS, { crossTabOnly: true });
   const navigate = useNavigate();
 
   const [summary, setSummary] = useState(null);

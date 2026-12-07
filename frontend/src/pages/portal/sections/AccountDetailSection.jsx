@@ -7,7 +7,7 @@ import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
 import { accountService, statementCsv } from '../../../services/accountService.js';
 import { cardService } from '../../../services/cardService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 
@@ -23,7 +23,6 @@ export default function AccountDetailPage({ accountId }) {
   const id = accountId || paramId;
   const { toast } = useToast();
   const { user } = useAuth();
-  useDbTick();
   const [pdfBusy, setPdfBusy] = useState(false);
 
   const [account, setAccount] = useState(null);

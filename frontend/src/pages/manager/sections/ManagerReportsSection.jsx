@@ -50,8 +50,10 @@ function slaLabel(oldestAt) {
   return '—';
 }
 
+const REPORT_DOMAINS = ['accounts', 'cards', 'loans', 'investments', 'kyc', 'support'];
+
 export default function ManagerReportsPage() {
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(REPORT_DOMAINS, { crossTabOnly: true });
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
 

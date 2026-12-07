@@ -93,9 +93,11 @@ function formatInvestmentTenure(app, d) {
   return null;
 }
 
+const APPLICATION_DOMAINS = ['accounts', 'cards', 'loans', 'investments'];
+
 export default function ApplicationsPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(APPLICATION_DOMAINS, { crossTabOnly: true });
   const { toast } = useToast();
   const customerId = user?.customerId;
 

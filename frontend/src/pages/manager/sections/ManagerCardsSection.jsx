@@ -81,12 +81,11 @@ export default function ManagerCardsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('cards', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -106,26 +105,28 @@ export default function ManagerCardsPage() {
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getCardApplications());
-      const q = query.trim().toLowerCase();
-      const matchesTab = (status) => {
-        if (!tab || tab === 'ALL') return true;
-        if (tab === 'UNDER_REVIEW') return PENDING_CARD_STATUSES.includes(status);
-        if (tab === 'APPROVED') return ['APPROVED', 'ISSUED'].includes(status);
-        if (tab === 'REJECTED') return ['REJECTED', 'DECLINED'].includes(status);
-        return status === tab;
-      };
-      const filtered = all.filter((r) => matchesTab(r.status) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
       setAllRows(all);
-      setRows(filtered);
       setLoadError('');
     } catch (err) {
       setLoadError(err?.message || 'Could not load card applications.');
     } finally {
       setLoading(false);
     }
-  }, [tab, query]);
+  }, []);
 
   useEffect(() => { load(); }, [load, refreshKey, dbTick]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matchesTab = (status) => {
+      if (!tab || tab === 'ALL') return true;
+      if (tab === 'UNDER_REVIEW') return PENDING_CARD_STATUSES.includes(status);
+      if (tab === 'APPROVED') return ['APPROVED', 'ISSUED'].includes(status);
+      if (tab === 'REJECTED') return ['REJECTED', 'DECLINED'].includes(status);
+      return status === tab;
+    };
+    return allRows.filter((r) => matchesTab(r.status) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+  }, [allRows, tab, query]);
 
     useEffect(() => {
     if (!detailId) return undefined;

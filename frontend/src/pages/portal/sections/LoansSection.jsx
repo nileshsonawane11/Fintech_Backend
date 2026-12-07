@@ -76,9 +76,11 @@ function needsInfoLoanApp(app) {
   return s === 'NEEDS_INFO' || s === 'INFO_REQUIRED';
 }
 
+const LOAN_DOMAINS = ['loans', 'accounts'];
+
 export default function LoansPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(LOAN_DOMAINS, { crossTabOnly: true });
   const { toast } = useToast();
   const customerId = user?.customerId;
 

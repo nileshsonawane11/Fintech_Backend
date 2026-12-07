@@ -6,7 +6,7 @@ import { Button, Card, EmptyState, FormError, PageLoading, SectionHeader, Status
 import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
 import { accountService } from '../../../services/accountService.js';
 import { cardService } from '../../../services/cardService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 
 export const ACCOUNT_LABELS = {
@@ -24,7 +24,6 @@ export function accountLabel(account) {
 
 export default function AccountsPage() {
   const { user } = useAuth();
-  useDbTick();
   const [searchParams] = useSearchParams();
   const [accounts, setAccounts] = useState(null);
   const [cards, setCards] = useState([]);

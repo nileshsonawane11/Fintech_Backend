@@ -5,7 +5,7 @@ import {
   Button, Card, Checkbox, Field, FormError, Input, Modal, PageLoading,
   SectionHeader, Select, StatusChip, useToast,
 } from '../../../components/ui.jsx';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
 import { customerService } from '../../../services/customerService.js';
 
@@ -149,7 +149,6 @@ function getDocFallbackDataUrl(type, name) {
 
 export default function KycPage() {
   const { user } = useAuth();
-  useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
 

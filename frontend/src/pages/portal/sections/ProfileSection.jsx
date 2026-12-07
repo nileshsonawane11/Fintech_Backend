@@ -38,9 +38,11 @@ function Row({ label, children }) {
   );
 }
 
+const PROFILE_DOMAINS = ['customers', 'kyc'];
+
 export default function ProfilePage() {
   const { user, logout } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(PROFILE_DOMAINS, { crossTabOnly: true });
   const { toast } = useToast();
   const navigate = useNavigate();
   const customerId = user?.customerId;
