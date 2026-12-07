@@ -22,7 +22,7 @@ function iconFor(type) {
 
 export default function NotificationsPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('notifications', { crossTabOnly: true });
   const { toast } = useToast();
   const customerId = user?.customerId;
   const [items, setItems] = useState([]);

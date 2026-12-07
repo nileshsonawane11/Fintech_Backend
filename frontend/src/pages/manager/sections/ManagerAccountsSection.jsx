@@ -131,11 +131,10 @@ export default function ManagerAccountsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('accounts', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [allRows, setAllRows] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -154,20 +153,21 @@ export default function ManagerAccountsPage() {
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getAccountApplications());
-      const filtered = tab && tab !== 'ALL'
-        ? all.filter((r) => (tab === 'UNDER_REVIEW' ? ACTIONABLE.includes(r.status) : r.status === tab))
-        : all;
       setAllRows(all);
-      setRows(filtered);
       setLoadError('');
     } catch (err) {
       setLoadError(err?.message || 'Could not load account applications.');
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, []);
 
   useEffect(() => { load(); }, [load, refreshKey, dbTick]);
+
+  const rows = useMemo(() => {
+    if (!tab || tab === 'ALL') return allRows;
+    return allRows.filter((r) => (tab === 'UNDER_REVIEW' ? ACTIONABLE.includes(r.status) : r.status === tab));
+  }, [allRows, tab]);
 
     useEffect(() => {
     if (!detailId) return undefined;

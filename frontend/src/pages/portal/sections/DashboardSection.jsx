@@ -206,9 +206,11 @@ function TextLink({ to, children }) {
   );
 }
 
+const DASHBOARD_DOMAINS = ['accounts', 'cards', 'loans', 'investments', 'kyc', 'notifications', 'support', 'transfers', 'beneficiaries'];
+
 export default function DashboardPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(DASHBOARD_DOMAINS, { crossTabOnly: true });
   const customerId = user?.customerId;
 
   const [loading, setLoading] = useState(true);

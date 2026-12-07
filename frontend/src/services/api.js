@@ -112,13 +112,28 @@ export const FINEDGE_TAB_ID = typeof crypto !== 'undefined' && crypto.randomUUID
   ? crypto.randomUUID()
   : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
-const GET_CACHE_TTL_MS = 2500;
 const getInflight = new Map();
-const getCache = new Map();
 
 export function invalidateApiReadCache() {
   getInflight.clear();
-  getCache.clear();
+}
+
+function inferDomainFromEndpoint(endpoint = '') {
+  const path = String(endpoint).toLowerCase();
+  if (path.includes('/notifications')) return 'notifications';
+  if (path.includes('/support/tickets')) return 'support';
+  if (path.includes('/kyc')) return 'kyc';
+  if (path.includes('/beneficiaries')) return 'beneficiaries';
+  if (path.includes('/transfers') || path.includes('/payments')) return 'transfers';
+  if (path.includes('/accounts') || path.includes('/account-applications') || path.includes('/ledger')) return 'accounts';
+  if (path.includes('/cards')) return 'cards';
+  if (path.includes('/loans')) return 'loans';
+  if (path.includes('/investments')) return 'investments';
+  if (path.includes('/branches')) return 'branches';
+  if (path.includes('/customers')) return 'customers';
+  if (path.includes('/roles') || path.includes('/permissions')) return 'roles';
+  if (path.includes('/users') || path.includes('/staff')) return 'users';
+  return 'general';
 }
 
 export const getAccessToken = () => (typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null);
@@ -207,18 +222,27 @@ export const apiRequest = async (endpoint, options = {}) => {
   }
 
   const cacheScope = options.isManager ? 'M' : 'C';
-  const hasToken = Boolean(options.isManager ? getManagerToken() : getAccessToken());
-  const readKey = method === 'GET' && !options.skipCache ? `${cacheScope}:${hasToken ? '1' : '0'}:${endpoint}` : null;
+  const token = options.isManager ? getManagerToken() : getAccessToken();
+  const authKey = token ? `${token.length}:${token.slice(-12)}` : 'anon';
+  const readKey = method === 'GET' && !options.skipDedup ? `${cacheScope}:${authKey}:${endpoint}` : null;
 
-  if (readKey) {
-    const cached = getCache.get(readKey);
-    if (cached && Date.now() - cached.at < GET_CACHE_TTL_MS) {
-      return cached.data;
-    }
-    if (getInflight.has(readKey)) {
-      return getInflight.get(readKey);
-    }
-  } else if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+  if (readKey && getInflight.has(readKey)) {
+    const sharedPromise = getInflight.get(readKey);
+    if (!options.signal) return sharedPromise;
+    return new Promise((resolve, reject) => {
+      if (options.signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+      options.signal.addEventListener('abort', onAbort, { once: true });
+      sharedPromise.then(
+        (res) => { options.signal.removeEventListener('abort', onAbort); resolve(res); },
+        (err) => { options.signal.removeEventListener('abort', onAbort); reject(err); }
+      );
+    });
+  }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
     invalidateApiReadCache();
   }
 
@@ -226,7 +250,7 @@ export const apiRequest = async (endpoint, options = {}) => {
 
   const executeFetch = async () => {
   const url = `${BASE_URL}${endpoint}`;
-  const token = options.isManager ? getManagerToken() : getAccessToken();
+  const fetchOptions = readKey ? { ...options, signal: undefined } : options;
 
   const headers = {
     'Content-Type': 'application/json',
@@ -247,7 +271,7 @@ export const apiRequest = async (endpoint, options = {}) => {
 
   try {
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers
     });
 
@@ -318,20 +342,18 @@ export const apiRequest = async (endpoint, options = {}) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && typeof window !== 'undefined' && !endpoint.includes('/auth/')) {
       invalidateApiReadCache();
       const stamp = String(Date.now());
-      window.dispatchEvent(new CustomEvent('finedge:db-bump', { detail: { method, endpoint, at: Number(stamp), tabId: FINEDGE_TAB_ID } }));
+      const domain = inferDomainFromEndpoint(endpoint);
+      window.dispatchEvent(new CustomEvent('finedge:db-bump', { detail: { method, endpoint, domain, at: Number(stamp), tabId: FINEDGE_TAB_ID } }));
       try {
         localStorage.setItem('finedge_last_event_ts', stamp);
       } catch {}
       try {
         if (typeof BroadcastChannel !== 'undefined') {
           const ch = new BroadcastChannel('finedge_events');
-          ch.postMessage({ type: 'DB_BUMP', method, endpoint, at: Number(stamp), tabId: FINEDGE_TAB_ID });
+          ch.postMessage({ type: 'DB_BUMP', method, endpoint, domain, at: Number(stamp), tabId: FINEDGE_TAB_ID });
           ch.close();
         }
       } catch {}
-    }
-    if (readKey) {
-      getCache.set(readKey, { data, at: Date.now() });
     }
     return data;
   } catch (err) {

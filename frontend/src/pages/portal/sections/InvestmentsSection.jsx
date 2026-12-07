@@ -6,7 +6,7 @@ import {
   Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading,
   SectionHeader, Select, StatusChip, Table, Tabs, useToast,
 } from '../../../components/ui.jsx';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskAccount, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../../lib/finance.js';
 import { FD, RD, SIP, SSY } from '../../../data/products.js';
@@ -583,7 +583,6 @@ function SsyForm({ customerId, accounts, profile, onBooked }) {
 
 export default function InvestmentsPage() {
   const { user } = useAuth();
-  useDbTick();
   const customerId = user?.customerId;
   const [holdings, setHoldings] = useState([]);
   const [accounts, setAccounts] = useState([]);

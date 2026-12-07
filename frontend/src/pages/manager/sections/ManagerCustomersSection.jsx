@@ -33,14 +33,16 @@ function addressText(address) {
   return [address.line1 || address.addressLine1, address.line2 || address.addressLine2, address.city, address.state, address.pin || address.postalCode].filter(Boolean).join(', ') || '—';
 }
 
+const CUSTOMER_DOMAINS = ['customers', 'kyc'];
+
 export default function ManagerCustomersPage() {
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(CUSTOMER_DOMAINS, { crossTabOnly: true });
   const { managerUser, user: custUser } = useAuth();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
   const [query, setQuery] = useState('');
-  const [rows, setRows] = useState(null);
+  const [allCustomers, setAllCustomers] = useState(null);
   const [error, setError] = useState('');
   const [revealed, setRevealed] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -50,11 +52,20 @@ export default function ManagerCustomersPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerCustomersDirectory');
-    managerService.getCustomers(query).then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
-      .then((r) => { if (alive) { setRows(r); setError(''); } })
+    managerService.getCustomers('').then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
+      .then((r) => { if (alive) { setAllCustomers(r); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load customers.'); });
     return () => { alive = false; };
-  }, [query, dbTick]);
+  }, [dbTick]);
+
+  const rows = useMemo(() => {
+    if (!allCustomers) return null;
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return allCustomers;
+    return allCustomers.filter((c) =>
+      [c.fullName, c.id, c.email, c.mobile, c.pan].some((v) => String(v || '').toLowerCase().includes(q))
+    );
+  }, [allCustomers, query]);
 
   useEffect(() => {
     if (!selectedId) { setDetail(null); return; }

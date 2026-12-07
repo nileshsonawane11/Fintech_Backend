@@ -1,5 +1,5 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2, ChevronLeft, ChevronRight, Eye, FileText, Search, SearchX, X, XCircle,
 } from 'lucide-react';
@@ -64,10 +64,9 @@ export default function ManagerKycPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('kyc');
 
   const [allCases, setAllCases] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [activeTab, setActiveTab] = useState('ALL');
@@ -89,24 +88,37 @@ export default function ManagerKycPage() {
 
   const loadList = useCallback(async () => {
     traceData('ManagerKycQueue');
-    if (allCases.length === 0) setLoading(true);
     setLoadError('');
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const [filtered, all] = await Promise.all([
-        managerService.getKycApplications({ status: activeTab, query: query.trim() || undefined }).then(toArr),
-        managerService.getKycApplications({}).then(toArr),
-      ]);
-      setRows(filtered);
+      const all = await managerService.getKycApplications({}).then(toArr);
       setAllCases(all);
     } catch (err) {
       setLoadError(err.message || 'Could not load the KYC queue. Try again.');
     } finally {
       setLoading(false);
     }
-  }, [activeTab, query]);
+  }, []);
 
   useEffect(() => { loadList(); }, [loadList, dbTick]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allCases.filter((r) => {
+      if (activeTab && activeTab !== 'ALL') {
+        if (activeTab === 'UNDER_REVIEW') {
+          if (!['UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(r.status)) return false;
+        } else if (r.status !== activeTab) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = [r.id, r.customerId, r.customerName, r.customer?.email, r.customer?.pan];
+        if (!hay.some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+  }, [allCases, activeTab, query]);
 
   const counts = TAB_DEFS.reduce((acc, tab) => {
     if (tab.id === 'ALL') {

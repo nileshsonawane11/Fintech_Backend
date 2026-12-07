@@ -27,7 +27,7 @@ function normalizeOutcome(outcome) {
 }
 
 export default function ManagerAuditPage() {
-  const dbTick = useDbTick();
+  const dbTick = useDbTick(null, { crossTabOnly: true });
   const [allRows, setAllRows] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');

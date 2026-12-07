@@ -65,7 +65,7 @@ const QUICK_FAQS = [
 
 export default function SupportPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('support', { crossTabOnly: true });
   const { toast } = useToast();
   const customerId = user?.customerId;
 

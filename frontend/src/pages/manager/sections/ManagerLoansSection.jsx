@@ -93,12 +93,11 @@ export default function ManagerLoansPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('loans', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -122,25 +121,27 @@ export default function ManagerLoansPage() {
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
       const all = toArr(await managerService.getLoanApplications());
-      const q = query.trim().toLowerCase();
-      const filtered = all.filter((r) => {
-        const matchesTab = !tab || tab === 'ALL'
-          || r.status === tab
-          || (tab === 'INFO_REQUIRED' && r.status === 'DOCS_REQUESTED')
-          || (tab === 'APPROVED' && r.status === 'SANCTIONED');
-        return matchesTab && (!q || JSON.stringify(r).toLowerCase().includes(q));
-      });
       setAllRows(all);
-      setRows(filtered);
       setLoadError('');
     } catch (err) {
       setLoadError(err?.message || 'Could not load loan applications.');
     } finally {
       setLoading(false);
     }
-  }, [tab, query]);
+  }, []);
 
   useEffect(() => { load(); }, [load, refreshKey, dbTick]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allRows.filter((r) => {
+      const matchesTab = !tab || tab === 'ALL'
+        || r.status === tab
+        || (tab === 'INFO_REQUIRED' && r.status === 'DOCS_REQUESTED')
+        || (tab === 'APPROVED' && r.status === 'SANCTIONED');
+      return matchesTab && (!q || JSON.stringify(r).toLowerCase().includes(q));
+    });
+  }, [allRows, tab, query]);
 
     useEffect(() => {
     if (!detailId) return undefined;

@@ -40,12 +40,11 @@ export default function ManagerInvestmentsSection() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('investments', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
@@ -58,25 +57,26 @@ export default function ManagerInvestmentsSection() {
   const [formError, setFormError] = useState('');
 
   const loadData = useCallback(async () => {
-    if (allRows.length === 0) setLoading(true);
     setLoadError('');
     try {
       const raw = await managerService.getInvestmentApplications();
       const arr = Array.isArray(raw) ? raw : raw?.data || raw?.content || [];
-      const q = (query || '').trim().toLowerCase();
-      const data = arr.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
-      setRows(data);
-      if (!query && tab === 'ALL') setAllRows(data);
+      setAllRows(arr);
     } catch (err) {
       setLoadError(err?.message || 'Could not load investment applications.');
     } finally {
       setLoading(false);
     }
-  }, [tab, query, refreshKey, dbTick]);
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, refreshKey, dbTick]);
+
+  const rows = useMemo(() => {
+    const q = (query || '').trim().toLowerCase();
+    return allRows.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+  }, [allRows, tab, query]);
 
   const tabs = useMemo(() => {
     return TAB_DEFS.map((t) => {

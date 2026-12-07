@@ -7,6 +7,7 @@ import { StatusChip } from '../ui.jsx';
 import { ageOf } from '../../lib/format.js';
 import { managerService } from '../../services/managerService.js';
 import { notificationService } from '../../services/notificationService.js';
+import { useDbTick } from '../../context/AuthContext.jsx';
 
 function eventIcon(section) {
   switch (section) {
@@ -20,25 +21,32 @@ function eventIcon(section) {
   }
 }
 
-export default function StaffEventsBell({ managerUser, dbTick = 0, activeSection = '' }) {
+const EVENT_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'support'];
+
+export default function StaffEventsBell({ managerUser }) {
   const navigate = useNavigate();
   const rootRef = useRef(null);
+  const dbTick = useDbTick(EVENT_DOMAINS);
+  const managerUserRef = useRef(managerUser);
+  managerUserRef.current = managerUser;
+  const staffKey = managerUser?.staffId || managerUser?.id || managerUser?.role || null;
+
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('ALL');
   const [data, setData] = useState({ events: [], pendingCount: 0, backendUnreadCount: 0 });
   const [busyMarkAll, setBusyMarkAll] = useState(false);
 
   const load = useCallback(async () => {
-    if (!managerUser) return;
+    if (!staffKey) return;
     try {
-      const res = await managerService.getLiveEvents({ managerUser, limit: 15 });
+      const res = await managerService.getLiveEvents({ managerUser: managerUserRef.current, limit: 15 });
       if (res) setData(res);
     } catch {}
-  }, [managerUser]);
+  }, [staffKey]);
 
   useEffect(() => {
     load();
-  }, [load, dbTick, activeSection]);
+  }, [load, dbTick]);
 
   useEffect(() => {
     if (!open) return undefined;

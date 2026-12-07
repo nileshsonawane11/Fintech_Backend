@@ -39,7 +39,7 @@ import { CardVisual } from '../../../components/common/CardVisual.jsx';
 import { CARDS, getCardBySlug } from '../../../data/products.js';
 import { cardService } from '../../../services/cardService.js';
 import { accountService } from '../../../services/accountService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 import {customerService} from "../../../services/customerService.js";
 
@@ -862,7 +862,6 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
 
 export default function CardsPage() {
   const { user } = useAuth();
-  useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
   const actorName = user?.name || 'Customer';

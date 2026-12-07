@@ -1,7 +1,7 @@
 import { useServerMode } from '../../lib/serverMode.js';
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, NavLink, Link } from 'react-router-dom';
-import { useAuth, useDbTick } from '../../context/AuthContext';
+import { useAuth } from '../../context/AuthContext';
 import StaffEventsBell from '../../components/manager/StaffEventsBell';
 import {
   BarChart3,
@@ -89,11 +89,24 @@ const MANAGER_TITLES = {
   'platform-settings': 'Platform & Operational Settings',
 };
 
+function useIsDesktopLg() {
+  const [isLg, setIsLg] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setIsLg(mq.matches);
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return isLg;
+}
+
 export const ManagerPortalPage = () => {
   const { managerUser, managerLogout } = useAuth();
-  const dbTick = useDbTick();
+  const isDesktopLg = useIsDesktopLg();
   const navigate = useNavigate();
-  const { isDemo } = useServerMode();
+  useServerMode();
   const location = useLocation();
 
   const pathname = location.pathname.replace(/\/$/, '');
@@ -144,29 +157,32 @@ export const ManagerPortalPage = () => {
   const isAllowed = hasSectionAccess(activeSection, managerUser);
 
   // Filter NAV items based on current staff role permissions
-  const isAdmin = managerUser?.role === 'ADMIN';
-  const visibleNav = [];
-  let currentGroup = null;
-  let currentGroupItems = [];
+  const visibleNav = useMemo(() => {
+    const isAdmin = managerUser?.role === 'ADMIN';
+    const items = [];
+    let currentGroup = null;
+    let currentGroupItems = [];
 
-  NAV_ITEMS.forEach((item) => {
-    if (item.group) {
-      if (item.adminOnly && !isAdmin) return;
-      if (currentGroup && currentGroupItems.length > 0) {
-        visibleNav.push(currentGroup, ...currentGroupItems);
+    NAV_ITEMS.forEach((item) => {
+      if (item.group) {
+        if (item.adminOnly && !isAdmin) return;
+        if (currentGroup && currentGroupItems.length > 0) {
+          items.push(currentGroup, ...currentGroupItems);
+        }
+        currentGroup = item;
+        currentGroupItems = [];
+      } else {
+        if (item.adminOnly && !isAdmin) return;
+        if (hasSectionAccess(item.section, managerUser)) {
+          currentGroupItems.push(item);
+        }
       }
-      currentGroup = item;
-      currentGroupItems = [];
-    } else {
-      if (item.adminOnly && !isAdmin) return;
-      if (hasSectionAccess(item.section, managerUser)) {
-        currentGroupItems.push(item);
-      }
+    });
+    if (currentGroup && currentGroupItems.length > 0) {
+      items.push(currentGroup, ...currentGroupItems);
     }
-  });
-  if (currentGroup && currentGroupItems.length > 0) {
-    visibleNav.push(currentGroup, ...currentGroupItems);
-  }
+    return items;
+  }, [managerUser]);
 
   return (
     <div className="min-h-screen bg-porcelain-100 flex flex-col">
@@ -246,7 +262,7 @@ export const ManagerPortalPage = () => {
               {MANAGER_TITLES[activeSection] || 'Operations Terminal'}
             </h1>
           </div>
-          <div className="flex items-center gap-4"><StaffEventsBell managerUser={managerUser} dbTick={dbTick} activeSection={activeSection} />
+          <div className="flex items-center gap-4">{isDesktopLg && <StaffEventsBell managerUser={managerUser} />}
             <div className="flex items-center gap-2 rounded-full border border-ink-200 bg-porcelain-50 px-3 py-1 text-xs text-ink-600">
               <span className="h-2 w-2 rounded-full bg-bank-primary" aria-hidden />
               <span>{managerUser?.fullName || managerUser?.name || 'Staff User'}</span>
@@ -276,7 +292,7 @@ export const ManagerPortalPage = () => {
             <span className="inline-block truncate rounded-full bg-porcelain-100 px-2.5 py-0.5 text-xs font-semibold text-ink-900 border border-ink-200">{managerUser?.roleTitle || managerUser?.role || 'BANK_MANAGER'}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <StaffEventsBell managerUser={managerUser} dbTick={dbTick} activeSection={activeSection} />
+            {!isDesktopLg && <StaffEventsBell managerUser={managerUser} />}
           
           <button
             onClick={handleLogout}

@@ -1,6 +1,5 @@
 import { useServerMode } from '../../lib/serverMode.js';
-import React from 'react';
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useSearchParams, Link, NavLink, useParams } from 'react-router-dom';
 import { useAuth, useDbTick } from '../../context/AuthContext';
 import { SectionErrorBoundary } from '../../components/common/RouteErrorBoundary.jsx';
@@ -80,9 +79,9 @@ const SECTION_TITLES = {
 
 export const PortalDashboardPage = () => {
   const { user, logout } = useAuth();
-  const dbTick = useDbTick();
+  const notificationsTick = useDbTick('notifications');
   const navigate = useNavigate();
-  const { isDemo } = useServerMode();
+  useServerMode();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -92,42 +91,42 @@ export const PortalDashboardPage = () => {
   const pathname = location.pathname.replace(/\/$/, '');
   const tabParam = searchParams.get('tab');
 
-  // Sync unread badge with notificationService on section change or mutation
+  // Sync unread badge with notificationService on mount and notification mutations
   useEffect(() => {
-    if (!user?.customerId) return;
-    notificationService.getUnreadCount().then((c) => setAsyncUnread(c || 0)).catch(() => {});
-  }, [user?.customerId, pathname, tabParam, dbTick]);
+    if (!user?.customerId) return undefined;
+    let alive = true;
+    notificationService.getUnreadCount()
+      .then((c) => { if (alive) setAsyncUnread(c || 0); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [user?.customerId, notificationsTick]);
 
   const unreadN = asyncUnread;
 
-  // 15-Minute Session Inactivity Lock
+  // 15-Minute Session Inactivity Lock (ref-based: zero re-renders until lock triggers)
   const lockMinutes = Number(getSetting('inactivityLockMinutes')) || 15;
-  const lockSeconds = lockMinutes * 60;
-  const [idleSeconds, setIdleSeconds] = useState(lockSeconds);
+  const lockMs = lockMinutes * 60 * 1000;
+  const lastActivityRef = useRef(Date.now());
   const [sessionLocked, setSessionLocked] = useState(false);
   const [unlockPassword, setUnlockPassword] = useState('');
   const [unlockError, setUnlockError] = useState('');
 
   useEffect(() => {
+    if (sessionLocked) return undefined;
+    lastActivityRef.current = Date.now();
     const handleActivity = () => {
-      if (!sessionLocked) {
-        setIdleSeconds(lockSeconds);
-      }
+      lastActivityRef.current = Date.now();
     };
 
-    window.addEventListener('mousemove', handleActivity);
-    window.addEventListener('keydown', handleActivity);
-    window.addEventListener('click', handleActivity);
+    window.addEventListener('mousemove', handleActivity, { passive: true });
+    window.addEventListener('keydown', handleActivity, { passive: true });
+    window.addEventListener('click', handleActivity, { passive: true });
 
     const timer = setInterval(() => {
-      setIdleSeconds((prev) => {
-        if (prev <= 1) {
-          setSessionLocked(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+      if (Date.now() - lastActivityRef.current >= lockMs) {
+        setSessionLocked(true);
+      }
+    }, 5000);
 
     return () => {
       window.removeEventListener('mousemove', handleActivity);
@@ -135,7 +134,7 @@ export const PortalDashboardPage = () => {
       window.removeEventListener('click', handleActivity);
       clearInterval(timer);
     };
-  }, [sessionLocked]);
+  }, [sessionLocked, lockMs]);
 
   const handleUnlockSession = async (e) => {
     e.preventDefault();
@@ -146,8 +145,8 @@ export const PortalDashboardPage = () => {
 
     try {
       await authService.verifySessionPassword(unlockPassword);
+      lastActivityRef.current = Date.now();
       setSessionLocked(false);
-      setIdleSeconds(lockSeconds);
       setUnlockPassword('');
       setUnlockError('');
     } catch {

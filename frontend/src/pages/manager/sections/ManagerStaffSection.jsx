@@ -8,10 +8,9 @@ import { formatDateTime, statusLabel } from '../../../lib/format.js';
 import {
   PERMISSION_CATALOGUE, ROLE_TEMPLATES, managerService,
 } from '../../../services/managerService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 
 export default function ManagerStaffPage() {
-  useDbTick();
   const { managerUser, user: custUser } = useAuth();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';

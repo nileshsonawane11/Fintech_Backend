@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 const AccessibilityContext = createContext();
 
@@ -18,23 +18,29 @@ export const AccessibilityProvider = ({ children }) => {
     body.classList.add(`letter-spacing-${letterSpacing}`);
   }, [letterSpacing]);
 
-  const cycleLetterSpacing = (direction) => {
+  const cycleLetterSpacing = useCallback((direction) => {
     const levels = ['tight', 'normal', 'wide', 'wider'];
-    const currentIndex = levels.indexOf(letterSpacing);
-    if (direction === 'increase' && currentIndex < levels.length - 1) {
-      setLetterSpacing(levels[currentIndex + 1]);
-    } else if (direction === 'decrease' && currentIndex > 0) {
-      setLetterSpacing(levels[currentIndex - 1]);
-    }
-  };
+    setLetterSpacing((prev) => {
+      const currentIndex = levels.indexOf(prev);
+      if (direction === 'increase' && currentIndex < levels.length - 1) {
+        return levels[currentIndex + 1];
+      }
+      if (direction === 'decrease' && currentIndex > 0) {
+        return levels[currentIndex - 1];
+      }
+      return prev;
+    });
+  }, []);
+
+  const value = useMemo(() => ({
+    textSize,
+    setTextSize,
+    letterSpacing,
+    cycleLetterSpacing
+  }), [textSize, letterSpacing, cycleLetterSpacing]);
 
   return (
-    <AccessibilityContext.Provider value={{
-      textSize,
-      setTextSize,
-      letterSpacing,
-      cycleLetterSpacing
-    }}>
+    <AccessibilityContext.Provider value={value}>
       {children}
     </AccessibilityContext.Provider>
   );

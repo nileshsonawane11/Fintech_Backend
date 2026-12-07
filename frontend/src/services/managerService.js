@@ -205,13 +205,11 @@ async function fetchEnrichedKycRows() {
   return raw.map(normalizeKycRow);
 }
 
-let _custLookupCache = null;
-let _custLookupAt = 0;
+let _custLookupInflight = null;
 
 async function buildCustomerLookup() {
-  const now = Date.now();
-  if (_custLookupCache && now - _custLookupAt < 2500) {
-    return _custLookupCache;
+  if (_custLookupInflight) {
+    return _custLookupInflight;
   }
   const p = (async () => {
     const kycRows = await fetchEnrichedKycRows();
@@ -224,15 +222,11 @@ async function buildCustomerLookup() {
       list.push(c);
     }
     return { list, byId, kycRows };
-  })();
-  _custLookupCache = p;
-  _custLookupAt = now;
-  try {
-    return await p;
-  } catch (err) {
-    _custLookupCache = null;
-    throw err;
-  }
+  })().finally(() => {
+    _custLookupInflight = null;
+  });
+  _custLookupInflight = p;
+  return p;
 }
 
 function buildResolvedCustomer(raw, cust, fallbackName) {
