@@ -47,15 +47,17 @@ export default function NotificationsPage() {
     return () => { live = false; };
   }, [customerId, dbTick]);
 
+  console.log(items);
+
   const unread = items.filter((n) => !n.read).length;
 
   async function handleOpen(n) {
     if (n.read) return;
-    setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
+    setItems((prev) => prev.map((x) => (x.notificationId === n.notificationId ? { ...x, read: true } : x)));
     try {
-      await notificationService.markRead(n.id);
+      await notificationService.markRead(n.notificationId);
     } catch {
-      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
+      setItems((prev) => prev.map((x) => (x.notificationId === n.notificationId ? { ...x, read: false } : x)));
       toast({ tone: 'error', title: 'Could not mark as read', body: 'Please try again.' });
     }
   }
@@ -102,7 +104,7 @@ export default function NotificationsPage() {
               const Icon = iconFor(n.type);
               const isUnread = !n.read;
               return (
-                <li key={n.id}>
+                <li key={n.notificationId}>
                   <button
                     type="button"
                     onClick={() => handleOpen(n)}

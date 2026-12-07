@@ -577,17 +577,19 @@ export default function KycPage() {
         }
       }
 
+
+
       const payload = {
         fullName: form.fullName.trim(),
         dateOfBirth: form.dob,
         gender: ['MALE', 'FEMALE', 'OTHER'].includes(form.gender) ? form.gender : 'MALE',
         pan: form.pan.trim().toUpperCase(),
         aadhaarConsent: Boolean(consent),
-        occupation: toOccupationEnum(form.occupation),
-        annualIncomeRange: toAnnualIncomeRange(form.annualIncome),
+        occupation: form.occupation,
+        annualIncomeRange: form.annualIncome || 'BELOW_500000',
         address: {
           addressLine1: form.line1.trim(),
-          addressLine2: '',
+          addressLine2: form.line2.trim(),
           city: form.city.trim(),
           state: form.state.trim(),
           postalCode: form.pin.trim(),
