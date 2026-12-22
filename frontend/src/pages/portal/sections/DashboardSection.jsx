@@ -3,14 +3,30 @@ import Reveal from '../../../components/Reveal.jsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight, Bell, CalendarClock, ChevronRight,
-  CreditCard, Eye, EyeOff, FileCheck2, PiggyBank, Receipt, Search,
-  TrendingDown, TrendingUp, Download, Sparkles, Wallet, X
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  CalendarClock,
+  ChevronRight,
+  CreditCard,
+  Eye,
+  EyeOff,
+  FileCheck2,
+  PiggyBank,
+  Receipt,
+  Search,
+  TrendingDown,
+  TrendingUp,
+  Download,
+  Wallet,
+  X,
 } from 'lucide-react';
 import {
   Button, Card, EmptyState, PageLoading, StatusChip, Stepper,
 } from '../../../components/ui.jsx';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import { accountService } from '../../../services/accountService.js';
 import { customerService } from '../../../services/customerService.js';
 import { loanService } from '../../../services/loanService.js';
@@ -206,12 +222,13 @@ function TextLink({ to, children }) {
   );
 }
 
-export default function DashboardPage() {
+export default function DashboardPage({ unread = 0 }) {
   const { user } = useAuth();
-  const dbTick = useDbTick();
   const customerId = user?.customerId;
 
   const [loading, setLoading] = useState(true);
+  const [summaryReady, setSummaryReady] = useState(false);
+  const [summaryError, setSummaryError] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [accounts, setAccounts] = useState([]);
   const [recentTxns, setRecentTxns] = useState([]);
@@ -222,7 +239,10 @@ export default function DashboardPage() {
   const [cards, setCards] = useState([]);
   const [loans, setLoans] = useState([]);
   const [beneficiaries, setBeneficiaries] = useState([]);
-  const [unread, setUnread] = useState(0);
+  const { read, refresh } = usePanelReads(
+    customerId, 'accounts cards cardApps accountApps loans investments kyc support beneficiaries'
+  );
+  const loadVersion = useRef(0);
   const [openTicketsCount, setOpenTicketsCount] = useState(0);
 
   // Privacy-conscious balance toggle (persisted)
@@ -306,30 +326,83 @@ export default function DashboardPage() {
   };
 
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     traceData('PortalDashboard');
-    if (!customerId) { setLoading(false); return; }
-    if (accounts.length === 0 && kycStatus === null) setLoading(true);
-    setLoadError('');
+    if (!customerId) { setLoading(false); setLoadError('Session unavailable. Please sign in again.'); return; }
+    let balanceReady = false;
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const [
-        accs, profile, rawAccApps, unreadN, hlds, crds, myLoans, bens,
-        kycInfo, rawLoanApps, rawCardApps, rawInvApps, myTickets,
-      ] = await Promise.all([
-        accountService.getAccounts().then(toArr),
-        customerService.getProfile().catch(() => null),
-        accountService.getApplications({}).then(toArr).catch(() => []),
-        notificationService.getUnreadCount().catch(() => 0),
-        investmentService.listMyInvestments().then(toArr).catch(() => []),
-        cardService.getCards().then(toArr).catch(() => []),
-        loanService.listMyLoans().then(toArr).catch(() => []),
-        accountService.getBeneficiaries().then(toArr).catch(() => []),
-        customerService.getKycStatus().catch(() => null),
-        loanService.listMyLoanApplications().then(toArr).catch(() => []),
-        cardService.getCardApplications().then(toArr).catch(() => []),
-        investmentService.listMyApplications().then(toArr).catch(() => []),
-        notificationService.listMyTickets().then(toArr).catch(() => []),
+      // Show the balance as soon as accounts return, even on a slow statement service.
+      const accountsRequest = read('accounts', () => accountService.getAccounts().then(toArr))
+        .then(rows => {
+          if (version === loadVersion.current) {
+            balanceReady = true;
+            setAccounts(rows);
+            setLoading(false);
+            setLoadError('');
+          }
+          return rows;
+        });
+      // Statement reads depend only on accounts, not every dashboard widget.
+      const transactionsRequest = read('accounts:transactions', () => accountsRequest.then(accs => Promise.all(accs.map(async account => {
+        const rows = toArr(await accountService.getTransactions(account.accountId || account.id, { limit: 25 }));
+        return rows.map(row => ({ ...row, account }));
+      }))));
+
+      // Update independent widgets as soon as each service responds so one slow service doesn't block the rest.
+      const settleHoldings = read('investments', () => investmentService.listMyInvestments().then(toArr))
+        .then(hlds => { if (version === loadVersion.current) setHoldings(hlds || []); })
+        .catch(() => {});
+      const settleCards = read('cards', () => cardService.getCards().then(toArr))
+        .then(crds => { if (version === loadVersion.current) setCards(crds || []); })
+        .catch(() => {});
+      const settleLoans = read('loans', () => loanService.listMyLoans().then(toArr))
+        .then(myLoans => { if (version === loadVersion.current) setLoans(myLoans || []); })
+        .catch(() => {});
+      const settleBeneficiaries = read('beneficiaries', () => accountService.getBeneficiaries().then(toArr))
+        .then(bens => { if (version === loadVersion.current) setBeneficiaries(bens || []); })
+        .catch(() => {});
+      const settleTickets = read('support', () => notificationService.listMyTickets().then(toArr))
+        .then(myTickets => {
+          if (version === loadVersion.current) {
+            setOpenTicketsCount(myTickets.filter((t) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(t.status || 'OPEN').toUpperCase())).length);
+          }
+        })
+        .catch(() => {});
+      const settleTxns = transactionsRequest
+        .then(perAccount => {
+          if (version !== loadVersion.current) return;
+          setSummaryReady(true);
+          setSummaryError(false);
+          const allTxns = (perAccount || []).flat().sort((a, b) => String(b.valueDate || b.date || b.createdAt || '').localeCompare(String(a.valueDate || a.date || a.createdAt || '')));
+          setRecentTxns(allTxns.slice(0, 12));
+          const now = new Date();
+          const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+          setMonthTxns(allTxns.filter(t => String(t.valueDate || t.createdAt || '').slice(0, 7) === currentYearMonth));
+        })
+        .catch(() => {
+          if (version === loadVersion.current) {
+            setSummaryReady(true);
+            setSummaryError(true);
+          }
+        });
+
+      const [, profile, kycInfo, rawAccApps, rawLoanApps, rawCardApps, rawInvApps] = await Promise.all([
+        accountsRequest,
+        read('kyc:profile', () => customerService.getProfile()).catch(() => null),
+        read('kyc', () => customerService.getKycStatus()).catch(() => null),
+        read('accountApps', () => accountService.getApplications({}).then(toArr)).catch(() => []),
+        read('loans:applications', () => loanService.listMyLoanApplications().then(toArr)).catch(() => []),
+        read('cardApps', () => cardService.getCardApplications().then(toArr)).catch(() => []),
+        read('investments:applications', () => investmentService.listMyApplications().then(toArr)).catch(() => []),
+        settleHoldings,
+        settleCards,
+        settleLoans,
+        settleBeneficiaries,
+        settleTickets,
+        settleTxns,
       ]);
+      if (version !== loadVersion.current) return;
       const apps = [
         ...rawAccApps.map((a) => ({ ...a, _category: 'Account', initialFundingAmount: a.initialFundingAmount ?? a.initialFunding ?? 0 })),
         ...rawLoanApps.map((l) => ({ ...l, _category: 'Loan', productName: l.productName || l.productCode || 'Loan Application', initialFundingAmount: l.requestedAmount ?? l.amount ?? 0 })),
@@ -337,40 +410,21 @@ export default function DashboardPage() {
         ...rawInvApps.map((i) => ({ ...i, _category: 'Investment', productName: i.productName || i.productCode || 'Investment Application', initialFundingAmount: i.principalAmount ?? i.monthlyAmount ?? i.annualAmount ?? 0 })),
       ].sort((a, b) => new Date(b.submittedAt || b.appliedAt || b.createdAt || 0) - new Date(a.submittedAt || a.appliedAt || a.createdAt || 0));
 
-      setAccounts(accs || []);
-      setHoldings(hlds || []);
-      setCards(crds || []);
-      setLoans(myLoans || []);
-      setBeneficiaries(bens || []);
-      setOpenTicketsCount(myTickets.filter((t) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(t.status || 'OPEN').toUpperCase())).length);
-
-      const perAccount = await Promise.all(
-        (accs || []).map(async (a) => {
-          const txns = toArr(await accountService.getTransactions(a.id || a.accountId));
-          return txns.map((t) => ({ ...t, account: a }));
-        }),
-      );
-      const allTxns = perAccount.flat().sort((a, b) => String(b.valueDate || b.date || b.createdAt || '').localeCompare(String(a.valueDate || a.date || a.createdAt || '')));
-      setRecentTxns(allTxns.slice(0, 12));
-
-      const now = new Date();
-      const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const inMonth = allTxns.filter(t => String(t.valueDate || t.createdAt || '').slice(0, 7) === currentYearMonth);
-      setMonthTxns(inMonth);
-
       let status = kycInfo?.status || profile?.kycStatus || profile?.customer?.kycStatus || profile?.kycCase?.status || 'NOT_SUBMITTED';
       if (status === 'APPROVED') status = 'VERIFIED';
       setKycStatus(status);
       setApplications((apps || []).filter((a) => ACTIVE_APP_STATUSES.includes(String(a.status || '').toUpperCase())));
-      setUnread(unreadN || 0);
-    } catch (err) {
-      setLoadError(err.message || 'We could not load your dashboard. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  }, [customerId]);
 
-  useEffect(() => { load(); }, [load, dbTick]);
+    } catch (err) {
+      if (version !== loadVersion.current) return;
+      if (balanceReady) setSummaryError(true);
+      else setLoadError(err.message || 'We could not load your dashboard. Please try again.');
+    } finally {
+      if (version === loadVersion.current) setLoading(false);
+    }
+  }, [customerId, read]);
+
+  useEffect(() => { load(); return () => { loadVersion.current++; }; }, [load]);
 
   if (loading) return <PageLoading />;
 
@@ -381,7 +435,7 @@ export default function DashboardPage() {
         icon={Wallet}
         title="Your dashboard didn’t load"
         body={loadError}
-        action={<Button onClick={load}>Try again</Button>}
+        action={<Button onClick={() => refresh()}>Try again</Button>}
       />
     );
   }
@@ -534,7 +588,7 @@ export default function DashboardPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-semibold text-ink-900">{svc.title}</span>
-                        <span className="rounded bg-bank-primary/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-bank-primary">
+                        <span className="rounded bg-bank-primary/10 px-1.5 py-0.5 text-xs font-bold uppercase tracking-wider text-bank-primary">
                           {svc.section}
                         </span>
                       </div>
@@ -576,56 +630,103 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Lead Summary: Privacy-conscious Account Balance */}
+      {/* IDFC-style Hero Balance + Quick Actions */}
       <Reveal treatment="B" staggerIndex={0}>
-        <div className="rounded-xl bg-white border border-ink-200/80 px-5 py-6 text-ink-900 shadow-card sm:px-6">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">Total balance</p>
-                <button
-                  type="button"
-                  onClick={toggleShowBalance}
-                  className="inline-flex items-center gap-1 rounded bg-porcelain-100 border border-ink-200 px-2 py-0.5 text-xs font-medium text-ink-600 hover:text-ink-900"
-                  title={showBalance ? 'Click to hide balance' : 'Click to reveal balance'}
-                >
-                  {showBalance ? (
-                    <>
-                      <EyeOff className="h-3 w-3" />
-                      <span>Hide</span>
-                    </>
-                  ) : (
-                    <>
-                      <Eye className="h-3 w-3" />
-                      <span>Show</span>
-                    </>
-                  )}
-                </button>
+        <div className="space-y-4">
+          <div className="rounded-2xl bg-gradient-to-br from-[#981a1d] via-[#561013] to-[#141112] px-5 py-6 text-white shadow-lg border border-white/10 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/80">Total Balance</p>
+                  <button
+                    type="button"
+                    onClick={toggleShowBalance}
+                    className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-white/25 transition-colors"
+                    title={showBalance ? 'Click to hide balance' : 'Click to reveal balance'}
+                  >
+                    {showBalance ? (
+                      <>
+                        <EyeOff className="h-3 w-3" />
+                        <span>Hide</span>
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="h-3 w-3" />
+                        <span>Show</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="tnum mt-2 font-sans text-3xl font-bold tracking-tight sm:text-4xl text-white">{money(totalBalance)}</p>
+                <p className="mt-1 text-xs text-white/75">
+                  Across {accounts.length} active {accounts.length === 1 ? 'account' : 'accounts'}
+                </p>
               </div>
-              <p className="tnum mt-2 font-sans text-3xl font-bold sm:text-4xl text-ink-900">{money(totalBalance)}</p>
-              <p className="mt-1 text-[13px] text-ink-500">
-                Across {accounts.length} active {accounts.length === 1 ? 'account' : 'accounts'}
-              </p>
+
+              {primaryAccount && (
+                <Link
+                  to={`/portal/accounts/${primaryAccount.accountId}`}
+                  className="flex items-center gap-3 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-white backdrop-blur-xs transition-colors hover:bg-white/20"
+                >
+                  <div className="min-w-0">
+                    <span className="block truncate text-xs font-semibold text-white">{typeLabel(primaryAccount.accountType)}</span>
+                    <span className="tnum block text-[11px] text-white/75">{maskAccount(primaryAccount.accountNumber)}</span>
+                  </div>
+                  <span className="tnum text-sm font-bold text-white">{money(primaryAccount.balance)}</span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-white/75" aria-hidden />
+                </Link>
+              )}
             </div>
           </div>
 
-          {primaryAccount && (
-            <Link
-              to={`/portal/accounts/${primaryAccount.accountId}`}
-              className="mt-6 flex items-center gap-3 border-t border-ink-100 pt-4 text-ink-800 transition-colors hover:text-bank-primary"
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-semibold text-ink-900">{typeLabel(primaryAccount.accountType)}</span>
-                <span className="tnum block text-[13px] text-ink-500">{maskAccount(primaryAccount.accountNumber)}</span>
-              </span>
-              <span className="tnum text-sm font-bold text-bank-primary">{money(primaryAccount.balance)}</span>
-              <ChevronRight className="h-4.5 w-4.5 shrink-0 text-ink-400" aria-hidden />
-            </Link>
-          )}
+          <Card className="overflow-hidden border border-ink-200/80 shadow-xs">
+            <div className="grid grid-cols-2 gap-px bg-ink-100 sm:grid-cols-3 lg:grid-cols-5">
+              {TOP_FREQUENT_ACTIONS.map((q) => (
+                <Link
+                  key={q.to + q.label}
+                  to={q.to}
+                  className="bg-white p-4 transition-all hover:bg-bank-primary/[0.025] group"
+                >
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-bank-primary-light text-bank-primary group-hover:bg-bank-primary group-hover:text-white transition-colors">
+                    <q.icon className="h-5 w-5" aria-hidden />
+                  </div>
+                  <span className="mt-3 block text-sm font-semibold text-ink-900">{q.label}</span>
+                  <span className="mt-0.5 block text-xs text-ink-500">{q.sub}</span>
+                </Link>
+              ))}
+            </div>
+            {beneficiaries.length > 0 && (
+              <div className="border-t border-ink-100 bg-porcelain-50/70 px-4 py-3 sm:px-5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-[13px] font-semibold text-ink-700">Pay again:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {beneficiaries.slice(0, 4).map((b) => (
+                      <Link
+                        key={b.id}
+                        to={`/portal/transfers?beneficiary=${b.id}`}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-ink-800 hover:border-bank-primary hover:text-bank-primary transition-colors"
+                      >
+                        <span>{b.name}</span>
+                        <span className="text-ink-400">· {b.bankName}</span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </Card>
         </div>
       </Reveal>
 
-      {/* Fix 10: Upcoming Obligations Strip (Rendered ONLY when non-empty) */}
+      {summaryError && (
+        <div role="alert" className="flex items-center gap-3 text-sm">
+          Some dashboard information is unavailable.
+          <Button size="sm" onClick={() => refresh()}>Retry</Button>
+        </div>
+      )}
+      {!summaryReady && !summaryError && <p role="status">Loading activity and applications…</p>}
+      {summaryReady && <>
+      {/* Upcoming obligations */}
       {hasObligations && (
         <section aria-label="Upcoming Obligations">
           <SubHead title="Upcoming Obligations" />
@@ -699,50 +800,7 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* Top Frequent Actions */}
-      <Reveal treatment="B" staggerIndex={1}>
-        <section aria-label="Frequent Actions">
-          <SubHead title="Frequent Actions" />
-          <Card className="overflow-hidden border border-ink-100 shadow-sm">
-            <div className="grid grid-cols-2 gap-px bg-ink-100 sm:grid-cols-3 lg:grid-cols-5">
-              {TOP_FREQUENT_ACTIONS.map((q) => (
-                <Link
-                  key={q.to + q.label}
-                  to={q.to}
-                  className="bg-white p-4 transition-all hover:bg-midnight-50/60 group"
-                >
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-bank-primary-light text-bank-primary group-hover:bg-bank-primary group-hover:text-white transition-colors">
-                    <q.icon className="h-5 w-5" aria-hidden />
-                  </div>
-                  <span className="mt-3 block text-sm font-semibold text-ink-900">{q.label}</span>
-                  <span className="mt-0.5 block text-xs text-ink-500">{q.sub}</span>
-                </Link>
-              ))}
-            </div>
-
-            {/* Fix 10: Quick Pay / Pay again row */}
-            {beneficiaries.length > 0 && (
-              <div className="border-t border-ink-100 bg-porcelain-50/70 px-4 py-3 sm:px-5">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-[13px] font-semibold text-ink-700">Pay again:</span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {beneficiaries.slice(0, 4).map((b) => (
-                      <Link
-                        key={b.id}
-                        to={`/portal/transfers?beneficiary=${b.id}`}
-                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-ink-200 bg-white px-3.5 py-2 text-xs font-semibold text-ink-800 hover:border-midnight-500 hover:text-midnight-950 transition-colors shadow-xs"
-                      >
-                        <span>{b.name}</span>
-                        <span className="text-ink-400">· {b.bankName}</span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </Card>
-        </section>
-      </Reveal>
+      {/* Frequent Actions integrated into hero above */}
 
       {/* Accounts & Quick Portfolio Distribution */}
       <section>
@@ -795,7 +853,7 @@ export default function DashboardPage() {
               <div>
                 <p className="text-xs text-ink-500">Total Credits</p>
                 <p className="tnum font-sans text-base font-semibold text-success-700">
-                  {showBalance ? formatINR(monthCredits) : '••••••'}
+                  {summaryError ? 'Unavailable' : showBalance ? formatINR(monthCredits) : '••••••'}
                 </p>
               </div>
             </div>
@@ -808,7 +866,7 @@ export default function DashboardPage() {
               <div>
                 <p className="text-xs text-ink-500">Total Debits</p>
                 <p className="tnum font-sans text-base font-semibold text-ink-900">
-                  {showBalance ? formatINR(monthDebits) : '••••••'}
+                  {summaryError ? 'Unavailable' : showBalance ? formatINR(monthDebits) : '••••••'}
                 </p>
               </div>
             </div>
@@ -874,7 +932,7 @@ export default function DashboardPage() {
               <Card className="p-3.5 h-full hover:border-midnight-400 transition-colors shadow-sm">
                 <p className="tnum font-sans text-xl font-bold text-midnight-950">{item.value}</p>
                 <p className="mt-0.5 text-xs font-semibold text-ink-800">{item.label}</p>
-                <p className="mt-0.5 text-[11px] text-ink-500">{item.sub}</p>
+                <p className="mt-0.5 text-xs text-ink-500">{item.sub}</p>
               </Card>
             </Link>
           ))}
@@ -919,7 +977,9 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {filteredTxns.length === 0 ? (
+            {summaryError ? (
+              <p className="p-8 text-center text-sm">Transactions unavailable.</p>
+            ) : filteredTxns.length === 0 ? (
               <div className="p-8 text-center text-[13px] text-ink-500">
                 No transactions match your search filter.
               </div>
@@ -1001,6 +1061,7 @@ export default function DashboardPage() {
         </section>
 
       </div>
+      </>}
     </div>
   );
 }

@@ -1,11 +1,11 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, CreditCard, Search, X } from 'lucide-react';
 import {
   Button, EmptyState, Field, FormError, Input, Modal, PageLoading,
-  SectionHeader, Select, StatusChip, Table, Tabs, Textarea, useToast,
+  SectionHeader, Select, StatusChip, Table, Tabs, Textarea, lockBodyScroll, unlockBodyScroll, useToast,
 } from '../../../components/ui.jsx';
-import { ageOf, formatDate, formatDateTime, formatINR, statusLabel } from '../../../lib/format.js';
+import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
 import { getCardBySlug } from '../../../data/products.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
@@ -81,15 +81,13 @@ export default function ManagerCardsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('cardApps kyc catalogue');
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
-  const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const [detailId, setDetailId] = useState(null);
   const [reasonCode, setReasonCode] = useState('');
@@ -101,42 +99,40 @@ export default function ManagerCardsPage() {
   const [linkedAccount, setLinkedAccount] = useState(null);
   const [issueResult, setIssueResult] = useState(null);
 
-  const load = useCallback(async () => {
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const matchesTab = (status) => {
+      if (!tab || tab === 'ALL') return true;
+      if (tab === 'UNDER_REVIEW') return PENDING_CARD_STATUSES.includes(status);
+      if (tab === 'APPROVED') return ['APPROVED', 'ISSUED'].includes(status);
+      if (tab === 'REJECTED') return ['REJECTED', 'DECLINED'].includes(status);
+      return status === tab;
+    };
+    return allRows.filter((r) => matchesTab(r.status) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+  }, [allRows, tab, query]);
+
+  useEffect(() => {
+    let active = true;
     traceData('ManagerCardsQueue');
-    try {
-      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const all = toArr(await managerService.getCardApplications());
-      const q = query.trim().toLowerCase();
-      const matchesTab = (status) => {
-        if (!tab || tab === 'ALL') return true;
-        if (tab === 'UNDER_REVIEW') return PENDING_CARD_STATUSES.includes(status);
-        if (tab === 'APPROVED') return ['APPROVED', 'ISSUED'].includes(status);
-        if (tab === 'REJECTED') return ['REJECTED', 'DECLINED'].includes(status);
-        return status === tab;
-      };
-      const filtered = all.filter((r) => matchesTab(r.status) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
-      setAllRows(all);
-      setRows(filtered);
+    managerService.getCardApplications().then(result => {
+      if (!active) return;
+      setAllRows(Array.isArray(result) ? result : result?.data || result?.content || []);
       setLoadError('');
-    } catch (err) {
-      setLoadError(err?.message || 'Could not load card applications.');
-    } finally {
-      setLoading(false);
-    }
-  }, [tab, query]);
+    }).catch(err => {
+      if (active) setLoadError(err?.message || 'Could not load card applications.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [dbTick]);
 
-  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
-
-    useEffect(() => {
+  useEffect(() => {
     if (!detailId) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const onKey = (e) => {
       if (e.key === 'Escape' && !pendingAction) setDetailId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockBodyScroll();
       document.removeEventListener('keydown', onKey);
     };
   }, [detailId, pendingAction]);
@@ -228,7 +224,6 @@ export default function ManagerCardsPage() {
         const res = await managerService.approveCardApplication(detail.id, { limit: limitNum });
         setIssueResult(res);
         setPendingAction(null);
-        setRefreshKey((k) => k + 1);
         toast({
           title: 'Card issued',
           body: `Card application ${detail.id} approved with limit ${formatINR(limitNum)}. Card materialized in active ledger.`,
@@ -238,7 +233,6 @@ export default function ManagerCardsPage() {
           remarks: note.trim() || reasonCode || 'Card criteria not met'
         });
         setPendingAction(null);
-        setRefreshKey((k) => k + 1);
         toast({ title: 'Application declined', body: `${detail.id} has been declined and the customer notified.`, tone: 'info' });
       }
     } catch (err) {
@@ -343,7 +337,10 @@ export default function ManagerCardsPage() {
                 <DetailRow label="CIF">{customer?.id || detail.customerId || '—'}</DetailRow>
                 <DetailRow label="Email">{customer?.email || '—'}</DetailRow>
                 <DetailRow label="Mobile">{customer?.mobile || '—'}</DetailRow>
+                <DetailRow label="PAN">{customer?.pan ? maskPan(customer.pan) : '—'}</DetailRow>
+                <DetailRow label="Date of birth">{customer?.dob ? formatDate(customer.dob) : '—'}</DetailRow>
                 <DetailRow label="KYC status">{customer?.kycStatus ? <StatusChip status={customer.kycStatus} /> : '—'}</DetailRow>
+                <DetailRow label="Address">{formatAddress(customer?.address)}</DetailRow>
               </dl>
 
               <h4 className="mt-6 text-sm font-semibold text-midnight-950">Card terms</h4>

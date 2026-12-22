@@ -1,7 +1,41 @@
 // Customer & KYC Service
-import { apiRequest, getAccessToken, generateUUID } from './api.js';
+import { apiRequest, BASE_URL, getAccessToken, generateUUID } from './api.js';
 
-const BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
+// Only use the current customer's profile. Display masks aren't valid form inputs.
+export function applicationProfile(profile, customerId) {
+  if (!customerId || profile?.customerId !== customerId) return null;
+  const address = profile.customerAddress?.find(item => item.status === 'ACTIVE' && item.deliverable);
+  const mobile = profile.mobileNumber || profile.mobile || profile.phone;
+  return {
+    fullName: profile.fullName || profile.name,
+    dob: profile.dateOfBirth || profile.dob,
+    gender: profile.gender,
+    mobile: /^[6-9]\d{9}$/.test(mobile) ? mobile : '',
+    email: /^[^*\s@]+@[^*\s@]+$/.test(profile.email || '') ? profile.email : '',
+    pan: /^[A-Z]{5}\d{4}[A-Z]$/.test(profile.pan) ? profile.pan : '',
+    address: address && {
+      line1: address.addressLine1, city: address.city, state: address.state, pin: address.postalCode,
+    },
+  };
+}
+
+export function fillMissingProfileFields(form, record, edited) {
+  if (!record) return form;
+  const fields = {
+    fullName: record.fullName, dob: record.dob, gender: record.gender,
+    mobile: record.mobile, email: record.email, panNumber: record.pan,
+    addressLine: record.address?.line1, city: record.address?.city,
+    state: record.address?.state, pincode: record.address?.pin,
+    nameOnCard: record.fullName?.slice(0, 21),
+  };
+  let next = form;
+  for (const [key, value] of Object.entries(fields)) {
+    if (!value || form[key] || edited.has(key)) continue;
+    if (next === form) next = { ...form };
+    next[key] = value;
+  }
+  return next;
+}
 
 const ALLOWED_DOCUMENT_TYPES = new Set([
   'PAN',

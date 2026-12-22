@@ -12,7 +12,6 @@ import {
   KeyRound,
   Landmark,
   Nfc,
-  PackageCheck,
   Plane,
   Plus,
   RefreshCw,
@@ -39,7 +38,7 @@ import { CardVisual } from '../../../components/common/CardVisual.jsx';
 import { CARDS, getCardBySlug } from '../../../data/products.js';
 import { cardService } from '../../../services/cardService.js';
 import { accountService } from '../../../services/accountService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 import {customerService} from "../../../services/customerService.js";
 
@@ -95,7 +94,7 @@ function Toggle({ checked, onChange, disabled, label }) {
 }
 
 /* One issued card: visual, billing band (credit), controls, limits, services. */
-function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUnblockRequest, unblockingId, onRefresh }) {
+function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUnblockRequest, onCardActivated, unblockingId }) {
   const { toast } = useToast();
   const blocked = card.status === 'BLOCKED' || card.status === 'FROZEN';
   const isTemporaryBlock = card.blockType === 'TEMPORARY'
@@ -194,7 +193,6 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
         title: 'Transaction limits updated',
         body: 'Per-channel limits for ATM, POS, E-commerce and Contactless saved successfully.'
       });
-      onRefresh();
     } catch (err) {
       setChannelLimitsError(err?.detail || err?.message || 'Failed to update transaction limits.');
     } finally {
@@ -205,11 +203,18 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
   // Bill payment state
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [payOption, setPayOption] = useState('MIN'); // 'FULL' or 'MIN'
-  const [payAccountId, setPayAccountId] = useState(() => (accounts[0]?.id || ''));
+  const [payAccountId, setPayAccountId] = useState(() => (accounts[0]?.accountId || accounts[0]?.id || ''));
   const [paying, setPaying] = useState(false);
+
+  useEffect(() => {
+    if (!payAccountId && accounts.length > 0) {
+      setPayAccountId(accounts[0].accountId || accounts[0].id || '');
+    }
+  }, [accounts, payAccountId]);
 
   // PIN modal state
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const [oldPin, setOldPin] = useState('');
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
   const [pinError, setPinError] = useState('');
@@ -316,7 +321,6 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
         body: `₹${amountToPay.toLocaleString('en-IN')} paid towards ${card.productName}. Reference: ${res.reference || 'PAY-CARD'}`,
       });
       setPayModalOpen(false);
-      onRefresh();
     } catch (err) {
       toast({
         tone: 'error',
@@ -331,8 +335,18 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
   async function handleSetPin(e) {
     e.preventDefault();
     setPinError('');
+    if (!isInactive) {
+      if (!/^\d{4}$/.test(oldPin)) {
+        setPinError('Current PIN must be exactly 4 digits.');
+        return;
+      }
+      if (oldPin === pin) {
+        setPinError('New PIN must be different from your current PIN.');
+        return;
+      }
+    }
     if (!/^\d{4}$/.test(pin)) {
-      setPinError('PIN must be exactly 4 digits.');
+      setPinError('New PIN must be exactly 4 digits.');
       return;
     }
     if (pin !== confirmPin) {
@@ -342,13 +356,24 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
     traceForm('CardPinSet', { cardId: card.id, pin, confirmPin });
     setSavingPin(true);
     try {
-      await cardService.updateControls(card.id, { pinSet: true });
-      toast({
-        tone: 'success',
-        title: 'PIN set successfully',
-        body: `A new 4-digit PIN has been configured for card ending in ${String(card.number || '').slice(-4)}.`,
-      });
+      if (isInactive) {
+        const res = await cardService.activateCard(card.id, { pin });
+        onCardActivated?.(card.id, res);
+        toast({
+          tone: 'success',
+          title: 'Card activated & PIN set',
+          body: `Card ending in ${String(card.number || '').slice(-4)} is now active and ready to use.`,
+        });
+      } else {
+        await cardService.changePin(card.id, { oldPin, newPin: pin });
+        toast({
+          tone: 'success',
+          title: 'PIN updated',
+          body: `The 4-digit PIN for card ending in ${String(card.number || '').slice(-4)} has been updated.`,
+        });
+      }
       setPinModalOpen(false);
+      setOldPin('');
       setPin('');
       setConfirmPin('');
     } catch (err) {
@@ -384,7 +409,6 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
         body: `Replacement request (${app.id}) submitted. It will be dispatched after approval.`,
       });
       setReplaceModalOpen(false);
-      onRefresh();
     } catch (err) {
       toast({
         tone: 'error',
@@ -399,308 +423,451 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
   const last4 = card.number ? String(card.number).replace(/\s/g, '').slice(-4) : '••••';
   const available =
     isCredit && card.limit != null && card.outstanding != null ? Math.max(0, card.limit - card.outstanding) : null;
+  const isInactive = !blocked && card.status !== 'ACTIVE';
+  const [showChannelLimits, setShowChannelLimits] = useState(false);
+  const [cardTab, setCardTab] = useState('OVERVIEW'); // 'OVERVIEW' | 'CONTROLS'
+  const utilizationPct = isCredit && card.limit > 0 && card.outstanding != null
+    ? Math.min(100, Math.round((card.outstanding / card.limit) * 100))
+    : 0;
 
   return (
     <Card className="p-5 sm:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-base font-semibold text-midnight-950">{card.productName || 'FinEdge Card'}</p>
-          <span className="rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-xs font-bold tracking-wide text-ink-600">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink-100 pb-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <p className="text-lg font-semibold text-midnight-950">{card.productName || 'FinEdge Card'}</p>
+          <span className="rounded-md border border-ink-200 bg-porcelain-50 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-ink-600">
             {card.kind} · {card.network}
           </span>
         </div>
         {blocked ? (
-          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${card.blockType === 'TEMPORARY' ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
-            {card.blockType === 'TEMPORARY' ? 'TEMPORARILY BLOCKED' : 'PERMANENTLY BLOCKED'}
+          <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${card.blockType === 'TEMPORARY' ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
+            {card.blockType === 'TEMPORARY' ? 'Temporarily Blocked' : 'Permanently Blocked'}
           </span>
         ) : (
           <StatusChip status={card.status} />
         )}
       </div>
 
-      {/* Card visual — true card aspect ratio */}
-      <TiltCard maxTilt={8} sweepKey={card.id || card.number || 'portal-card'} className="w-full max-w-md mt-4">
-        <CardVisual
-          card={card}
-          holderName={holderName}
-          shadow={false}
-          className={blocked ? 'opacity-80' : ''}
-        />
-      </TiltCard>
-      <p className="mt-2 text-[13px] text-ink-500">
-        Card number {maskCard(card.number)}
-        {card.dispatchRef ? <> · Dispatch reference {card.dispatchRef}</> : null}
-      </p>
-
-      {/* Billing band — credit cards only */}
-      {isCredit && (
-        <div className="mt-5 rounded-lg border border-ink-100 bg-porcelain-100/70 px-4 py-4">
-          <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <div>
-              <dt className="text-xs text-ink-500">Outstanding</dt>
-              <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
-                {card.outstanding != null ? formatINR(card.outstanding) : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-500">Minimum due</dt>
-              <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
-                {card.minDue != null ? formatINR(card.minDue) : '—'}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-500">Due date</dt>
-              <dd className="mt-0.5 text-base font-semibold text-ink-900">{formatDate(card.dueDate)}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-ink-500">Credit limit</dt>
-              <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
-                {card.limit != null ? formatINR(card.limit) : '—'}
-              </dd>
-              {available != null && (
-                <dd className="tnum text-xs text-ink-500">Available {formatINR(available)}</dd>
-              )}
-            </div>
-          </dl>
-          <div className="mt-4 flex items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              disabled={disabled || (card.outstanding || 0) <= 0}
-              onClick={() => setPayModalOpen(true)}
-            >
-              Pay now
-            </Button>
-            <span className="text-xs text-ink-500">Simulated settlement from linked account</span>
-          </div>
-        </div>
-      )}
-
-      {/* Controls */}
-      <div className="mt-6">
-        <p className="flex items-center gap-2 text-sm font-semibold text-ink-800">
-          <ShieldCheck className="h-4 w-4 text-midnight-700" aria-hidden /> Card controls
-        </p>
-        {blocked && (
-          <p className="mt-1.5 text-[13px] text-ink-500">
-            This card is blocked. Controls are disabled — please contact support if you need a replacement.
-          </p>
-        )}
-        <ul className="mt-3 divide-y divide-ink-100 rounded-lg border border-ink-100">
-          {CHANNELS.map((ch) => (
-            <li key={ch.key} className="flex items-center gap-3 px-4 py-3">
-              <ch.icon className="h-5 w-5 shrink-0 text-midnight-700" aria-hidden />
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-ink-800">{ch.label}</span>
-                <span className="block text-[13px] text-ink-500">{ch.hint}</span>
-              </span>
-              <Toggle
-                label={ch.label}
-                checked={!!controls[ch.key]}
-                disabled={disabled}
-                onChange={() => toggleChannel(ch.key)}
+      {/* IDFC-style 2-Column Workspace */}
+      <div className="mt-5 grid gap-6 lg:grid-cols-[330px_1fr] lg:items-start">
+        {/* Left: Card Visual + Quick Action Tiles */}
+        <div className="space-y-4">
+          <div>
+            <TiltCard maxTilt={8} sweepKey={card.id || card.number || 'portal-card'} className="w-full max-w-[330px]">
+              <CardVisual
+                card={card}
+                holderName={holderName}
+                shadow={false}
+                className={blocked || isInactive ? 'opacity-80' : ''}
               />
-            </li>
-          ))}
-        </ul>
-      </div>
+            </TiltCard>
+            <p className="mt-2.5 text-xs text-ink-500">
+              Card {maskCard(card.number)}
+              {card.dispatchRef ? <> · Ref {card.dispatchRef}</> : null}
+            </p>
+          </div>
 
-      {/* Limits — bounded by product specification */}
-      <div className="mt-6 space-y-5">
-        <div>
-          <div className="flex items-baseline justify-between gap-3">
-            <label htmlFor={`${card.id}-spend`} className="text-sm font-medium text-ink-800">
-              Daily spend limit (POS & Online)
-            </label>
-            <span className="tnum text-sm font-semibold text-midnight-900">
-              {formatINRWhole(draftLimits.dailySpend)}
-            </span>
-          </div>
-          <input
-            id={`${card.id}-spend`}
-            type="range"
-            min={5000}
-            max={posMax}
-            step={5000}
-            value={draftLimits.dailySpend}
-            disabled={disabled}
-            aria-valuetext={formatINRWhole(draftLimits.dailySpend)}
-            onChange={(e) =>
-              setDraftLimits((prev) => ({ ...prev, dailySpend: Number(e.target.value) }))
-            }
-            onPointerDown={() => { draggingRef.current = true; }}
-            onMouseUp={commitLimits}
-            onTouchEnd={commitLimits}
-            onKeyUp={commitLimits}
-            className="mt-2 w-full accent-midnight-800 disabled:opacity-50"
-          />
-          <div className="tnum mt-1 flex justify-between text-xs text-ink-500">
-            <span>₹5,000</span>
-            <span>Max: {formatINRWhole(posMax)}</span>
-          </div>
-        </div>
+          {/* 2x2 Quick Action Tiles */}
+          <div className="grid grid-cols-2 gap-2.5">
+            {isInactive ? (
+              <button
+                type="button"
+                onClick={() => setPinModalOpen(true)}
+                className="flex items-center gap-2 rounded-lg border border-bank-primary bg-bank-primary-light/60 px-3 py-2.5 text-left text-xs font-semibold text-bank-primary hover:bg-bank-primary-light transition-colors"
+              >
+                <KeyRound className="h-4 w-4 shrink-0" aria-hidden />
+                <span>Activate &amp; Set PIN</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={blocked}
+                onClick={() => setPinModalOpen(true)}
+                className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-ink-800 hover:border-bank-primary/50 hover:bg-porcelain-50 disabled:opacity-50 transition-colors"
+              >
+                <KeyRound className="h-4 w-4 shrink-0 text-bank-primary" aria-hidden />
+                <span>Change PIN</span>
+              </button>
+            )}
 
-        <div>
-          <div className="flex items-baseline justify-between gap-3">
-            <label htmlFor={`${card.id}-atm`} className="text-sm font-medium text-ink-800">
-              ATM withdrawal limit (per day)
-            </label>
-            <span className="tnum text-sm font-semibold text-midnight-900">
-              {formatINRWhole(draftLimits.atmWithdrawal)}
-            </span>
-          </div>
-          <input
-            id={`${card.id}-atm`}
-            type="range"
-            min={5000}
-            max={atmMax}
-            step={5000}
-            value={draftLimits.atmWithdrawal}
-            disabled={disabled}
-            aria-valuetext={formatINRWhole(draftLimits.atmWithdrawal)}
-            onChange={(e) =>
-              setDraftLimits((prev) => ({ ...prev, atmWithdrawal: Number(e.target.value) }))
-            }
-            onPointerDown={() => { draggingRef.current = true; }}
-            onMouseUp={commitLimits}
-            onTouchEnd={commitLimits}
-            onKeyUp={commitLimits}
-            className="mt-2 w-full accent-midnight-800 disabled:opacity-50"
-          />
-          <div className="tnum mt-1 flex justify-between text-xs text-ink-500">
-            <span>₹5,000</span>
-            <span>Max: {formatINRWhole(atmMax)}</span>
-          </div>
-        </div>
-        <p className="text-[13px] text-ink-500">Limits save when you release the slider.</p>
-      </div>
+            {blocked && isTemporaryBlock ? (
+              <button
+                type="button"
+                disabled={unblockingId === (card.cardId || card.id)}
+                onClick={() => onUnblockRequest(card)}
+                className="flex items-center gap-2 rounded-lg border border-emerald-600 bg-emerald-50 px-3 py-2.5 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden />
+                <span>{unblockingId === (card.cardId || card.id) ? 'Unblocking...' : 'Unblock Card'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={blocked}
+                onClick={() => onBlockRequest(card)}
+                className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-danger-600 hover:border-danger-600/40 hover:bg-danger-50/40 disabled:opacity-50 transition-colors"
+              >
+                <Ban className="h-4 w-4 shrink-0" aria-hidden />
+                <span>Freeze / Block</span>
+              </button>
+            )}
 
-      {/* Part 8(b): Per-Channel Transaction Limits */}
-      <div className="mt-6 rounded-lg border border-ink-200 bg-porcelain-50/80 p-4">
-        <div className="mb-3">
-          <p className="text-sm font-semibold text-ink-900">Per-Channel Transaction Limits (₹)</p>
-          <p className="text-xs text-ink-500">View and set independent daily limits in ₹ for each payment channel.</p>
-        </div>
-        {channelLimitsError && (
-          <div className="mb-3">
-            <FormError message={channelLimitsError} />
-          </div>
-        )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label htmlFor={`${card.id}-channel-atm`} className="block text-xs font-semibold text-ink-700 mb-1">
-              ATM Withdrawal Limit (₹)
-            </label>
-            <Input
-              id={`${card.id}-channel-atm`}
-              name="atm"
-              aria-label="ATM transaction limit"
-              type="number"
-              min="0"
-              value={channelLimits.atm}
-              disabled={disabled}
-              onChange={(e) => setChannelLimits(prev => ({ ...prev, atm: e.target.value }))}
-              placeholder="25000"
-            />
-            <p className="mt-1 text-[11px] text-ink-500">Effective: {formatINR(Number(card.limits?.atm ?? channelLimits.atm))}</p>
-          </div>
-          <div>
-            <label htmlFor={`${card.id}-channel-pos`} className="block text-xs font-semibold text-ink-700 mb-1">
-              POS In-Store Limit (₹)
-            </label>
-            <Input
-              id={`${card.id}-channel-pos`}
-              name="pos"
-              aria-label="POS transaction limit"
-              type="number"
-              min="0"
-              value={channelLimits.pos}
-              disabled={disabled}
-              onChange={(e) => setChannelLimits(prev => ({ ...prev, pos: e.target.value }))}
-              placeholder="100000"
-            />
-            <p className="mt-1 text-[11px] text-ink-500">Effective: {formatINR(Number(card.limits?.pos ?? channelLimits.pos))}</p>
-          </div>
-          <div>
-            <label htmlFor={`${card.id}-channel-ecommerce`} className="block text-xs font-semibold text-ink-700 mb-1">
-              E-commerce Online Limit (₹)
-            </label>
-            <Input
-              id={`${card.id}-channel-ecommerce`}
-              name="ecommerce"
-              aria-label="E-commerce transaction limit"
-              type="number"
-              min="0"
-              value={channelLimits.ecommerce}
-              disabled={disabled}
-              onChange={(e) => setChannelLimits(prev => ({ ...prev, ecommerce: e.target.value }))}
-              placeholder="100000"
-            />
-            <p className="mt-1 text-[11px] text-ink-500">Effective: {formatINR(Number(card.limits?.ecommerce ?? channelLimits.ecommerce))}</p>
-          </div>
-          <div>
-            <label htmlFor={`${card.id}-channel-contactless`} className="block text-xs font-semibold text-ink-700 mb-1">
-              Contactless Tap & Pay Limit (₹)
-            </label>
-            <Input
-              id={`${card.id}-channel-contactless`}
-              name="contactless"
-              aria-label="Contactless transaction limit"
-              type="number"
-              min="0"
-              value={channelLimits.contactless}
-              disabled={disabled}
-              onChange={(e) => setChannelLimits(prev => ({ ...prev, contactless: e.target.value }))}
-              placeholder="5000"
-            />
-            <p className="mt-1 text-[11px] text-ink-500">Effective: {formatINR(Number(card.limits?.contactless ?? channelLimits.contactless))}</p>
-          </div>
-        </div>
-        <div className="mt-3 flex justify-end">
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={handleSaveChannelLimits}
-            loading={savingChannelLimits}
-            disabled={disabled}
-          >
-            Save channel limits
-          </Button>
-        </div>
-      </div>
+            {isCredit ? (
+              <button
+                type="button"
+                disabled={disabled || (card.outstanding || 0) <= 0}
+                onClick={() => setPayModalOpen(true)}
+                className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-ink-800 hover:border-bank-primary/50 hover:bg-porcelain-50 disabled:opacity-50 transition-colors"
+              >
+                <Banknote className="h-4 w-4 shrink-0 text-bank-primary" aria-hidden />
+                <span>Pay Card Bill</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCardTab('CONTROLS')}
+                className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-ink-800 hover:border-bank-primary/50 hover:bg-porcelain-50 transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4 shrink-0 text-bank-primary" aria-hidden />
+                <span>Channel Controls</span>
+              </button>
+            )}
 
-      {/* Services footer */}
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-ink-100 pt-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {!blocked && (
-            <>
-              <Button type="button" variant="secondary" size="sm" onClick={() => setPinModalOpen(true)}>
-                <KeyRound className="h-4 w-4" aria-hidden /> Set / Change PIN
-              </Button>
-              <Button type="button" variant="secondary" size="sm" onClick={() => setReplaceModalOpen(true)}>
-                <RefreshCw className="h-4 w-4" aria-hidden /> Request replacement
-              </Button>
-            </>
-          )}
-          {blocked && isTemporaryBlock && (
-            <Button
+            <button
               type="button"
-              variant="primary"
-              size="sm"
-              loading={unblockingId === (card.cardId || card.id)}
-              onClick={() => onUnblockRequest(card)}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white"
+              disabled={blocked}
+              onClick={() => setReplaceModalOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2.5 text-left text-xs font-semibold text-ink-800 hover:border-bank-primary/50 hover:bg-porcelain-50 disabled:opacity-50 transition-colors"
             >
-              <ShieldCheck className="h-4 w-4" aria-hidden /> Unblock card
-            </Button>
+              <RefreshCw className="h-4 w-4 shrink-0 text-ink-600" aria-hidden />
+              <span>Replace Card</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right: Activation Alert + Tabbed Overview / Controls */}
+        <div className="space-y-4">
+          {isInactive && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+              <div>
+                <p className="font-semibold">Card is not active now</p>
+                <p className="mt-0.5 text-amber-800">
+                  Your card has been approved and issued. Activate it and set a 4-digit PIN to start using it.
+                </p>
+              </div>
+              <Button type="button" variant="primary" size="sm" onClick={() => setPinModalOpen(true)}>
+                Activate card now
+              </Button>
+            </div>
+          )}
+
+          {/* Clean Tab Switcher */}
+          <div className="flex gap-1 border-b border-ink-200">
+            <button
+              type="button"
+              onClick={() => setCardTab('OVERVIEW')}
+              className={`-mb-px border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors ${
+                cardTab === 'OVERVIEW'
+                  ? 'border-bank-primary text-bank-primary'
+                  : 'border-transparent text-ink-500 hover:text-ink-800'
+              }`}
+            >
+              Overview &amp; Limits
+            </button>
+            <button
+              type="button"
+              onClick={() => setCardTab('CONTROLS')}
+              className={`-mb-px border-b-2 px-3.5 py-2 text-xs font-semibold transition-colors ${
+                cardTab === 'CONTROLS'
+                  ? 'border-bank-primary text-bank-primary'
+                  : 'border-transparent text-ink-500 hover:text-ink-800'
+              }`}
+            >
+              Card Controls
+            </button>
+          </div>
+
+          {cardTab === 'OVERVIEW' ? (
+            <div className="space-y-4">
+              {/* Billing / Card Summary */}
+              {isCredit ? (
+                <div className="rounded-lg border border-ink-200/80 bg-porcelain-50/70 p-4 space-y-4">
+                  <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                    <div>
+                      <dt className="text-xs text-ink-500">Outstanding</dt>
+                      <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
+                        {card.outstanding != null ? formatINR(card.outstanding) : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Minimum due</dt>
+                      <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
+                        {card.minDue != null ? formatINR(card.minDue) : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Due date</dt>
+                      <dd className="mt-0.5 text-base font-semibold text-ink-900">{formatDate(card.dueDate)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Credit limit</dt>
+                      <dd className="tnum mt-0.5 text-base font-semibold text-ink-900">
+                        {card.limit != null ? formatINR(card.limit) : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {card.limit > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between text-xs text-ink-500 mb-1.5">
+                        <span>Credit utilization ({utilizationPct}%)</span>
+                        <span className="tnum font-medium text-ink-700">
+                          Available: {available != null ? formatINR(available) : '—'}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-ink-200/70">
+                        <div
+                          className="h-full rounded-full bg-bank-primary transition-all"
+                          style={{ width: `${utilizationPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-3 border-t border-ink-100 pt-3">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={disabled || (card.outstanding || 0) <= 0}
+                      onClick={() => setPayModalOpen(true)}
+                    >
+                      Pay now
+                    </Button>
+                    <span className="text-xs text-ink-500">Settle directly from a linked FinEdge account</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-ink-200/80 bg-porcelain-50/70 p-4">
+                  <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                    <div>
+                      <dt className="text-xs text-ink-500">Card status</dt>
+                      <dd className="mt-0.5 text-sm font-semibold text-ink-900">
+                        {blocked ? 'Blocked' : isInactive ? 'Not Active' : (card.status || 'Active')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Daily POS / Online</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-900">{formatINRWhole(draftLimits.dailySpend)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Daily ATM</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-900">{formatINRWhole(draftLimits.atmWithdrawal)}</dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
+
+              {/* Daily Spending Limits */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-sm font-semibold text-ink-800">Daily spending limits</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowChannelLimits((v) => !v)}
+                    className="text-xs font-semibold text-bank-primary hover:underline"
+                  >
+                    {showChannelLimits ? 'Hide per-channel limits' : 'Edit per-channel limits'}
+                  </button>
+                </div>
+
+                <div className="grid gap-4 rounded-lg border border-ink-200/80 bg-white p-4 sm:grid-cols-2">
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label htmlFor={`${card.id}-spend`} className="text-xs font-medium text-ink-700">
+                        POS &amp; Online
+                      </label>
+                      <span className="tnum text-sm font-semibold text-midnight-900">
+                        {formatINRWhole(draftLimits.dailySpend)}
+                      </span>
+                    </div>
+                    <input
+                      id={`${card.id}-spend`}
+                      type="range"
+                      min={5000}
+                      max={posMax}
+                      step={5000}
+                      value={draftLimits.dailySpend}
+                      disabled={disabled}
+                      aria-valuetext={formatINRWhole(draftLimits.dailySpend)}
+                      onChange={(e) =>
+                        setDraftLimits((prev) => ({ ...prev, dailySpend: Number(e.target.value) }))
+                      }
+                      onPointerDown={() => { draggingRef.current = true; }}
+                      onMouseUp={commitLimits}
+                      onTouchEnd={commitLimits}
+                      onKeyUp={commitLimits}
+                      className="mt-2 w-full accent-midnight-800 disabled:opacity-50"
+                    />
+                    <div className="tnum mt-1 flex justify-between text-[11px] text-ink-400">
+                      <span>₹5,000</span>
+                      <span>Max {formatINRWhole(posMax)}</span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label htmlFor={`${card.id}-atm`} className="text-xs font-medium text-ink-700">
+                        ATM withdrawal
+                      </label>
+                      <span className="tnum text-sm font-semibold text-midnight-900">
+                        {formatINRWhole(draftLimits.atmWithdrawal)}
+                      </span>
+                    </div>
+                    <input
+                      id={`${card.id}-atm`}
+                      type="range"
+                      min={5000}
+                      max={atmMax}
+                      step={5000}
+                      value={draftLimits.atmWithdrawal}
+                      disabled={disabled}
+                      aria-valuetext={formatINRWhole(draftLimits.atmWithdrawal)}
+                      onChange={(e) =>
+                        setDraftLimits((prev) => ({ ...prev, atmWithdrawal: Number(e.target.value) }))
+                      }
+                      onPointerDown={() => { draggingRef.current = true; }}
+                      onMouseUp={commitLimits}
+                      onTouchEnd={commitLimits}
+                      onKeyUp={commitLimits}
+                      className="mt-2 w-full accent-midnight-800 disabled:opacity-50"
+                    />
+                    <div className="tnum mt-1 flex justify-between text-[11px] text-ink-400">
+                      <span>₹5,000</span>
+                      <span>Max {formatINRWhole(atmMax)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {showChannelLimits && (
+                  <div className="rounded-lg border border-ink-200 bg-porcelain-50/80 p-4">
+                    <p className="mb-3 text-xs font-semibold uppercase tracking-wider text-ink-600">
+                      Per-channel daily limits (₹)
+                    </p>
+                    {channelLimitsError && (
+                      <div className="mb-3">
+                        <FormError message={channelLimitsError} />
+                      </div>
+                    )}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor={`${card.id}-channel-atm`} className="block text-xs font-semibold text-ink-700 mb-1">
+                          ATM Withdrawal (₹)
+                        </label>
+                        <Input
+                          id={`${card.id}-channel-atm`}
+                          name="atm"
+                          aria-label="ATM transaction limit"
+                          type="number"
+                          min="0"
+                          value={channelLimits.atm}
+                          disabled={disabled}
+                          onChange={(e) => setChannelLimits(prev => ({ ...prev, atm: e.target.value }))}
+                          placeholder="25000"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`${card.id}-channel-pos`} className="block text-xs font-semibold text-ink-700 mb-1">
+                          POS In-Store (₹)
+                        </label>
+                        <Input
+                          id={`${card.id}-channel-pos`}
+                          name="pos"
+                          aria-label="POS transaction limit"
+                          type="number"
+                          min="0"
+                          value={channelLimits.pos}
+                          disabled={disabled}
+                          onChange={(e) => setChannelLimits(prev => ({ ...prev, pos: e.target.value }))}
+                          placeholder="100000"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`${card.id}-channel-ecommerce`} className="block text-xs font-semibold text-ink-700 mb-1">
+                          E-commerce Online (₹)
+                        </label>
+                        <Input
+                          id={`${card.id}-channel-ecommerce`}
+                          name="ecommerce"
+                          aria-label="E-commerce transaction limit"
+                          type="number"
+                          min="0"
+                          value={channelLimits.ecommerce}
+                          disabled={disabled}
+                          onChange={(e) => setChannelLimits(prev => ({ ...prev, ecommerce: e.target.value }))}
+                          placeholder="100000"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`${card.id}-channel-contactless`} className="block text-xs font-semibold text-ink-700 mb-1">
+                          Contactless Tap &amp; Pay (₹)
+                        </label>
+                        <Input
+                          id={`${card.id}-channel-contactless`}
+                          name="contactless"
+                          aria-label="Contactless transaction limit"
+                          type="number"
+                          min="0"
+                          value={channelLimits.contactless}
+                          disabled={disabled}
+                          onChange={(e) => setChannelLimits(prev => ({ ...prev, contactless: e.target.value }))}
+                          placeholder="5000"
+                        />
+                      </div>
+                    </div>
+                    <div className="mt-3 flex justify-end">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={handleSaveChannelLimits}
+                        loading={savingChannelLimits}
+                        disabled={disabled}
+                      >
+                        Save channel limits
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div>
+              {blocked && (
+                <p className="mb-2 text-[13px] text-ink-500">
+                  This card is blocked. Unblock it or request a replacement to modify controls.
+                </p>
+              )}
+              <ul className="divide-y divide-ink-100 rounded-lg border border-ink-200/80 bg-white">
+                {CHANNELS.map((ch) => (
+                  <li key={ch.key} className="flex items-center gap-3 px-4 py-3">
+                    <ch.icon className="h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-ink-800">{ch.label}</span>
+                      <span className="block text-xs text-ink-500">{ch.hint}</span>
+                    </span>
+                    <Toggle
+                      label={ch.label}
+                      checked={!!controls[ch.key]}
+                      disabled={disabled}
+                      onChange={() => toggleChannel(ch.key)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </div>
-        {!blocked && (
-          <Button type="button" variant="danger" size="sm" onClick={() => onBlockRequest(card)}>
-            <Ban className="h-4 w-4" aria-hidden /> Block card
-          </Button>
-        )}
       </div>
 
       {/* Bill Pay Modal */}
@@ -762,11 +929,15 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
 
             <Field label="Debited from account" required>
               <Select value={payAccountId} onChange={(e) => setPayAccountId(e.target.value)}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.productName || a.type} · {maskAccount(a.accountNumber)} ({formatINR(a.balance)})
-                  </option>
-                ))}
+                <option value="">Select funding account</option>
+                {accounts.map((a) => {
+                  const accId = a.accountId || a.id;
+                  return (
+                    <option key={accId} value={accId}>
+                      {a.productName || a.type} · {maskAccount(a.accountNumber)} ({formatINR(a.balance)})
+                    </option>
+                  );
+                })}
               </Select>
             </Field>
           </div>
@@ -776,11 +947,11 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
       {/* Set PIN Modal */}
       <Modal
         open={pinModalOpen}
-        onClose={() => { setPinModalOpen(false); setPin(''); setConfirmPin(''); setPinError(''); }}
-        title="Set / Change ATM PIN"
+        onClose={() => { setPinModalOpen(false); setOldPin(''); setPin(''); setConfirmPin(''); setPinError(''); }}
+        title={isInactive ? 'Activate Card & Set PIN' : 'Change ATM PIN'}
         footer={
           <>
-            <Button type="button" variant="secondary" onClick={() => { setPinModalOpen(false); setPin(''); setConfirmPin(''); setPinError(''); }} disabled={savingPin}>
+            <Button type="button" variant="secondary" onClick={() => { setPinModalOpen(false); setOldPin(''); setPin(''); setConfirmPin(''); setPinError(''); }} disabled={savingPin}>
               Cancel
             </Button>
             <Button
@@ -788,29 +959,50 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
               variant="primary"
               onClick={handleSetPin}
               loading={savingPin}
-              disabled={savingPin || pin.length !== 4 || confirmPin.length !== 4 || pin !== confirmPin || !/^\d{4}$/.test(pin)}
+              disabled={
+                savingPin
+                || (!isInactive && (!/^\d{4}$/.test(oldPin) || oldPin === pin))
+                || pin.length !== 4
+                || confirmPin.length !== 4
+                || pin !== confirmPin
+                || !/^\d{4}$/.test(pin)
+              }
             >
-              Save new PIN
+              {isInactive ? 'Activate & Set PIN' : 'Save new PIN'}
             </Button>
           </>
         }
       >
         <form onSubmit={handleSetPin} className="space-y-4">
           <p className="text-sm text-ink-600">
-            Enter a confidential 4-digit PIN for ATM and retail chip-and-PIN transactions.
+            {isInactive
+              ? 'Set a confidential 4-digit PIN to activate your card for ATM and chip-and-PIN transactions.'
+              : 'Enter your current 4-digit PIN first, then choose a new 4-digit PIN.'}
           </p>
           <FormError message={pinError} />
-          <Field label="Enter 4-digit PIN" required>
+          {!isInactive && (
+            <Field label="Current 4-digit PIN" required>
+              <Input
+                type="password"
+                autoComplete="current-password"
+                maxLength={4}
+                placeholder="Enter current 4-digit PIN"
+                value={oldPin}
+                onChange={(e) => setOldPin(e.target.value.replace(/\D/g, ''))}
+              />
+            </Field>
+          )}
+          <Field label={isInactive ? 'Enter 4-digit PIN' : 'New 4-digit PIN'} required>
             <Input
               type="password"
               autoComplete="new-password"
               maxLength={4}
-              placeholder="Enter 4-digit PIN"
+              placeholder={isInactive ? 'Enter 4-digit PIN' : 'Enter new 4-digit PIN'}
               value={pin}
               onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
             />
           </Field>
-          <Field label="Confirm 4-digit PIN" required>
+          <Field label={isInactive ? 'Confirm 4-digit PIN' : 'Confirm new 4-digit PIN'} required>
             <Input
               type="password"
               autoComplete="new-password"
@@ -862,7 +1054,6 @@ function CardPanel({ card, accounts, holderName, actorName, onBlockRequest, onUn
 
 export default function CardsPage() {
   const { user } = useAuth();
-  useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
   const actorName = user?.name || 'Customer';
@@ -870,9 +1061,11 @@ export default function CardsPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [cards, setCards] = useState([]);
+  const [selectedCardId, setSelectedCardId] = useState(null);
+  const [cardTypeFilter, setCardTypeFilter] = useState('ALL');
   const [cardApplications, setCardApplications] = useState([]);
   const [accounts, setAccounts] = useState([]);
-  const [refreshCount, setRefreshCount] = useState(0);
+  const { read } = usePanelReads(customerId, 'cards cardApps accounts');
 
   // ---- block flow ----
   const [blockTarget, setBlockTarget] = useState(null);
@@ -913,9 +1106,9 @@ export default function CardsPage() {
       try {
         const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
         const [myCards, myApps, accs] = await Promise.all([
-          cardService.getCards().then(toArr),
-          cardService.getCardApplications().then(toArr),
-          accountService.getAccounts().then(toArr),
+          read('cards', () => cardService.getCards().then(toArr)),
+          read('cardApps', () => cardService.getCardApplications().then(toArr)),
+          read('accounts', () => accountService.getAccounts().then(toArr)),
         ]);
         if (!live) return;
         setCards(myCards || []);
@@ -936,7 +1129,7 @@ export default function CardsPage() {
     return () => {
       live = false;
     };
-  }, [customerId, refreshCount]);
+  }, [customerId, read]);
 
   async function confirmBlock() {
     if (!blockTarget) return;
@@ -947,6 +1140,14 @@ export default function CardsPage() {
         blockType: blockMode,
         reason: blockMode === 'TEMPORARY' ? 'TEMPORARY_FREEZE' : 'CUSTOMER_REQUEST',
       });
+      const targetId = blockTarget.cardId || blockTarget.id;
+      setCards((prev) =>
+        prev.map((c) =>
+          (c.cardId || c.id) === targetId
+            ? { ...c, status: 'BLOCKED', blockType: blockMode, blockReason: blockMode === 'TEMPORARY' ? 'TEMPORARY_FREEZE' : 'CUSTOMER_REQUEST' }
+            : c,
+        ),
+      );
       toast({
         tone: 'success',
         title: 'Card blocked',
@@ -955,7 +1156,6 @@ export default function CardsPage() {
       setBlockTarget(null);
       setBlockMode('TEMPORARY');
       setPermConfirmed(false);
-      setRefreshCount((c) => c + 1);
     } catch (err) {
       toast({
         tone: 'error',
@@ -973,12 +1173,18 @@ export default function CardsPage() {
     setUnblockingId(cardId);
     try {
       await cardService.unblockCard(cardId);
+      setCards((prev) =>
+        prev.map((c) =>
+          (c.cardId || c.id) === cardId
+            ? { ...c, status: 'ACTIVE', blockType: null, blockReason: null }
+            : c,
+        ),
+      );
       toast({
         tone: 'success',
         title: 'Card unblocked',
         body: `${targetCard.productName || 'Your card'} is now active and ready for use.`
       });
-      setRefreshCount((c) => c + 1);
     } catch (err) {
       toast({
         tone: 'error',
@@ -1051,6 +1257,16 @@ export default function CardsPage() {
         eyebrow="Cards"
         title="My cards"
         description="Manage your FinEdge credit and debit cards — billing, channel controls and daily limits — and apply for a new card when you need one."
+        action={(
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => document.getElementById('card-apply-heading')?.scrollIntoView({ behavior: 'smooth' })}
+          >
+            <Plus className="h-4 w-4" aria-hidden /> Apply for new card
+          </Button>
+        )}
       />
 
       {loadError && <FormError message={loadError} />}
@@ -1064,23 +1280,120 @@ export default function CardsPage() {
             title="No cards yet"
             body="You do not have an issued FinEdge card yet. Apply below and, once issued, your card will appear here with its controls and limits."
           />
-        ) : (
-          <div className="space-y-5">
-            {cards.map((card, idx) => (
-              <CardPanel
-                key={card.id || card.cardId || card.number || idx}
-                card={card}
-                accounts={accounts}
-                holderName={user?.name}
-                actorName={actorName}
-                onBlockRequest={setBlockTarget}
-                onUnblockRequest={confirmUnblock}
-                unblockingId={unblockingId}
-                onRefresh={() => setRefreshCount((c) => c + 1)}
-              />
-            ))}
-          </div>
-        )}
+        ) : (() => {
+          const creditCount = cards.filter((c) => c.kind === 'CREDIT').length;
+          const debitCount = cards.filter((c) => c.kind === 'DEBIT').length;
+          const visibleCards = cardTypeFilter === 'ALL'
+            ? cards
+            : cards.filter((c) => c.kind === cardTypeFilter);
+          const activeCard = visibleCards.find((c) => (c.cardId || c.id) === selectedCardId) || visibleCards[0] || cards[0];
+          const activeId = activeCard.cardId || activeCard.id;
+          return (
+            <div className="space-y-5">
+              {cards.length > 1 && (
+                <div className="space-y-3">
+                  {/* Card Type Filter */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { id: 'ALL', label: `All Cards (${cards.length})` },
+                      ...(creditCount > 0 ? [{ id: 'CREDIT', label: `Credit Cards (${creditCount})` }] : []),
+                      ...(debitCount > 0 ? [{ id: 'DEBIT', label: `Debit Cards (${debitCount})` }] : []),
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => {
+                          setCardTypeFilter(f.id);
+                          const nextList = f.id === 'ALL' ? cards : cards.filter((c) => c.kind === f.id);
+                          if (nextList.length > 0 && !nextList.some((c) => (c.cardId || c.id) === selectedCardId)) {
+                            setSelectedCardId(nextList[0].cardId || nextList[0].id);
+                          }
+                        }}
+                        className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                          cardTypeFilter === f.id
+                            ? 'bg-ink-900 text-white shadow-xs'
+                            : 'border border-ink-200 bg-white text-ink-600 hover:border-ink-300 hover:text-ink-900'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Structured Card Selector Grid */}
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" role="tablist" aria-label="Select a card">
+                    {visibleCards.map((c, idx) => {
+                      const cid = c.cardId || c.id || idx;
+                      const isSelected = cid === activeId;
+                      const isBlk = c.status === 'BLOCKED' || c.status === 'FROZEN';
+                      const isInact = !isBlk && c.status !== 'ACTIVE';
+                      const last4Digits = c.number ? String(c.number).replace(/\s/g, '').slice(-4) : '••••';
+                      const statusText = isBlk ? 'Blocked' : isInact ? 'Not Active' : 'Active';
+                      return (
+                        <button
+                          key={cid}
+                          type="button"
+                          role="tab"
+                          aria-selected={isSelected}
+                          onClick={() => setSelectedCardId(cid)}
+                          className={`group flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all duration-200 ${
+                            isSelected
+                              ? 'border-transparent bg-gradient-to-br from-[#981a1d] via-[#4a0d10] to-[#111111] text-white shadow-md ring-2 ring-bank-primary/30 scale-[1.01]'
+                              : 'border-ink-200/80 bg-white text-ink-900 hover:border-bank-primary/40 hover:-translate-y-0.5 hover:shadow-xs'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                isSelected ? 'bg-white/15 text-white' : 'bg-porcelain-100 text-ink-600'
+                              }`}
+                            >
+                              {c.kind || 'CARD'}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${
+                                isSelected ? 'text-white/90' : isBlk ? 'text-danger-600' : isInact ? 'text-amber-700' : 'text-emerald-700'
+                              }`}
+                            >
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  isBlk ? 'bg-rose-400' : isInact ? 'bg-amber-400' : 'bg-emerald-400'
+                                }`}
+                                aria-hidden
+                              />
+                              {statusText}
+                            </span>
+                          </div>
+                          <p className={`mt-2.5 truncate text-sm font-semibold ${isSelected ? 'text-white' : 'text-ink-900'}`}>
+                            {c.productName || c.kind || 'FinEdge Card'}
+                          </p>
+                          <p className={`mt-0.5 font-mono text-xs ${isSelected ? 'text-white/80' : 'text-ink-500'}`}>
+                            •••• {last4Digits}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div key={activeId} className="animate-portal-crossfade motion-reduce:animate-none">
+                <CardPanel
+                  card={activeCard}
+                  accounts={accounts}
+                  holderName={user?.name}
+                  actorName={actorName}
+                  onBlockRequest={setBlockTarget}
+                  onUnblockRequest={confirmUnblock}
+                  onCardActivated={(id, updated) => {
+                    setCards((prev) => prev.map((c) => ((c.cardId || c.id) === id ? { ...c, ...updated, status: 'ACTIVE' } : c)));
+                  }}
+                  unblockingId={unblockingId}
+                />
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* ---------------- (b) Apply for a card ---------------- */}
@@ -1366,7 +1679,6 @@ export default function CardsPage() {
       <InPortalAccountApplyModal
         open={applyAccountOpen}
         onClose={() => setApplyAccountOpen(false)}
-        onApplied={() => setRefreshCount((c) => c + 1)}
       />
     </div>
   );

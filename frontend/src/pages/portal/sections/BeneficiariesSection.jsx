@@ -1,6 +1,7 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useState } from 'react';
-import { Plus, Trash2, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, Plus, Trash2, Users } from 'lucide-react';
 import { Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, maskAccount } from '../../../lib/format.js';
 import { accountService } from '../../../services/accountService.js';
@@ -12,7 +13,6 @@ const EMPTY_FORM = { name: '', accountNumber: '', confirmAccountNumber: '', ifsc
 export default function BeneficiariesPage() {
   const { user } = useAuth();
   const { toast } = useToast();
-  useDbTick();
 
   const [beneficiaries, setBeneficiaries] = useState(null);
   const [accounts, setAccounts] = useState([]);
@@ -27,21 +27,28 @@ export default function BeneficiariesPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
 
-  const load = useCallback(() => {
+  const beneficiaryTick = useDbTick('beneficiaries');
+  useEffect(() => {
+    let active = true;
     traceData('PortalBeneficiaries');
     if (!user?.customerId) return;
-    Promise.all([
-      accountService.getBeneficiaries().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
-      accountService.getAccounts().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
-    ])
-      .then(([bens, accs]) => {
-        setBeneficiaries(bens || []);
-        setAccounts(accs || []);
+    setLoadError('');
+    accountService.getBeneficiaries()
+      .then((res) => {
+        if (active) setBeneficiaries(Array.isArray(res) ? res : res?.data || res?.content || []);
       })
-      .catch((e) => setLoadError(e.message || 'We could not load your beneficiaries.'));
-  }, [user?.customerId]);
+      .catch((e) => { if (active) setLoadError(e.message || 'We could not load your beneficiaries.'); });
+    return () => { active = false; };
+  }, [user?.customerId, beneficiaryTick]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!user?.customerId) return;
+    let active = true;
+    accountService.getAccounts().then((res) => {
+      if (active) setAccounts(Array.isArray(res) ? res : res?.data || res?.content || []);
+    }).catch(() => { if (active) setAccounts([]); });
+    return () => { active = false; };
+  }, [user?.customerId]);
 
   const set = (key) => (e) => {
     const value = key === 'ifsc' ? e.target.value.toUpperCase() : e.target.value;
@@ -133,7 +140,6 @@ export default function BeneficiariesPage() {
       toast({ title: 'Beneficiary added', body: `${ben.name} · ${ben.bankName} · ${maskAccount(ben.accountNumber)}` });
       setForm(EMPTY_FORM);
       setErrors({});
-      load();
     } catch (err) {
       setFormError(err.message || 'We could not add this beneficiary. Please check the details and try again.');
     } finally {
@@ -150,7 +156,6 @@ export default function BeneficiariesPage() {
       await accountService.deleteBeneficiary(deleteTarget.id);
       toast({ title: 'Beneficiary removed', body: `${deleteTarget.name} is no longer in your beneficiary list.` });
       setDeleteTarget(null);
-      load();
     } catch (err) {
       setDeleteError(err.message || 'We could not remove this beneficiary. Please try again.');
     } finally {
@@ -191,9 +196,14 @@ export default function BeneficiariesPage() {
       label: '',
       align: 'right',
       render: (b) => (
-        <Button variant="danger" size="sm" onClick={() => { setDeleteError(''); setDeleteTarget(b); }}>
-          <Trash2 className="h-4 w-4" aria-hidden /> Remove
-        </Button>
+        <div className="inline-flex items-center gap-2">
+          <Button as={Link} to={`/portal/transfers?beneficiary=${b.id}`} variant="secondary" size="sm">
+            Pay <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+          </Button>
+          <Button variant="danger" size="sm" onClick={() => { setDeleteError(''); setDeleteTarget(b); }}>
+            <Trash2 className="h-4 w-4" aria-hidden /> Remove
+          </Button>
+        </div>
       ),
     },
   ];
@@ -227,36 +237,59 @@ export default function BeneficiariesPage() {
       )}
 
       <Card id="add-beneficiary-form" className="mt-6 scroll-mt-6 px-5 py-5">
-        <h2 className="font-sans text-xl font-semibold text-midnight-950">Add a beneficiary</h2>
-        <p className="mt-1 text-sm text-ink-600">Details are taken from the beneficiary’s bank records. The account number must be entered twice so a typing mistake cannot send money to the wrong account.</p>
+        <h2 className="font-sans text-lg font-semibold text-midnight-950">Add a beneficiary</h2>
+        <p className="mt-1 text-xs text-ink-500">Enter the payee’s bank details below. Account number must be 9–18 digits.</p>
 
-        <form onSubmit={submit} noValidate className="mt-5 grid gap-5">
-          <div className="grid gap-5 sm:grid-cols-2">
+        <form onSubmit={submit} noValidate className="mt-5 grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Full name" required error={errors.name}>
               <Input id="beneficiary-name" value={form.name} error={errors.name} placeholder="e.g. Sunita Mehta" onChange={set('name')} />
             </Field>
             <Field label="Bank name" required error={errors.bankName}>
-              <Input value={form.bankName} error={errors.bankName} placeholder="e.g. Janata Sahakari Bank" onChange={set('bankName')} />
+              <Input value={form.bankName} error={errors.bankName} placeholder="e.g. FinEdge Bank" onChange={set('bankName')} />
             </Field>
             <Field label="Account number" required error={errors.accountNumber}>
-              <Input className="tnum" inputMode="numeric" value={form.accountNumber} error={errors.accountNumber} placeholder="9 to 18 digits" onChange={set('accountNumber')} />
+              <Input
+                className="tnum"
+                inputMode="numeric"
+                maxLength={18}
+                value={form.accountNumber}
+                error={errors.accountNumber}
+                placeholder="9 to 18 digits"
+                onChange={(e) => set('accountNumber')({ target: { value: e.target.value.replace(/\D/g, '') } })}
+              />
             </Field>
             <Field label="Re-enter account number" required error={errors.confirmAccountNumber}>
-              <Input className="tnum" inputMode="numeric" value={form.confirmAccountNumber} error={errors.confirmAccountNumber} placeholder="Same account number again" onChange={set('confirmAccountNumber')} />
+              <Input
+                className="tnum"
+                inputMode="numeric"
+                maxLength={18}
+                value={form.confirmAccountNumber}
+                error={errors.confirmAccountNumber}
+                placeholder="Re-enter account number"
+                onChange={(e) => set('confirmAccountNumber')({ target: { value: e.target.value.replace(/\D/g, '') } })}
+              />
             </Field>
-            <Field label="IFSC" required error={errors.ifsc} hint="11 characters — for FinEdge accounts it starts with FEDG.">
-              <div className="flex gap-2">
-                <Input className="tnum uppercase" value={form.ifsc} error={errors.ifsc} placeholder="e.g. FEDG0001021" maxLength={11} onChange={set('ifsc')} />
-                <Button type="button" variant="secondary" onClick={handleVerifyIfsc} loading={verifyingIfsc}>
-                  Verify
-                </Button>
-              </div>
-              {ifscCheck && (
-                <p className={`mt-1 text-xs ${ifscCheck.valid ? 'text-emerald-700' : 'text-danger-600'}`}>
-                  {ifscCheck.message}
-                </p>
-              )}
-            </Field>
+            <div className="sm:col-span-2">
+              <Field label="IFSC code" required error={errors.ifsc || (ifscCheck && !ifscCheck.valid ? ifscCheck.message : '')} hint="11 characters — e.g. FEDG0001021">
+                <div className="flex max-w-md gap-2">
+                  <Input
+                    className="tnum uppercase"
+                    value={form.ifsc}
+                    error={errors.ifsc || (ifscCheck && !ifscCheck.valid)}
+                    placeholder="e.g. FEDG0001021"
+                    maxLength={11}
+                    onChange={(e) => set('ifsc')({ target: { value: e.target.value.toUpperCase() } })}
+                  />
+                  <Button type="button" variant="secondary" onClick={handleVerifyIfsc} loading={verifyingIfsc}>
+                    Verify
+                  </Button>
+                </div>
+                {ifscCheck?.valid && (
+                  <p className="mt-1 text-xs text-emerald-700">{ifscCheck.message}</p>
+                )}
+              </Field>
+            </div>
           </div>
 
           <FormError message={formError} />

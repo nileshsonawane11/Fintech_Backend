@@ -1,5 +1,6 @@
+import { useLoanCatalogue } from '../../../lib/useLoanCatalogue.js';
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   BadgeCheck,
@@ -37,7 +38,7 @@ import { calculateEMI } from '../../../lib/finance.js';
 import { loanService } from '../../../services/loanService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
 import { accountService } from '../../../services/accountService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 
 const EMPLOYMENT_TYPES = [
   'Salaried',
@@ -78,16 +79,15 @@ function needsInfoLoanApp(app) {
 
 export default function LoansPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
   const { toast } = useToast();
   const customerId = user?.customerId;
+  const { read } = usePanelReads(customerId, 'loans accounts');
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [accounts, setAccounts] = useState([]);
   const [applications, setApplications] = useState([]);
   const [loans, setLoans] = useState([]);
-  const [refresh, setRefresh] = useState(0);
   const [repayTarget, setRepayTarget] = useState(null);
   const [repayInstallmentId, setRepayInstallmentId] = useState('');
   const [repaySource, setRepaySource] = useState('INTERNAL_ACCOUNT');
@@ -114,7 +114,6 @@ export default function LoansPage() {
   // Schedule cache by loanAccountId
   const [schedulesByLoan, setSchedulesByLoan] = useState({});
   const [scheduleLoadingId, setScheduleLoadingId] = useState(null);
-  const dataKeyRef = useRef('');
 
   // Form default product is Home Loan (catalogue lead)
   const [searchParams] = useSearchParams();
@@ -151,12 +150,27 @@ export default function LoansPage() {
   // ---- loan schedule expansion ----
   const [expandedLoanId, setExpandedLoanId] = useState(null);
 
+  const catalogue = useLoanCatalogue();
   const product = useMemo(
-    () => LOANS.find((l) => l.slug === productSlug) || LOANS[0],
-    [productSlug],
+    () => catalogue === 'ready' ? LOANS.find((l) => l.slug === productSlug) || LOANS[0] : null,
+    [productSlug, catalogue],
   );
 
-  const loadData = () => setRefresh((r) => r + 1);
+  // Keep purpose and employmentType valid whenever the selected loan product changes.
+  useEffect(() => {
+    if (!product) return;
+    const validPurposes = product.features || [];
+    if (validPurposes.length > 0 && !validPurposes.includes(purpose)) {
+      setPurpose(validPurposes[0]);
+    }
+    const validEmployment = product.eligibility?.employment || [];
+    if (validEmployment.length > 0 && !validEmployment.includes(employmentType)) {
+      setEmploymentType(validEmployment[0]);
+    }
+    setFormError('');
+    setFieldErrors({});
+  }, [product, purpose, employmentType]);
+
 
   useEffect(() => {
     let live = true;
@@ -169,23 +183,19 @@ export default function LoansPage() {
       try {
         const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
         const [accs, apps, myLoans] = await Promise.all([
-          accountService.getAccounts().then(toArr),
-          loanService.listMyLoanApplications().then(toArr),
-          loanService.listMyLoans().then(toArr),
+          read('accounts', () => accountService.getAccounts().then(toArr)),
+          read('loans:applications', () => loanService.listMyLoanApplications().then(toArr)),
+          read('loans', () => loanService.listMyLoans().then(toArr)),
         ]);
         if (!live) return;
-        const key = JSON.stringify([accs, apps, myLoans]);
-        if (key !== dataKeyRef.current) {
-          dataKeyRef.current = key;
-          setAccounts(accs);
-          setApplications(apps);
-          setLoans(myLoans);
-          setAccountId((prev) => {
-            if (prev && accs.some((a) => (a.accountId || a.id) === prev)) return prev;
-            const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
-            return active ? (active.accountId || active.id) : '';
-          });
-        }
+        setAccounts(accs);
+        setApplications(apps);
+        setLoans(myLoans);
+        setAccountId((prev) => {
+          if (prev && accs.some((a) => (a.accountId || a.id) === prev)) return prev;
+          const active = accs.find((a) => a.status === 'ACTIVE') || accs[0];
+          return active ? (active.accountId || active.id) : '';
+        });
         setLoadError('');
       } catch (err) {
         if (live) setLoadError(err?.detail || err?.message || 'We could not load your loans. Please try again.');
@@ -196,7 +206,7 @@ export default function LoansPage() {
     return () => {
       live = false;
     };
-  }, [customerId, refresh, dbTick]);
+  }, [customerId, read]);
 
   async function openAcceptOfferModal(app) {
     const appId = app.loanApplicationId || app.id;
@@ -255,8 +265,6 @@ export default function LoansPage() {
       });
       setOfferModalApp(null);
       setOfferDetails(null);
-      dataKeyRef.current = '';
-      loadData();
     } catch (err) {
       setOfferError(err?.detail || err?.message || 'Could not accept the loan offer. Please try again.');
     } finally {
@@ -270,8 +278,6 @@ export default function LoansPage() {
     try {
       await loanService.cancelApplication(appId, 'Cancelled by customer from portal');
       toast({ title: 'Application cancelled', body: `Loan application ${appId} has been cancelled.` });
-      dataKeyRef.current = '';
-      loadData();
     } catch (err) {
       toast({ variant: 'error', title: 'Cancellation failed', body: err?.detail || err?.message || 'Could not cancel application.' });
     } finally {
@@ -289,8 +295,6 @@ export default function LoansPage() {
       toast({ title: 'Information submitted', body: `Additional details sent for ${appId}.` });
       setInfoModalApp(null);
       setInfoText('');
-      dataKeyRef.current = '';
-      loadData();
     } catch (err) {
       toast({ variant: 'error', title: 'Submission failed', body: err?.detail || err?.message || 'Could not submit information.' });
     } finally {
@@ -327,7 +331,7 @@ export default function LoansPage() {
       return String(clamped);
     });
     setFieldErrors((prev) => ({ ...prev, amount: undefined, tenure: undefined, monthlyIncome: undefined }));
-  }, [productSlug]);
+  }, [product]);
 
   const emiPreview = useMemo(() => {
     if (!product) return null;
@@ -415,6 +419,7 @@ export default function LoansPage() {
         monthlyIncome: Number(monthlyIncome),
         employmentType,
         employerName: employerName.trim(),
+        creditBureauConsent: cicConsent,
         accountId,
       });
       const appId = app.loanApplicationId || app.id;
@@ -450,410 +455,20 @@ export default function LoansPage() {
       <SectionHeader titleAs="h1"
         eyebrow="Borrow"
         title="Loans"
-        description="Apply for a FinEdge loan, track your applications through review, and view the EMI schedule for every active loan. Rates shown are illustrative for this demonstration platform."
+        description="View your active loans and EMI schedules, track your applications, or apply for a new FinEdge loan."
+        action={(
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => document.getElementById('loan-apply-heading')?.scrollIntoView({ behavior: 'smooth' })}
+          >
+            Apply for a loan
+          </Button>
+        )}
       />
 
       {loadError && <FormError message={loadError} />}
-
-      {/* ---------------- (a) Apply ---------------- */}
-      <section aria-labelledby="loan-apply-heading">
-        <h3 id="loan-apply-heading" className="mb-4 font-sans text-xl font-semibold text-midnight-950">
-          Apply for a loan
-        </h3>
-        <Card className="p-5 sm:p-6">
-          <div className="mb-4 flex items-center gap-2 rounded-lg border border-midnight-200 bg-midnight-50 px-3.5 py-2.5 text-xs text-midnight-800">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-midnight-700" />
-            <span>Express loan application — verified KYC records on file for your logged-in customer account are applied automatically.</span>
-          </div>
-
-          <form onSubmit={handleSubmit} noValidate className="space-y-5">
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Field label="Loan product" required error={fieldErrors.product}>
-                <Select
-                  value={productSlug}
-                  onChange={(e) => setProductSlug(e.target.value)}
-                  error={fieldErrors.product}
-                >
-                  {LOANS.map((l) => (
-                    <option key={l.slug} value={l.slug}>
-                      {l.name} — {l.rateMin.toFixed(2)}%–{l.rateMax.toFixed(2)}% p.a.
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-
-              <Field label="Employment type" required error={fieldErrors.employmentType}>
-                <Select
-                    value={employmentType}
-                    onChange={(e) => setEmploymentType(e.target.value)}
-                    error={fieldErrors.employmentType}
-                >
-                  {(product.eligibility.employment).map((p, idx) => (
-                      <option key={idx} value={p}>
-                        {p}
-                      </option>
-                  ))}
-                </Select>
-              </Field>
-
-              <Field label="Employer / Business name" required error={fieldErrors.employerName}>
-                <Input
-                  type="text"
-                  placeholder="e.g. Tata Consultancy Services"
-                  value={employerName}
-                  onChange={(e) => setEmployerName(e.target.value)}
-                  error={fieldErrors.employerName}
-                />
-              </Field>
-
-              <Field
-                label="Monthly income (₹)"
-                required
-                error={fieldErrors.monthlyIncome}
-                hint={product?.eligibility?.minMonthlyIncome ? `Minimum ${formatINR(product.eligibility.minMonthlyIncome)} for this product` : 'Net in-hand income'}
-              >
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  placeholder="e.g. 95000"
-                  value={monthlyIncome}
-                  onChange={(e) => setMonthlyIncome(e.target.value)}
-                  error={fieldErrors.monthlyIncome}
-                />
-              </Field>
-
-              <Field label="Existing monthly EMIs (₹)" hint="Total monthly commitment across all existing loans (0 if none)">
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min="0"
-                  placeholder="0"
-                  value={existingEmis}
-                  onChange={(e) => setExistingEmis(e.target.value)}
-                />
-              </Field>
-
-              <Field
-                label="Amount (₹)"
-                required
-                error={fieldErrors.amount}
-                hint={product ? `Up to ${formatINR(product.maxAmount)} for this product` : undefined}
-              >
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min="1"
-                  placeholder="e.g. 2500000"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  error={fieldErrors.amount}
-                />
-              </Field>
-
-              <Field
-                label="Tenure (months)"
-                required
-                error={fieldErrors.tenure}
-                hint={product ? `${product.tenureMinMonths}–${product.tenureMaxMonths} months for this product` : undefined}
-              >
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={product?.tenureMinMonths}
-                  max={product?.tenureMaxMonths}
-                  placeholder="e.g. 120"
-                  value={tenure}
-                  onChange={(e) => setTenure(e.target.value)}
-                  error={fieldErrors.tenure}
-                />
-              </Field>
-
-              <Field label="Disbursement account" required error={fieldErrors.accountId}>
-                <Select
-                  value={accountId}
-                  onChange={(e) => setAccountId(e.target.value)}
-                  error={fieldErrors.accountId}
-                >
-                  <option value="">Choose an account</option>
-                  {accounts.map((a) => (
-                    <option key={a.accountId} value={a.accountId}>{accountLabel(a)}</option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
-
-            <Field label="Purpose of the loan" required error={fieldErrors.purpose}>
-              <Select
-                  value={purpose}
-                  onChange={(e) => setPurpose(e.target.value)}
-                  error={fieldErrors.purpose}
-              >
-                {(product.features).map((p, idx) => (
-                    <option key={idx} value={p}>
-                      {p}
-                    </option>
-                ))}
-              </Select>
-            </Field>
-
-            {product && (
-              <div className="rounded-lg border border-ink-100 bg-porcelain-100/70 px-4 py-3">
-                <p className="flex items-start gap-2 text-[13px] leading-relaxed text-ink-600">
-                  <Receipt className="mt-0.5 h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
-                  <span>{feeLine(product)}</span>
-                </p>
-              </div>
-            )}
-
-            {/* Live EMI preview */}
-            <div className="rounded-lg border border-midnight-100 bg-midnight-50 px-4 py-4" aria-live="polite">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">
-                Indicative EMI preview
-              </p>
-              {emiPreview && product ? (
-                <div className="mt-3 grid gap-4 sm:grid-cols-3">
-                  <div>
-                    <p className="text-xs text-ink-500">Monthly EMI at {product.rateMin.toFixed(2)}% p.a.</p>
-                    <p className="tnum mt-0.5 font-sans text-2xl font-semibold text-midnight-950">
-                      {formatINR(emiPreview.emi)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-ink-500">Total interest</p>
-                    <p className="tnum mt-0.5 text-base font-semibold text-ink-800">
-                      {formatINR(emiPreview.totalInterest)}
-                    </p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-ink-500">Total repayment</p>
-                    <p className="tnum mt-0.5 text-base font-semibold text-ink-800">
-                      {formatINR(emiPreview.totalPayment)}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <p className="mt-2 text-sm text-ink-500">
-                  Enter an amount and tenure to see the EMI at the lowest rate for this product. Your sanctioned rate may differ after review.
-                </p>
-              )}
-            </div>
-
-            {/* Mandatory Consents */}
-            <div className="space-y-3 rounded-lg border border-ink-200 bg-porcelain-50 p-4">
-              <div>
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={cicConsent}
-                    onChange={(e) => setCicConsent(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
-                  />
-                  <span className="text-xs leading-relaxed text-ink-700">
-                    I authorize FinEdge Bank to pull and assess my credit information report from CIBIL, Experian, Equifax, or CRIF High Mark for credit underwriting.<span className="text-danger-600"> *</span>
-                  </span>
-                </label>
-                {fieldErrors.cicConsent && <p className="text-xs text-danger-600 pl-7">{fieldErrors.cicConsent}</p>}
-              </div>
-
-              <div>
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mitcConsent}
-                    onChange={(e) => setMitcConsent(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
-                  />
-                  <span className="text-xs leading-relaxed text-ink-700">
-                    I have read and agree to the Most Important Terms &amp; Conditions (MITC) for the <strong className="text-midnight-950">{product?.name}</strong>: interest rates {product?.rateMin?.toFixed(2)}% – {product?.rateMax?.toFixed(2)}% p.a., processing fee {product?.processingFee?.pct}% (min {product?.processingFee?.min === 0 ? 'Nil' : formatINRWhole(product?.processingFee?.min || 0)}). Floating-rate loans carry zero prepayment penalty.<span className="text-danger-600"> *</span>
-                  </span>
-                </label>
-                {fieldErrors.mitcConsent && <p className="text-xs text-danger-600 pl-7">{fieldErrors.mitcConsent}</p>}
-              </div>
-
-              <div>
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={taxResidentIndia}
-                    onChange={(e) => setTaxResidentIndia(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
-                  />
-                  <span className="text-xs leading-relaxed text-ink-700">
-                    I confirm that I am a tax resident of India and not a tax resident of any other country.<span className="text-danger-600"> *</span>
-                  </span>
-                </label>
-                {fieldErrors.taxResidentIndia && <p className="text-xs text-danger-600 pl-7">{fieldErrors.taxResidentIndia}</p>}
-              </div>
-
-              <div>
-                <label className="flex items-start gap-3 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={notPep}
-                    onChange={(e) => setNotPep(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
-                  />
-                  <span className="text-xs leading-relaxed text-ink-700">
-                    I confirm that I am not a Politically Exposed Person (PEP) or related to one.<span className="text-danger-600"> *</span>
-                  </span>
-                </label>
-                {fieldErrors.notPep && <p className="text-xs text-danger-600 pl-7">{fieldErrors.notPep}</p>}
-              </div>
-            </div>
-
-            <FormError message={formError} />
-
-            <div className="flex flex-wrap items-center gap-3">
-              <Button type="submit" variant="primary" loading={submitting} disabled={accounts.length === 0}>
-                Submit loan application
-              </Button>
-              {accounts.length === 0 && (
-                <p className="text-[13px] text-ink-500">You need an active FinEdge account before you can apply.</p>
-              )}
-            </div>
-          </form>
-
-          {successApp && (
-            <div className="mt-6 rounded-lg border border-success-600/25 bg-success-50 px-4 py-4" role="status">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success-600" aria-hidden />
-                  <div>
-                    <p className="text-sm font-semibold text-ink-900">Application submitted successfully</p>
-                    <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
-                      Reference <span className="font-semibold text-ink-800">{successApp.id}</span>
-                      {' · '}{successApp.productName}
-                      {' · '}{formatINR(successApp.amount)} over {successApp.tenureMonths} months
-                      {successApp.emi ? <> · Indicative EMI {formatINR(successApp.emi)}</> : null}
-                      . Our team will review your application next — no additional action is needed.
-                    </p>
-                  </div>
-                </div>
-                <Button type="button" variant="secondary" size="sm" onClick={scrollToTracker}>
-                  Track application
-                </Button>
-              </div>
-            </div>
-          )}
-        </Card>
-      </section>
-
-      {/* ---------------- (b) My Applications tracker ---------------- */}
-      <section id="loan-applications" aria-labelledby="loan-apps-heading" className="scroll-mt-24">
-        <h3 id="loan-apps-heading" className="mb-4 font-sans text-xl font-semibold text-midnight-950">
-          My applications
-        </h3>
-        {applications.length === 0 ? (
-          <EmptyState
-            icon={FileText}
-            title="No loan applications yet"
-            body="When you apply for a loan, its progress through document verification, review and decision will appear here."
-          />
-        ) : (
-          <div className="space-y-4">
-            {applications.map((app) => {
-              const appId = app.loanApplicationId || app.id;
-              const appProduct = getLoanBySlug(app.productSlug);
-              const productName = app.productName || appProduct?.name || (app.productCode ? titleizeSlug(app.productCode) : 'Loan');
-              const rate = app.effectiveInterestRate ?? app.baseInterestRate ?? appProduct?.rateMin;
-              const isGold = app.productSlug === 'gold-loan' || app.productCode === 'GOLD_LOAN';
-              const steps = (app.history || []).map((s) => ({
-                label: statusLabel(s.newStatus || s.label),
-                state: s.state || 'done',
-                date: s.changedAt ? formatDate(s.changedAt) : '—',
-              }));
-              const isOfferReady = canAcceptLoanOffer(app);
-              const isNeedsInfo = needsInfoLoanApp(app);
-              const isCancellable = canCancelLoanApp(app);
-
-              return (
-                <Card key={appId} className="p-5 sm:p-6">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="text-base font-semibold text-midnight-950">{productName}</p>
-                      <p className="mt-0.5 text-[13px] text-ink-500">
-                        Reference {appId} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
-                      </p>
-                    </div>
-                    <StatusChip status={app.status} />
-                  </div>
-
-                  <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                    <div>
-                      <dt className="text-xs text-ink-500">Amount</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.appliedOffer?.approvedAmount ?? app.requestedAmount)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-ink-500">Tenure</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {app.tenureMonths ? `${app.tenureMonths} months` : '—'}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-ink-500">{isGold ? 'Repayment' : 'Indicative EMI'}</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {isGold ? 'Bullet repayment at maturity' : ((app.appliedOffer?.emi ?? app.indicativeEmi) ? formatINR(app.appliedOffer?.emi ?? app.indicativeEmi) : '—')}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-ink-500">Rate</dt>
-                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
-                        {rate != null ? `${Number(rate).toFixed(2)}% p.a.` : '—'}
-                      </dd>
-                    </div>
-                  </dl>
-
-                  {app.purpose && (
-                    <p className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed text-ink-600">
-                      <Briefcase className="mt-0.5 h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
-                      <span>{app.purpose}</span>
-                    </p>
-                  )}
-
-                  {(isOfferReady || isNeedsInfo || isCancellable) && (
-                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-ink-100 pt-4">
-                      {isOfferReady && (
-                        <Button type="button" size="sm" onClick={() => openAcceptOfferModal(app)}>
-                          <CheckCircle2 className="h-4 w-4 mr-1" aria-hidden />
-                          View &amp; Accept Loan Offer
-                        </Button>
-                      )}
-                      {isNeedsInfo && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => { setInfoModalApp(app); setInfoText(''); }}
-                        >
-                          Submit Additional Info
-                        </Button>
-                      )}
-                      {isCancellable && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => handleCancelLoanApplication(app)}
-                          loading={cancellingId === appId}
-                        >
-                          Cancel Application
-                        </Button>
-                      )}
-                    </div>
-                  )}
-
-                  {steps.length > 0 && (
-                    <div className="mt-5 border-t border-ink-100 pt-5">
-                      <Stepper steps={steps} />
-                    </div>
-                  )}
-                </Card>
-              );
-            })}
-          </div>
-        )}
-      </section>
 
       {/* ---------------- (c) My Loans ---------------- */}
       <section aria-labelledby="my-loans-heading">
@@ -1043,6 +658,423 @@ export default function LoansPage() {
         )}
       </section>
 
+      {/* ---------------- (b) My Applications tracker ---------------- */}
+      <section id="loan-applications" aria-labelledby="loan-apps-heading" className="scroll-mt-24">
+        <h3 id="loan-apps-heading" className="mb-4 font-sans text-xl font-semibold text-midnight-950">
+          My applications
+        </h3>
+        {applications.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No loan applications yet"
+            body="When you apply for a loan, its progress through document verification, review and decision will appear here."
+          />
+        ) : (
+          <div className="space-y-4">
+            {applications.map((app) => {
+              const appId = app.loanApplicationId || app.id;
+              const appProduct = getLoanBySlug(app.productSlug);
+              const productName = app.productName || appProduct?.name || (app.productCode ? titleizeSlug(app.productCode) : 'Loan');
+              const rate = app.effectiveInterestRate ?? app.baseInterestRate ?? appProduct?.rateMin;
+              const isGold = app.productSlug === 'gold-loan' || app.productCode === 'GOLD_LOAN';
+              const steps = (app.history || []).map((s) => ({
+                label: statusLabel(s.newStatus || s.label),
+                state: s.state || 'done',
+                date: s.changedAt ? formatDate(s.changedAt) : '—',
+              }));
+              const isOfferReady = canAcceptLoanOffer(app);
+              const isNeedsInfo = needsInfoLoanApp(app);
+              const isCancellable = canCancelLoanApp(app);
+
+              return (
+                <Card key={appId} className="p-5 sm:p-6">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-base font-semibold text-midnight-950">{productName}</p>
+                      <p className="mt-0.5 text-[13px] text-ink-500">
+                        Reference {appId} · Applied {formatDate(app.submittedAt || app.appliedAt || app.createdAt)}
+                      </p>
+                    </div>
+                    <StatusChip status={app.status} />
+                  </div>
+
+                  <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+                    <div>
+                      <dt className="text-xs text-ink-500">Amount</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">{formatINR(app.appliedOffer?.approvedAmount ?? app.requestedAmount)}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Tenure</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
+                        {app.tenureMonths ? `${app.tenureMonths} months` : '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">{isGold ? 'Repayment' : 'Indicative EMI'}</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
+                        {isGold ? 'Bullet repayment at maturity' : ((app.appliedOffer?.emi ?? app.indicativeEmi) ? formatINR(app.appliedOffer?.emi ?? app.indicativeEmi) : '—')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-ink-500">Rate</dt>
+                      <dd className="tnum mt-0.5 text-sm font-semibold text-ink-800">
+                        {rate != null ? `${Number(rate).toFixed(2)}% p.a.` : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {app.purpose && (
+                    <p className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed text-ink-600">
+                      <Briefcase className="mt-0.5 h-4 w-4 shrink-0 text-midnight-700" aria-hidden />
+                      <span>{app.purpose}</span>
+                    </p>
+                  )}
+
+                  {(isOfferReady || isNeedsInfo || isCancellable) && (
+                    <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-ink-100 pt-4">
+                      {isOfferReady && (
+                        <Button type="button" size="sm" onClick={() => openAcceptOfferModal(app)}>
+                          <CheckCircle2 className="h-4 w-4 mr-1" aria-hidden />
+                          View &amp; Accept Loan Offer
+                        </Button>
+                      )}
+                      {isNeedsInfo && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => { setInfoModalApp(app); setInfoText(''); }}
+                        >
+                          Submit Additional Info
+                        </Button>
+                      )}
+                      {isCancellable && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => handleCancelLoanApplication(app)}
+                          loading={cancellingId === appId}
+                        >
+                          Cancel Application
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {steps.length > 0 && (
+                    <div className="mt-5 border-t border-ink-100 pt-5">
+                      <Stepper steps={steps} />
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* ---------------- (a) Apply ---------------- */}
+      {!product ? <p role="status">{catalogue === 'loading' ? 'Loading loan products...' : 'New loan applications are currently unavailable.'}</p> : (
+      <section aria-labelledby="loan-apply-heading">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h3 id="loan-apply-heading" className="font-sans text-xl font-semibold text-midnight-950">
+            Apply for a loan
+          </h3>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-ink-200 bg-porcelain-50 px-3 py-1 text-xs font-medium text-ink-600">
+            <ShieldCheck className="h-3.5 w-3.5 text-bank-primary" aria-hidden />
+            KYC records applied automatically
+          </span>
+        </div>
+
+        <Card className="p-5 sm:p-6">
+          <form onSubmit={handleSubmit} noValidate className="space-y-6">
+            {/* Step 1: Loan & Purpose */}
+            <div>
+              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-ink-500">
+                1. Loan &amp; Purpose
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Loan product" required error={fieldErrors.product}>
+                  <Select
+                    value={product.slug}
+                    onChange={(e) => setProductSlug(e.target.value)}
+                    error={fieldErrors.product}
+                  >
+                    {LOANS.map((l) => (
+                      <option key={l.slug} value={l.slug}>
+                        {l.name} ({l.rateMin.toFixed(2)}%–{l.rateMax.toFixed(2)}% p.a.)
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+
+                <Field label="Purpose of the loan" required error={fieldErrors.purpose}>
+                  <Select
+                    value={purpose}
+                    onChange={(e) => setPurpose(e.target.value)}
+                    error={fieldErrors.purpose}
+                  >
+                    {(product.features || []).map((p, idx) => (
+                      <option key={idx} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+
+                <Field
+                  label="Amount (₹)"
+                  required
+                  error={fieldErrors.amount}
+                  hint={product ? `Up to ${formatINR(product.maxAmount)}` : undefined}
+                >
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    placeholder="e.g. 2500000"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    error={fieldErrors.amount}
+                  />
+                </Field>
+
+                <Field
+                  label="Tenure (months)"
+                  required
+                  error={fieldErrors.tenure}
+                  hint={product ? `${product.tenureMinMonths ?? product.minTenureMonths ?? 6}–${product.tenureMaxMonths ?? product.maxTenureMonths ?? 360} months` : undefined}
+                >
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min={product?.tenureMinMonths ?? product?.minTenureMonths ?? 6}
+                    max={product?.tenureMaxMonths ?? product?.maxTenureMonths ?? 360}
+                    placeholder="e.g. 120"
+                    value={tenure}
+                    onChange={(e) => setTenure(e.target.value)}
+                    error={fieldErrors.tenure}
+                  />
+                </Field>
+              </div>
+            </div>
+
+            {/* Step 2: Income & Disbursement */}
+            <div className="border-t border-ink-100 pt-5">
+              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.12em] text-ink-500">
+                2. Income &amp; Disbursement
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Employment type" required error={fieldErrors.employmentType}>
+                  <Select
+                    value={employmentType}
+                    onChange={(e) => setEmploymentType(e.target.value)}
+                    error={fieldErrors.employmentType}
+                  >
+                    {(product.eligibility?.employment || EMPLOYMENT_TYPES).map((p, idx) => (
+                      <option key={idx} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+
+                <Field label="Employer / Business name" required error={fieldErrors.employerName}>
+                  <Input
+                    type="text"
+                    placeholder="e.g. Tata Consultancy Services"
+                    value={employerName}
+                    onChange={(e) => setEmployerName(e.target.value)}
+                    error={fieldErrors.employerName}
+                  />
+                </Field>
+
+                <Field
+                  label="Monthly income (₹)"
+                  required
+                  error={fieldErrors.monthlyIncome}
+                  hint={product?.eligibility?.minMonthlyIncome ? `Min ${formatINR(product.eligibility.minMonthlyIncome)}` : 'Net in-hand income'}
+                >
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min="1"
+                    placeholder="e.g. 95000"
+                    value={monthlyIncome}
+                    onChange={(e) => setMonthlyIncome(e.target.value)}
+                    error={fieldErrors.monthlyIncome}
+                  />
+                </Field>
+
+                <Field label="Existing monthly EMIs (₹)" hint="Enter 0 if none">
+                  <Input
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    placeholder="0"
+                    value={existingEmis}
+                    onChange={(e) => setExistingEmis(e.target.value)}
+                  />
+                </Field>
+
+                <div className="sm:col-span-2">
+                  <Field label="Disbursement account" required error={fieldErrors.accountId}>
+                    <Select
+                      value={accountId}
+                      onChange={(e) => setAccountId(e.target.value)}
+                      error={fieldErrors.accountId}
+                    >
+                      <option value="">Choose an account</option>
+                      {accounts.map((a) => (
+                        <option key={a.accountId} value={a.accountId}>{accountLabel(a)}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                </div>
+              </div>
+            </div>
+
+            {/* Live EMI preview */}
+            <div className="rounded-lg border border-ink-200/80 bg-porcelain-50/70 px-4 py-4" aria-live="polite">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-bank-primary">
+                  Indicative EMI preview
+                </p>
+                {product && (
+                  <span className="text-xs text-ink-500">
+                    Processing fee: {product.processingFee?.pct ?? 0}% (min {product.processingFee?.min === 0 ? 'Nil' : formatINRWhole(product.processingFee?.min || 0)})
+                  </span>
+                )}
+              </div>
+              {emiPreview && product ? (
+                <div className="mt-3 grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <p className="text-xs text-ink-500">Monthly EMI ({product.rateMin.toFixed(2)}% p.a.)</p>
+                    <p className="tnum mt-0.5 font-sans text-2xl font-semibold text-midnight-950">
+                      {formatINR(emiPreview.emi)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-ink-500">Total interest</p>
+                    <p className="tnum mt-0.5 text-base font-semibold text-ink-800">
+                      {formatINR(emiPreview.totalInterest)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-ink-500">Total repayment</p>
+                    <p className="tnum mt-0.5 text-base font-semibold text-ink-800">
+                      {formatINR(emiPreview.totalPayment)}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-2 text-sm text-ink-500">
+                  Enter an amount and tenure to preview your estimated monthly EMI.
+                </p>
+              )}
+            </div>
+
+            {/* Mandatory Consents */}
+            <div className="space-y-2.5 rounded-lg border border-ink-200/80 bg-white p-4">
+              <div>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={cicConsent}
+                    onChange={(e) => setCicConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
+                  />
+                  <span className="text-xs leading-relaxed text-ink-700">
+                    I authorize FinEdge Bank to pull and assess my credit information report from CIBIL, Experian, Equifax, or CRIF High Mark for credit underwriting.<span className="text-danger-600"> *</span>
+                  </span>
+                </label>
+                {fieldErrors.cicConsent && <p className="text-xs text-danger-600 pl-7">{fieldErrors.cicConsent}</p>}
+              </div>
+
+              <div>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mitcConsent}
+                    onChange={(e) => setMitcConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
+                  />
+                  <span className="text-xs leading-relaxed text-ink-700">
+                    I have read and agree to the Most Important Terms &amp; Conditions (MITC) for the <strong className="text-midnight-950">{product?.name}</strong>: interest rates {product?.rateMin?.toFixed(2)}% – {product?.rateMax?.toFixed(2)}% p.a., processing fee {product?.processingFee?.pct}% (min {product?.processingFee?.min === 0 ? 'Nil' : formatINRWhole(product?.processingFee?.min || 0)}). Floating-rate loans carry zero prepayment penalty.<span className="text-danger-600"> *</span>
+                  </span>
+                </label>
+                {fieldErrors.mitcConsent && <p className="text-xs text-danger-600 pl-7">{fieldErrors.mitcConsent}</p>}
+              </div>
+
+              <div>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={taxResidentIndia}
+                    onChange={(e) => setTaxResidentIndia(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
+                  />
+                  <span className="text-xs leading-relaxed text-ink-700">
+                    I confirm that I am a tax resident of India and not a tax resident of any other country.<span className="text-danger-600"> *</span>
+                  </span>
+                </label>
+                {fieldErrors.taxResidentIndia && <p className="text-xs text-danger-600 pl-7">{fieldErrors.taxResidentIndia}</p>}
+              </div>
+
+              <div>
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notPep}
+                    onChange={(e) => setNotPep(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-ink-300 text-midnight-900 focus:ring-bank-primary-border"
+                  />
+                  <span className="text-xs leading-relaxed text-ink-700">
+                    I confirm that I am not a Politically Exposed Person (PEP) or related to one.<span className="text-danger-600"> *</span>
+                  </span>
+                </label>
+                {fieldErrors.notPep && <p className="text-xs text-danger-600 pl-7">{fieldErrors.notPep}</p>}
+              </div>
+            </div>
+
+            <FormError message={formError} />
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" variant="primary" loading={submitting} disabled={accounts.length === 0}>
+                Submit loan application
+              </Button>
+              {accounts.length === 0 && (
+                <p className="text-[13px] text-ink-500">You need an active FinEdge account before you can apply.</p>
+              )}
+            </div>
+          </form>
+
+          {successApp && (
+            <div className="mt-6 rounded-lg border border-success-600/25 bg-success-50 px-4 py-4" role="status">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success-600" aria-hidden />
+                  <div>
+                    <p className="text-sm font-semibold text-ink-900">Application submitted successfully</p>
+                    <p className="mt-1 text-[13px] leading-relaxed text-ink-600">
+                      Reference <span className="font-semibold text-ink-800">{successApp.id}</span>
+                      {' · '}{successApp.productName}
+                      {' · '}{formatINR(successApp.amount)} over {successApp.tenureMonths} months
+                      {successApp.emi ? <> · Indicative EMI {formatINR(successApp.emi)}</> : null}
+                      . Our team will review your application next — no additional action is needed.
+                    </p>
+                  </div>
+                </div>
+                <Button type="button" variant="secondary" size="sm" onClick={scrollToTracker}>
+                  Track application
+                </Button>
+              </div>
+            </div>
+          )}
+        </Card>
+      </section>)}
+
       <Modal
         open={Boolean(repayTarget)}
         onClose={() => { if (!repayBusy) setRepayTarget(null); }}
@@ -1106,8 +1138,6 @@ export default function LoansPage() {
                       })
                       .catch(() => {});
                   }
-                  dataKeyRef.current = '';
-                  loadData();
                 } catch (err) {
                   setRepayError(err?.detail || err?.message || 'Repayment failed.');
                 } finally {

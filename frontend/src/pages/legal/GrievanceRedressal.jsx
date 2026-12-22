@@ -4,7 +4,6 @@ import { ConfirmationCheckmark } from '../../components/common/ConfirmationCheck
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  CircleCheck,
   Headset,
   Landmark,
   Mail,
@@ -16,7 +15,7 @@ import {
 import LegalLayout, { LegalSection, LegalTable } from "./LegalLayout";
 import { useAuth } from "../../context/AuthContext";
 import { BRAND } from "../../data/products";
-import { SUPPORT_CATEGORIES, getCategoryLabel } from "../../data/supportCategories";
+import { SUPPORT_CATEGORIES } from "../../data/supportCategories";
 import { notificationService } from "../../services/notificationService";
 
 const SECTIONS = [

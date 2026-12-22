@@ -4,7 +4,7 @@ import { BarChart3, Download } from 'lucide-react';
 import { Badge, Button, Card, EmptyState, PageLoading, SectionHeader, Table } from '../../../components/ui.jsx';
 import { ageOf, formatINR } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
-import { useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import { getSetting } from '../../../services/api.js';
 
 function downloadCsv(filename, csv) {
@@ -51,18 +51,21 @@ function slaLabel(oldestAt) {
 }
 
 export default function ManagerReportsPage() {
-  const dbTick = useDbTick();
+  const { managerUser } = useAuth();
+  const { read } = usePanelReads(
+    managerUser, 'kyc accountApps cardApps loans investments support catalogue', true
+  );
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let alive = true;
     traceData('ManagerReports');
-    managerService.getReportsSummary()
+    managerService.getReportsSummary(managerUser, read)
       .then((s) => { if (alive) { setSummary(s); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load reports.'); });
     return () => { alive = false; };
-  }, [dbTick]);
+  }, [managerUser, read]);
 
   function summaryCsv(s) {
     const rows = [

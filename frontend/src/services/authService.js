@@ -1,6 +1,5 @@
 // Authentication & Session Management Service (Module 50)
 import { apiRequest, setTokens, clearTokens, setManagerToken, clearManagerToken } from './api.js';
-import { traceRequest } from '../lib/trace.js';
 
 const STAFF_ROLES = [
   'BANK_MANAGER',
@@ -17,7 +16,6 @@ const STAFF_ROLES = [
 export const authService = {
   // Register Customer (Section 2.1 of API Doc)
   async register({ mobileNumber, email, password, fullName, acceptedTermsVersion = 'v2026-10-01', marketingConsent = false }) {
-    traceRequest('POST', '/api/v1/auth/register', { fullName, mobileNumber, email, password });
     return apiRequest('/api/v1/auth/register', {
       method: 'POST',
       body: JSON.stringify({
@@ -33,7 +31,6 @@ export const authService = {
 
   // Verify OTP (Section 2.2 of API Doc)
   async verifyOtp({ referenceId, otp, purpose = 'REGISTRATION' }) {
-    traceRequest('POST', '/api/v1/auth/otp/verify', { referenceId, otp, purpose });
     return apiRequest('/api/v1/auth/otp/verify', {
       method: 'POST',
       body: JSON.stringify({
@@ -47,7 +44,6 @@ export const authService = {
   // Customer Login (Section 2.3 of API Doc, Module 54 Part A)
   // Request body includes role: 'CUSTOMER'.
   async login({ identifier, password, role = 'CUSTOMER' }) {
-    traceRequest('POST', '/api/v1/auth/login', { identifier, password, role });
     const res = await apiRequest('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ identifier, password, role })
@@ -77,7 +73,6 @@ export const authService = {
 
   // Verify MFA (Section 2.4 of API Doc)
   async verifyMfa({ mfaReferenceId, otp }) {
-    traceRequest('POST', '/api/v1/auth/mfa/verify', { mfaReferenceId, otp });
     const res = await apiRequest('/api/v1/auth/mfa/verify', {
       method: 'POST',
       body: JSON.stringify({ mfaReferenceId, otp })
@@ -126,29 +121,11 @@ export const authService = {
       STAFF: 'OPERATIONS'
     };
     const apiRole = role ? (BACKEND_STAFF_ROLE_MAP[role] || role) : undefined;
-    traceRequest('POST', '/api/v1/auth/login', { identifier, password, role: apiRole });
-    let res;
-    try {
-      res = await apiRequest('/api/v1/auth/login', {
-        method: 'POST',
-        isManager: true,
-        body: JSON.stringify({ identifier, password, role: apiRole })
-      });
-    } catch (err) {
-      // If server does not have /admin prefix, fallback to /api/v1/auth/login
-      if (err.status === 404 || err.code === 'NOT_FOUND') {
-        traceRequest('POST', '/api/v1/auth/login', { identifier, password, role: apiRole });
-        res = await apiRequest('/api/v1/auth/login', {
-          method: 'POST',
-          isManager: true,
-          body: JSON.stringify({ identifier, password, role: apiRole })
-        });
-      } else {
-        throw err;
-      }
-    }
-
-    console.log(res);
+    const res = await apiRequest('/api/v1/auth/login', {
+      method: 'POST',
+      isManager: true,
+      body: JSON.stringify({ identifier, password, role: apiRole })
+    });
 
     // Inspect matched record's intrinsic role from server response / store
     const recordRole = res?.role || res?.customer?.role || res?.user?.role || res?.staff?.role;

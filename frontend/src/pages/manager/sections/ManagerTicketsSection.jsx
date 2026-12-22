@@ -4,7 +4,7 @@ import {
   CheckCircle2, Clock, LifeBuoy, RefreshCw, RotateCcw, Search, Send, Star, X,
 } from 'lucide-react';
 import {
-  Button, Card, EmptyState, Field, Input, PageLoading, SectionHeader, Select, StatusChip, Tabs, Textarea, useToast,
+  Button, Card, EmptyState, Field, Input, PageLoading, SectionHeader, Select, StatusChip, Tabs, Textarea, lockBodyScroll, unlockBodyScroll, useToast,
 } from '../../../components/ui.jsx';
 import { formatDate, formatDateTime } from '../../../lib/format.js';
 import { SUPPORT_CATEGORIES, getCategoryLabel } from '../../../data/supportCategories.js';
@@ -50,7 +50,7 @@ function normalizeTicketRow(t) {
 }
 
 export default function ManagerTicketsPage() {
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('support kyc');
   const { managerUser, user: custUser } = useAuth();
   const { toast } = useToast();
   const user = managerUser || custUser;
@@ -126,14 +126,13 @@ export default function ManagerTicketsPage() {
 
   useEffect(() => {
     if (!selectedId) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const onKey = (e) => {
       if (e.key === 'Escape') setSelectedId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockBodyScroll();
       document.removeEventListener('keydown', onKey);
     };
   }, [selectedId]);
@@ -176,7 +175,6 @@ export default function ManagerTicketsPage() {
       setReply('');
       setReplyNextStatus('');
       mergeUpdatedTicket(updated);
-      load();
       toast({ title: 'Reply sent', body: `Your reply was added to ticket ${selected.id}.` });
     } catch (e) {
       toast({ tone: 'error', title: 'Reply failed', body: e?.detail || e?.message || 'Could not send reply.' });
@@ -192,7 +190,6 @@ export default function ManagerTicketsPage() {
     try {
       const updated = await managerService.setTicketStatus(selected.id, status);
       mergeUpdatedTicket(updated);
-      load();
       toast({
         title: successTitle,
         body: `Ticket ${selected.id} is now ${STATUS_LABELS[status] || status.toLowerCase()}.`,
@@ -310,12 +307,12 @@ export default function ManagerTicketsPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="truncate text-sm font-semibold text-ink-900">{t.subject || '—'}</span>
                         {t.priority && (
-                          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${priorityBadge}`}>
+                          <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${priorityBadge}`}>
                             {t.priority}
                           </span>
                         )}
                         {t.satisfactionRating && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                          <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-700">
                             <Star className="h-3 w-3 fill-current" aria-hidden /> {t.satisfactionRating}/5
                           </span>
                         )}
@@ -358,7 +355,7 @@ export default function ManagerTicketsPage() {
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   <StatusChip status={selected.status} />
                   {selected.priority && (
-                    <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${PRIORITY_BADGES[selected.priority] || PRIORITY_BADGES.MEDIUM}`}>
+                    <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${PRIORITY_BADGES[selected.priority] || PRIORITY_BADGES.MEDIUM}`}>
                       {selected.priority}
                     </span>
                   )}
@@ -384,6 +381,14 @@ export default function ManagerTicketsPage() {
             </div>
 
             <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4 [scrollbar-width:thin]">
+              <div className="rounded-lg border border-ink-200/80 bg-porcelain-50/60 px-3.5 py-2.5 text-xs">
+                <p className="font-semibold uppercase tracking-wider text-ink-500 mb-1.5">Applicant</p>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-3 text-ink-700">
+                  <span><strong className="font-medium text-ink-900">Customer:</strong> {selected.customer?.fullName || '—'}</span>
+                  <span><strong className="font-medium text-ink-900">Ref:</strong> {selected.customerId || selected.customer?.customerId || '—'}</span>
+                  <span><strong className="font-medium text-ink-900">Email:</strong> {selected.customer?.email || '—'}</span>
+                </div>
+              </div>
               {selected.description && !selected.messages?.some((m) => (m.body === selected.description || m.text === selected.description || m.message === selected.description)) && (
                 <div className="rounded-xl bg-porcelain-100 px-3.5 py-3">
                   <p className="text-xs font-semibold text-ink-500">

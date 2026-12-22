@@ -22,7 +22,7 @@ function iconFor(type) {
 
 export default function NotificationsPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick();
+  const dbTick = useDbTick('notifications');
   const { toast } = useToast();
   const customerId = user?.customerId;
   const [items, setItems] = useState([]);
@@ -38,7 +38,7 @@ export default function NotificationsPage() {
       .then((res) => Array.isArray(res) ? res : res?.data || res?.content || [])
       .then((rows) => {
         if (!live) return;
-        const sorted = [...(rows || [])].sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? 1 : -1));
+        const sorted = rows.map(n => ({ ...n, id: n.notificationId || n.id })).sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? 1 : -1));
         setItems(sorted);
         setError('');
       })
@@ -50,7 +50,7 @@ export default function NotificationsPage() {
   const unread = items.filter((n) => !n.read).length;
 
   async function handleOpen(n) {
-    if (n.read) return;
+    if (!n.id || n.read) return;
     setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
     try {
       await notificationService.markRead(n.id);

@@ -1,21 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  ShieldCheck, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  FileText, 
-  User, 
-  MapPin, 
-  Clock, 
-  ChevronRight,
-  ExternalLink,
-  HelpCircle,
-  Eye,
-  X
-} from 'lucide-react';
+import { Search, CheckCircle2, FileText, ChevronRight } from 'lucide-react';
 
 export const ManagerKycQueue = ({
   kycQueue,

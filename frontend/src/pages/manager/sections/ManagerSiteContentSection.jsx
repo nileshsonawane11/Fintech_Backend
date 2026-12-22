@@ -1,20 +1,12 @@
+import { loadLoanCatalogue } from '../../../data/products.js';
 import { traceForm, traceData } from '../../../lib/trace.js';
 import React, { useState, useEffect } from 'react';
 import {
-  Globe,
   Plus,
   Trash2,
   ArrowUp,
   ArrowDown,
-  Check,
-  AlertCircle,
   Save,
-  FileText,
-  Phone,
-  ShieldCheck,
-  Layers,
-  HelpCircle,
-  RotateCcw
 } from 'lucide-react';
 import {
   Button,
@@ -60,7 +52,7 @@ export default function ManagerSiteContentSection() {
     traceData('ManagerSiteContent');
     try {
       setLoading(true);
-      const allContent = await managerService.adminGetSiteContent();
+      const [allContent] = await Promise.all([managerService.adminGetSiteContent(), loadLoanCatalogue().catch(() => [])]);
       const allProducts = getProducts({ includeInactive: true });
       setContent(allContent);
       setProducts(allProducts || []);

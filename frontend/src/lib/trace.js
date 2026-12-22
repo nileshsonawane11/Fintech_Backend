@@ -5,7 +5,7 @@
 
 import { getMode } from './serverMode.js';
 
-export let DEBUG_TRACE = true;
+export let DEBUG_TRACE = false;
 
 export const setDebugTrace = (val) => {
   DEBUG_TRACE = Boolean(val);
@@ -37,14 +37,9 @@ function isCredentialKey(key) {
   );
 }
 
-/**
- * Masks sensitive values into bullet characters ('••••') matching string length (min 4).
- */
+/** Use a constant redaction length for sensitive fields. */
 function maskValue(val) {
-  if (val === null || val === undefined) return val;
-  const str = String(val);
-  const count = Math.max(str.length, 4);
-  return '•'.repeat(count);
+  return val == null ? val : '••••';
 }
 
 /**
@@ -71,99 +66,40 @@ export function sanitizePayload(payload) {
   return sanitized;
 }
 
-/**
- * Trace Form Submission
- * Formats: [FORM] <FormName> -> expandable console group with sanitized payload.
- * Module 50: [FORM] traces fire before mode decision with masked credentials.
- */
+// Record request shape and status without logging personal data,
+// credentials, error bodies or traversing every row in large responses.
+function describe(data) {
+  if (Array.isArray(data)) return { count: data.length };
+  if (!data || typeof data !== 'object') return {};
+  const fields = Object.keys(data);
+  const array = fields.find(k => Array.isArray(data[k]));
+  return array ? { fields, count: data[array].length } : { fields };
+}
+
+function route(path) {
+  return String(path).split('?')[0].split('/').map(part =>
+    /[0-9]/.test(part) && part !== 'v1' ? ':id' : part
+  ).join('/');
+}
+
 export function traceForm(formName, payload) {
-  if (!DEBUG_TRACE) return;
-  const sanitized = sanitizePayload(payload);
-  if (typeof console !== 'undefined') {
-    if (typeof console.groupCollapsed === 'function') {
-      console.groupCollapsed(`[FORM] ${formName}`);
-      console.info(sanitized);
-      console.groupEnd();
-    } else {
-      console.info(`[FORM] ${formName}`, sanitized);
-    }
-  }
+  if (DEBUG_TRACE) console.info('[FORM]', formName, describe(payload));
 }
 
-/**
- * Trace API Request
- * Format: [API →] METHOD /path + request body/params
- * In demo mode: [API →] (demo-local) METHOD /path
- */
 export function traceRequest(method, path, bodyOrParams) {
-  if (!DEBUG_TRACE) return;
-  const prefix = getApiPrefix('[API →]');
-  const sanitized = bodyOrParams ? sanitizePayload(bodyOrParams) : null;
-  if (typeof console !== 'undefined') {
-    if (sanitized && Object.keys(sanitized).length > 0) {
-      console.info(`${prefix} ${String(method).toUpperCase()} ${path}`, sanitized);
-    } else {
-      console.info(`${prefix} ${String(method).toUpperCase()} ${path}`);
-    }
-  }
+  if (DEBUG_TRACE) console.info(getApiPrefix('[API request]'), method, route(path), describe(bodyOrParams));
 }
 
-/**
- * Trace API Response
- * Format: [API ←] /path · <status> · <what came back>
- * In demo mode: [API ←] (demo-local) /path · <status> · ...
- */
 export function traceResponse(path, status, data) {
-  if (!DEBUG_TRACE) return;
-  if (typeof console === 'undefined') return;
-  const prefix = getApiPrefix('[API ←]');
-
-  let whatCameBack;
-  if (Array.isArray(data)) {
-    const keys = data.length > 0 && typeof data[0] === 'object' && data[0] !== null ? Object.keys(data[0]) : [];
-    whatCameBack = { count: data.length, keys };
-  } else if (data && typeof data === 'object') {
-    // Check if the response wraps a list in common API envelopes (data, accounts, items)
-    const arrayKey = Object.keys(data).find((k) => Array.isArray(data[k]));
-    if (arrayKey) {
-      const arr = data[arrayKey];
-      const keys = arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null ? Object.keys(arr[0]) : [];
-      whatCameBack = { ...sanitizePayload(data), [arrayKey]: { count: arr.length, keys } };
-    } else {
-      whatCameBack = sanitizePayload(data);
-    }
-  } else {
-    whatCameBack = data;
-  }
-
-  console.info(`${prefix} ${path} · ${status} ·`, whatCameBack);
+  if (DEBUG_TRACE) console.info(getApiPrefix('[API response]'), route(path), status, describe(data));
 }
 
-/**
- * Trace API Failure
- * Format: [API ✗] /path · <error>
- * In demo mode: [API ✗] (demo-local) /path · ...
- */
 export function traceFailure(path, error) {
-  if (!DEBUG_TRACE) return;
-  if (typeof console === 'undefined') return;
-  const prefix = getApiPrefix('[API ✗]');
-  const errMsg = error?.detail || error?.message || error?.code || String(error);
-  console.info(`${prefix} ${path} · ${errMsg}`);
+  if (DEBUG_TRACE) console.info(getApiPrefix('[API failure]'), route(path), error?.status || 'unavailable');
 }
 
-/**
- * Trace Screen-Level Data Fetching
- * Format: [DATA] <ScreenName>
- */
 export function traceData(screenName, details) {
-  if (!DEBUG_TRACE) return;
-  if (typeof console === 'undefined') return;
-  if (details) {
-    console.info(`[DATA] ${screenName}`, details);
-  } else {
-    console.info(`[DATA] ${screenName}`);
-  }
+  if (DEBUG_TRACE) console.info('[DATA]', screenName, describe(details));
 }
 
 /**

@@ -1,359 +1,162 @@
-// verify_module50.mjs
-// Updated for Module 51 Mode Contract:
-// - Server unreachable (network error) -> Demo engages and fallback answers
-// - Reachable server (even erroring) -> Never engages demo
-// - Authoritative cross-login refusal with generic copy
-
+// Integration checks for the live API client. Fetch is isolated from real services.
+// Offline operations must fail instead of fabricating a local account or transaction.
 import assert from 'node:assert/strict';
-import path from 'node:path';
-import fs from 'node:fs';
-import {
-  DEBUG_TRACE,
-  setDebugTrace,
-  getDebugTrace,
-  traceForm,
-  traceRequest,
-  traceResponse,
-  traceFailure,
-  traceData,
-  traceDataScope,
-  sanitizePayload
-} from '../src/lib/trace.js';
-import {
-  getMode,
-  setServerMode,
-  _resetModeForTests
-} from '../src/lib/serverMode.js';
-import {
-  getDb,
-  saveDb,
-  getDemoAccounts,
-  getDemoStaffAccounts,
-  resetDemoDb,
-  handleLocalFallback,
-  apiRequest
-} from '../src/services/api.js';
+import { beforeEach, test } from 'node:test';
+import { getAccessToken, getManagerToken, setTokens, clearTokens, clearManagerToken } from '../src/services/api.js';
 import { authService } from '../src/services/authService.js';
-import { applyLoan, bookFd, bookRd, startSip, openSsy } from '../src/services/portalBridge.js';
+import { submitProductApplication } from '../src/services/applicationService.js';
+import { investmentRequest, depositTerm } from '../src/services/investmentService.js';
+import { FD, RD } from '../src/data/products.js';
+import * as trace from '../src/lib/trace.js';
 
-console.log('================================================================');
-console.log('STARTING MODULE 50/51 ACCEPTANCE VERIFICATION (FINEDGE BANK)');
-console.log('================================================================\n');
-
-let passedCount = 0;
-let failedCount = 0;
-
-function pass(msg) {
-  console.log(`  ✓ PASS: ${msg}`);
-  passedCount++;
-}
-
-function fail(msg, err) {
-  console.error(`  ✗ FAIL: ${msg}`);
-  if (err) console.error(`    ${err.message || err}`);
-  failedCount++;
-}
-
-function resolveFrontendPath(relPath) {
-  const cleanRel = relPath.replace(/^frontend\//, '');
-  const p1 = path.resolve(process.cwd(), cleanRel);
-  if (fs.existsSync(p1)) return p1;
-  const p2 = path.resolve(process.cwd(), 'frontend', cleanRel);
-  if (fs.existsSync(p2)) return p2;
-  return p1;
-}
-
-// Mock localStorage if in node environment
 const storage = new Map();
-global.localStorage = {
-  getItem: (k) => storage.get(k) || null,
+globalThis.localStorage = {
+  getItem: k => storage.get(k) ?? null,
   setItem: (k, v) => storage.set(k, String(v)),
-  removeItem: (k) => storage.delete(k),
-  clear: () => storage.clear()
+  removeItem: k => storage.delete(k),
 };
-global.sessionStorage = {
-  getItem: (k) => storage.get(k) || null,
-  setItem: (k, v) => storage.set(k, String(v)),
-  removeItem: (k) => storage.delete(k),
-  clear: () => storage.clear()
+const session = { user: { customerId: 'C1' }, accounts: [{ accountId: 'A1' }, { accountId: 'A2' }] };
+let calls;
+let answer;
+beforeEach(() => {
+  clearTokens();
+  clearManagerToken();
+  storage.clear();
+  calls = [];
+  answer = () => Response.json({ applicationId: 'from-server' });
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, method: options.method, body: options.body && JSON.parse(options.body) });
+    return answer();
+  };
+});
+function onePost(path) {
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].url.endsWith('/api/v1/' + path));
+  assert.equal(calls[0].method, 'POST');
+  return calls[0].body;
+}
+
+for (const role of ['CUSTOMER', 'ADMIN']) {
+  test('rejects a ' + role + ' session on the other portal', async () => {
+    answer = () => Response.json({ accessToken: 'wrong', customer: { id: 'id', role } });
+    const login = role === 'ADMIN' ? authService.login : authService.managerLogin;
+    await assert.rejects(login({ identifier: 'example', password: 'test' }), { code: 'INVALID_CREDENTIALS', status: 401 });
+    assert.equal(calls.length, 1);
+    assert.ok(!getAccessToken() && !getManagerToken());
+  });
+}
+
+const loan = {
+  category: 'loan', productSlug: 'vehicle-loan', amount: 312000, tenureMonths: 32, purpose: 'Car',
+  employmentType: 'Salaried', monthlyIncome: 45100, existingMonthlyEmi: 2900,
+  consents: { creditBureauPullAuthorized: true }, disbursementAccountId: 'A2',
 };
-
-// -------------------------------------------------------------
-// Scenario 1: Cross-login bug verification (Part A / Part E)
-// -------------------------------------------------------------
-console.log('--- Scenario 1: Cross-Login Bug Diagnosis & Authoritative Refusal ---');
-
-try {
-  storage.clear();
-  let threw = false;
-  try {
-    await handleLocalFallback('/admin/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email: 'customer@example.com', password: 'Password123!' })
-    });
-  } catch (err) {
-    threw = true;
-    assert.equal(err.status, 401, 'Status must be 401');
-    assert.equal(err.code, 'INVALID_CREDENTIALS', 'Code must be INVALID_CREDENTIALS');
-    assert.equal(err.detail, 'No account found for these credentials on this sign-in. Check the details, or use the other sign-in if you have the other account type.');
-    assert.doesNotMatch(err.detail, /customer/i, 'Must not reveal directory searched');
-  }
-  assert.ok(threw, 'Manager login must refuse customer credentials');
-  assert.equal(localStorage.getItem('finedge_manager_token'), null, 'Zero manager tokens in storage on refusal');
-  assert.equal(localStorage.getItem('finedge_manager_user'), null, 'Zero manager sessions in storage on refusal');
-  pass('Customer credentials on manager login refused with generic 401 INVALID_CREDENTIALS and zero sessions');
-} catch (e) {
-  fail('Customer credentials on manager login refused', e);
-}
-
-try {
-  storage.clear();
-  let threw = false;
-  try {
-    await handleLocalFallback('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ identifier: 'manager@finedge.bank', password: 'Manager@2026' })
-    });
-  } catch (err) {
-    threw = true;
-    assert.equal(err.status, 401, 'Status must be 401');
-    assert.equal(err.code, 'INVALID_CREDENTIALS', 'Code must be INVALID_CREDENTIALS');
-    assert.equal(err.detail, 'No account found for these credentials on this sign-in. Check the details, or use the other sign-in if you have the other account type.');
-  }
-  assert.ok(threw, 'Customer login must refuse staff credentials');
-  assert.equal(localStorage.getItem('finedge_access_token'), null, 'Zero tokens in storage on refusal');
-  assert.equal(localStorage.getItem('finedge_session_customer_id'), null, 'Zero customer sessions on refusal');
-  pass('Staff credentials on customer login refused with generic 401 INVALID_CREDENTIALS and zero sessions');
-} catch (e) {
-  fail('Staff credentials on customer login refused', e);
-}
-
-try {
-  storage.clear();
-  const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: true,
-    status: 200,
-    headers: { get: () => 'application/json' },
-    json: async () => ({
-      success: true,
-      data: {
-        role: 'CUSTOMER',
-        user: { role: 'CUSTOMER', email: 'cust@domain.com' },
-        accessToken: 'cust-token'
-      }
-    })
+test('loan keeps the selected product, existing EMI and disbursement account', async () => {
+  setTokens('user', 'refresh');
+  const res = await submitProductApplication(loan, session);
+  assert.equal(res.applicationId, 'from-server');
+  const body = onePost('loans/applications');
+  assert.equal(body.productCode, 'VEHICLE_LOAN');
+  assert.equal(body.disbursementAccountId, 'A2');
+  assert.equal(body.requestedAmount, 312000);
+  assert.equal(body.existingMonthlyEMIs, 2900);
+  assert.equal(body.monthlyIncome, 45100);
+});
+test('missing consent cannot trigger a loan request', async () => {
+  await assert.rejects(submitProductApplication({ ...loan, consents: {} }, session), /authorization/);
+  assert.equal(calls.length, 0);
+});
+for (const status of [400, 503, 'offline']) {
+  test('server or connection failure never becomes a demo success (' + status + ')', async () => {
+    setTokens('user', 'refresh');
+    answer = () => {
+      if (status === 'offline') throw new TypeError('offline');
+      return Response.json({ detail: 'Rejected' }, { status });
+    };
+    await assert.rejects(submitProductApplication(loan, session), { status: status === 'offline' ? 503 : status });
+    onePost('loans/applications');
   });
-
-  let managerLoginThrew = false;
+}
+test('catalogue rate bands resolve to the same term for preview and submit', () => {
+  assert.deepEqual(FD.rateGrid.map(r => depositTerm('FD', r.tenure)), [1, 4, 9, 12, 36, 48, 60]);
+  assert.deepEqual(RD.rateBands.map(r => depositTerm('RD', r.tenure)), [12, 24, 60, 120]);
+});
+const investments = [
+  ['FD', 'FD_CLASSIC_001', 17000, 18, { fdDepositAmount: '17000', fdTenureBand: FD.rateGrid[3].tenure,
+    fdTenureMonths: '18', fdConsentTerms: true, fdPayoutOption: 'Monthly payout', fdAutoRenew: true }],
+  ['RD', 'RD_FLEXI_001', 1300, 24, { rdMonthlyAmount: '1300', rdTenureBand: RD.rateBands[1].tenure,
+    rdConsentStandingInstruction: true, rdConsentTerms: true }],
+  ['SIP', 'SIP_EQUITY_001', 2500, 60, { sipMonthlyAmount: '2500', sipDurationYears: '5', sipDate: '12',
+    sipFundCategory: 'Hybrid', sipDeclRisk: true, sipDeclKycPan: true, sipConsentMandate: true, sipDeclFatca: true }],
+  ['SSY', 'SSY_GOV_001', 11000, undefined, { ssyAnnualDeposit: '11000', ssyChildName: 'Child', ssyChildDob: '2022-03-01',
+    ssyGuardianName: 'Parent', ssyGuardianRelationship: 'Mother', ssyDeclSingleAccount: true, ssyDeclMaxTwo: true, ssyDeclDuration: true }],
+];
+for (const [kind, code, amount, term, fields] of investments) {
+  test(kind + ' submits one application for the selected account, amount and terms', async () => {
+    setTokens('user', 'refresh');
+    const payload = investmentRequest(kind, { ...fields, fundingAccountId: 'A2' });
+    const result = await submitProductApplication({ category: 'investment', ...payload }, session);
+    assert.equal(result.applicationId, 'from-server');
+    const body = onePost('investments/applications');
+    assert.equal(body.productCode, code);
+    assert.equal(body.amount, amount);
+    assert.equal(body.tenureMonths, term);
+    assert.equal(body.fundingAccountId, 'A2');
+    assert.equal(body.consentAccepted, true);
+    if (kind === 'FD') assert.equal(body.payoutFrequency, 'MONTHLY');
+    if (kind === 'SIP') assert.equal(body.sipDebitDay, 12);
+    if (kind === 'SSY') assert.equal(body.ssyGirlChildName, 'Child');
+    assert.throws(() => investmentRequest(kind, fields), /funding account/);
+  });
+}
+test('card application uses the active, deliverable address for the current customer', async () => {
+  setTokens('user', 'refresh');
+  const profile = { customerId: 'C1', customerAddress: [
+    { id: 'old', status: 'INACTIVE', deliverable: true },
+    { id: 'active', status: 'ACTIVE', deliverable: true },
+  ] };
+  const card = { category: 'card', productSlug: 'classic-debit', cardType: 'DEBIT', linkedAccountId: 'A2' };
+  await submitProductApplication(card, { ...session, profile });
+  const body = onePost('cards/applications');
+  assert.equal(body.deliveryAddressId, 'active');
+  assert.equal(body.linkedAccountId, 'A2');
+  await assert.rejects(submitProductApplication(card, { ...session, profile: { customerId: 'C1' } }), /delivery address/);
+  assert.equal(calls.length, 1);
+});
+test('public account passes street and PIN code and never supplies invented nominee details', async () => {
+  const form = { category: 'account', productSlug: 'trade-current', addressLine: 'Example Street',
+    pincode: '411001', gender: 'Other', dob: '1999-01-01', initialFundingAmount: 0, aadhaarNumber: 'XXXX-XXXX-0000' };
+  await submitProductApplication(form, {});
+  const body = onePost('accounts/apply-unregistered');
+  assert.equal(body.addressLine1, form.addressLine);
+  assert.equal(body.postalCode, form.pincode);
+  assert.equal(body.initialFundingAmount, 0);
+  assert.equal(body.productCode, 'CURRENT_STANDARD');
+  assert.ok(!body.nominee);
+  await assert.rejects(submitProductApplication({ ...form, aadhaarNumber: '' }, {}), /identity/);
+  await assert.rejects(submitProductApplication({ ...form, nominee: { fullName: 'Test' } }, {}), /birth/);
+  assert.equal(calls.length, 1);
+});
+test('nested credential values are redacted and disabled tracing is silent', async () => {
+  const keys = ['password', 'otp', 'pin', 'secret', 'cvv', 'token'];
+  const data = { nested: [Object.fromEntries(keys.map(k => [k, 'sensitive']))] };
+  assert.ok(!JSON.stringify(trace.sanitizePayload(data)).includes('sensitive'));
+  assert.equal(data.nested[0].password, 'sensitive');
+  const logs = [];
+  const original = globalThis.console;
+  const enabled = trace.getDebugTrace();
   try {
-    await authService.managerLogin({ identifier: 'cust@domain.com', password: 'Pass123!' });
-  } catch (err) {
-    managerLoginThrew = true;
-    assert.equal(err.status, 401);
-    assert.equal(err.code, 'INVALID_CREDENTIALS');
+    trace.setDebugTrace(false);
+    globalThis.console = new Proxy(original, { get: () => (...args) => logs.push(args) });
+    trace.traceForm('test', data);
+    trace.traceRequest('POST', '/sample', data);
+    trace.traceResponse('POST', '/sample', 200, data);
+    trace.traceFailure('/sample', data);
+    trace.traceData('test', data);
+    await trace.traceDataScope('test', async () => true);
   } finally {
-    global.fetch = originalFetch;
+    globalThis.console = original;
+    trace.setDebugTrace(enabled);
   }
-  assert.ok(managerLoginThrew, 'authService.managerLogin must refuse records without STAFF role');
-  assert.equal(localStorage.getItem('finedge_manager_token'), null);
-  pass('authService decides role strictly by intrinsic matched record, refusing cross-login before session storage');
-} catch (e) {
-  fail('authService decides role strictly by intrinsic matched record', e);
-}
-
-// -------------------------------------------------------------
-// Scenario 2: Server Reachability Mode Contract (Module 51 Part 0)
-// -------------------------------------------------------------
-console.log('\n--- Scenario 2: Reachability Mode Contract (Server vs Demo) ---');
-
-try {
-  // Test reachable server (even error status 500) sets mode 'server' and NEVER engages demo
-  _resetModeForTests('unknown');
-  const originalFetch = global.fetch;
-  global.fetch = async () => ({
-    ok: false,
-    status: 500,
-    statusText: 'Internal Server Error',
-    headers: { get: () => 'application/json' },
-    json: async () => ({ code: 'INTERNAL_ERROR', detail: 'Server error' })
-  });
-
-  let threw = false;
-  try {
-    await apiRequest('/api/v1/test-server-reachability');
-  } catch (e) {
-    threw = true;
-    assert.equal(e.status, 500);
-  } finally {
-    global.fetch = originalFetch;
-  }
-  assert.ok(threw, 'Reachable server with 500 error must throw HTTP error');
-  assert.equal(getMode(), 'server', 'Server answering with error must set mode "server"');
-  pass('Reachable server answering with error sets mode "server" and never falls back to demo mode');
-} catch (e) {
-  fail('Reachable server answering with error sets mode "server"', e);
-}
-
-try {
-  // Test unreachable server (network failure) sets mode 'demo' and engages fallback
-  _resetModeForTests('unknown');
-  localStorage.setItem('finedge_session_customer_id', 'CUS-100234');
-  const originalFetch = global.fetch;
-  global.fetch = async () => {
-    throw new TypeError('fetch failed');
-  };
-
-  const res = await apiRequest('/api/v1/accounts');
-  assert.equal(getMode(), 'demo', 'Network error must set mode "demo"');
-  assert.ok(res, 'Demo mode must route call to local fallback and return result');
-  pass('Unreachable server (network error) locks mode to "demo" and routes to local fallback');
-  global.fetch = originalFetch;
-} catch (e) {
-  fail('Unreachable server locks mode to "demo"', e);
-}
-
-try {
-  // In demo mode, seeded demo accounts and staff accounts are available for the UI panels
-  const demoCustomers = getDemoAccounts();
-  const demoStaff = getDemoStaffAccounts();
-  assert.ok(demoCustomers.length >= 4, 'Demo customers list populated from seed');
-  assert.ok(demoStaff.length >= 6, 'Demo staff list populated from seed');
-  pass('getDemoAccounts() and getDemoStaffAccounts() return single-source seeded rosters for demo panels');
-} catch (e) {
-  fail('getDemoAccounts() and getDemoStaffAccounts() populated from seed', e);
-}
-
-try {
-  // Verify UI login pages contain Demo access panels and reset modal when mode is demo
-  const portalLoginCode = fs.readFileSync(resolveFrontendPath('src/pages/portal/PortalLoginPage.jsx'), 'utf8');
-  const managerLoginCode = fs.readFileSync(resolveFrontendPath('src/pages/manager/ManagerLoginPage.jsx'), 'utf8');
-
-  assert.match(portalLoginCode, /useServerMode/i, 'PortalLoginPage imports useServerMode');
-  assert.match(portalLoginCode, /isDemo &&/i, 'PortalLoginPage gates demo panels with isDemo');
-  assert.match(portalLoginCode, /Demo access/i, 'PortalLoginPage contains Demo access heading');
-  assert.match(managerLoginCode, /isDemo &&/i, 'ManagerLoginPage gates demo panels with isDemo');
-  assert.match(managerLoginCode, /Demo access/i, 'ManagerLoginPage contains Demo access heading');
-  assert.doesNotMatch(portalLoginCode, /bypassed for now/i, 'No bypassed for now in portal login');
-  assert.doesNotMatch(managerLoginCode, /bypassed for now/i, 'No bypassed for now in manager login');
-  pass('PortalLoginPage and ManagerLoginPage render amber demo notices and demo access panels in demo mode');
-} catch (e) {
-  fail('PortalLoginPage and ManagerLoginPage demo UI verification', e);
-}
-
-// -------------------------------------------------------------
-// Scenario 3: Domain Service Execution in Demo Mode (Part A & D)
-// -------------------------------------------------------------
-console.log('\n--- Scenario 3: Restored Local Service Execution in Demo Mode ---');
-
-try {
-  _resetModeForTests('demo');
-  const loanApp = await applyLoan(null, {
-    fullName: 'Aniket Deshmukh',
-    applicantName: 'Aniket Deshmukh',
-    productName: 'FinEdge Business Growth Loan',
-    productSlug: 'business-growth-loan',
-    amount: 1500000,
-    tenureMonths: 36
-  });
-  assert.ok(loanApp.applicationId.startsWith('LAPP-'), 'applyLoan generates real LAPP- reference');
-  assert.equal(loanApp.status, 'UNDER_REVIEW', 'Application enters queue as UNDER_REVIEW');
-  pass('applyLoan executes end-to-end in demo mode, returning LAPP- reference into review queue');
-} catch (e) {
-  fail('applyLoan executes in demo mode', e);
-}
-
-try {
-  _resetModeForTests('demo');
-  const fdApp = await bookFd(null, {
-    fullName: 'Pooja Nair',
-    depositAmount: 50000,
-    tenureMonths: 12
-  });
-  assert.ok(fdApp.applicationId.startsWith('INV-FD-'), 'bookFd generates real INV- reference');
-  pass('bookFd executes end-to-end in demo mode, returning INV- reference into review queue');
-} catch (e) {
-  fail('bookFd executes in demo mode', e);
-}
-
-// -------------------------------------------------------------
-// Scenario 4: Console Tracing Utility & Credential Sanitization
-// -------------------------------------------------------------
-console.log('\n--- Scenario 4: Console Tracing Utility & Credential Sanitization ---');
-
-try {
-  assert.equal(typeof traceForm, 'function');
-  assert.equal(typeof traceRequest, 'function');
-  assert.equal(typeof traceResponse, 'function');
-  assert.equal(typeof traceFailure, 'function');
-  assert.equal(typeof traceData, 'function');
-  assert.equal(typeof traceDataScope, 'function');
-  assert.equal(typeof sanitizePayload, 'function');
-  pass('trace.js exports all required tracing functions');
-} catch (e) {
-  fail('trace.js exports required tracing functions', e);
-}
-
-try {
-  const sensitiveObj = {
-    username: 'rahul.verma',
-    password: 'SuperSecretPassword123!',
-    otp: '849201',
-    pin: '1234',
-    secretKey: 'key_live_998877',
-    cvv: '987',
-    token: 'jwt_mock_token_sample',
-    nested: {
-      accountPin: '5678',
-      normalField: 'visibleData'
-    }
-  };
-  const sanitized = sanitizePayload(sensitiveObj);
-  assert.equal(sanitized.password, '•••••••••••••••••••••••');
-  assert.equal(sanitized.otp, '••••••');
-  assert.equal(sanitized.pin, '••••');
-  assert.equal(sanitized.cvv, '••••');
-  assert.equal(sanitized.token, '•••••••••••••••••••••');
-  assert.equal(sanitized.nested.accountPin, '••••');
-  assert.equal(sanitized.nested.normalField, 'visibleData');
-  pass('sanitizePayload recursively masks credentials (password, otp, pin, secret, cvv, token) with exact bullet counts');
-} catch (e) {
-  fail('sanitizePayload masking verification', e);
-}
-
-// -------------------------------------------------------------
-// Scenario 5: Silent Console Switch Verification (DEBUG_TRACE = false)
-// -------------------------------------------------------------
-console.log('\n--- Scenario 5: Silent Console Switch Verification (DEBUG_TRACE = false) ---');
-
-try {
-  let loggedMessages = 0;
-  const originalInfo = console.info;
-  console.info = () => { loggedMessages++; };
-
-  setDebugTrace(false);
-  assert.equal(getDebugTrace(), false);
-  traceForm('TestForm', { password: 'secret' });
-  traceRequest('GET', '/api/v1/test');
-  traceResponse('/api/v1/test', 200, { data: 'test' });
-  traceFailure('/api/v1/test', 'error');
-  traceData('TestScreen');
-
-  setDebugTrace(true);
-  console.info = originalInfo;
-  assert.equal(loggedMessages, 0, 'No console.info calls permitted when DEBUG_TRACE is false');
-  pass('When DEBUG_TRACE = false, console output is 100% silent across all tracing hooks');
-} catch (e) {
-  fail('DEBUG_TRACE = false silent console verification', e);
-}
-
-// -------------------------------------------------------------
-// Summary
-// -------------------------------------------------------------
-console.log('\n================================================================');
-console.log(`MODULE 50/51 ACCEPTANCE VERIFICATION SUMMARY: ${passedCount} passed, ${failedCount} failed`);
-console.log('================================================================\n');
-
-if (failedCount > 0) {
-  process.exit(1);
-}
+  assert.deepEqual(logs, []);
+});

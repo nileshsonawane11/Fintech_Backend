@@ -1,5 +1,5 @@
 import { traceData } from '../../../lib/trace.js';
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CreditCard, Landmark, Plus, Wallet } from 'lucide-react';
 import { Button, Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip } from '../../../components/ui.jsx';
@@ -24,7 +24,6 @@ export function accountLabel(account) {
 
 export default function AccountsPage() {
   const { user } = useAuth();
-  useDbTick();
   const [searchParams] = useSearchParams();
   const [accounts, setAccounts] = useState(null);
   const [cards, setCards] = useState([]);
@@ -37,24 +36,28 @@ export default function AccountsPage() {
     }
   }, [searchParams]);
 
-  const loadData = useCallback(() => {
+  const accountTick = useDbTick('accounts');
+  const cardTick = useDbTick('cards');
+  useEffect(() => {
     if (!user?.customerId) return;
     traceData('PortalAccounts');
     let alive = true;
     accountService.getAccounts()
-      .then((res) => { const rows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setAccounts(rows); })
+      .then((res) => { const rows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) { setAccounts(rows); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'We could not load your accounts.'); });
 
+    return () => { alive = false; };
+  }, [user?.customerId, accountTick]);
+
+  useEffect(() => {
+    if (!user?.customerId) return;
+    let alive = true;
     cardService.getCards()
       .then((res) => { const cardRows = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setCards(cardRows); })
       .catch(() => {});
 
     return () => { alive = false; };
-  }, [user?.customerId]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  }, [user?.customerId, cardTick]);
 
   if (!accounts && !error) return <PageLoading />;
 
@@ -79,16 +82,16 @@ export default function AccountsPage() {
       <FormError message={error} />
 
       {accounts && accounts.length > 0 && (
-        <Card className="mb-6 flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-gradient-to-br from-[#981a1d] via-[#561013] to-[#141112] px-5 py-5 text-white shadow-lg border border-white/10 sm:px-6">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">Total balance</p>
-            <p className="tnum mt-1 font-sans text-3xl font-semibold text-midnight-950">{formatINR(total)}</p>
-            <p className="mt-1 text-[13px] text-ink-500">Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/80">Total Balance</p>
+            <p className="tnum mt-1 font-sans text-3xl font-bold tracking-tight text-white">{formatINR(total)}</p>
+            <p className="mt-1 text-xs text-white/75">Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</p>
           </div>
           <Link to="/portal/transfers">
-            <Button>Make a transfer</Button>
+            <Button variant="porcelain">Make a transfer</Button>
           </Link>
-        </Card>
+        </div>
       )}
 
       {accounts && accounts.length === 0 && !error && (
@@ -170,14 +173,14 @@ export default function AccountsPage() {
                                 <CreditCard className="h-4 w-4 shrink-0 text-ink-600" />
                                 <div className="min-w-0">
                                   <p className="font-semibold text-ink-900 truncate">{c.productName || c.cardName}</p>
-                                  <p className="font-mono text-ink-500 text-[11px] truncate">
+                                  <p className="font-mono text-ink-500 text-xs truncate">
                                     {c.maskedCardNumber || c.number} · {user?.name || 'Cardholder'}
                                   </p>
                                 </div>
                               </div>
                               <div className="shrink-0">
                                 {isBlocked ? (
-                                  <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${isTempBlocked ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
+                                  <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-bold ${isTempBlocked ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
                                     {isTempBlocked ? 'TEMPORARILY BLOCKED' : 'PERMANENTLY BLOCKED'}
                                   </span>
                                 ) : (
@@ -212,7 +215,6 @@ export default function AccountsPage() {
       <InPortalAccountApplyModal
         open={applyModalOpen}
         onClose={() => setApplyModalOpen(false)}
-        onApplied={() => loadData()}
       />
     </div>
   );

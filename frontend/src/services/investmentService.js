@@ -1,6 +1,84 @@
 // Investment Service (Backend Microservice via API Gateway)
 import { apiRequest } from './api.js';
 
+export function mapSipFundCategory(rawName) {
+  const s = String(rawName || '').toUpperCase();
+  if (s.includes('LARGE')) return 'LARGE_CAP_EQUITY';
+  if (s.includes('FLEXI') || s.includes('MULTI')) return 'FLEXI_CAP_EQUITY';
+  if (s.includes('HYBRID') || s.includes('BALANCED')) return 'HYBRID';
+  if (s.includes('ELSS') || s.includes('TAX')) return 'ELSS';
+  if (s.includes('LIQUID') || s.includes('DEBT') || s.includes('OVERNIGHT')) return 'LIQUID_OVERNIGHT_DEBT';
+  return 'LARGE_CAP_EQUITY';
+}
+
+// Use the same term for the estimate and the application, including catalogue labels
+// that use an en dash instead of a hyphen.
+export function depositTerm(kind, label, customMonths) {
+  const range = String(label).replace(/[–—]/g, '-').trim();
+  if (kind === 'FD' && range === '1 - 2 years' && customMonths) {
+    const months = Number(customMonths);
+    if (Number.isInteger(months) && months >= 12 && months <= 24) return months;
+  }
+  const terms = kind === 'FD'
+    ? { '7 - 45 days': 1, '46 - 179 days': 4, '180 - 364 days': 9, '1 - 2 years': 12,
+        '2 - 3 years': 36, '3 - 5 years': 48, '5 - 10 years': 60 }
+    : { '6 - 12 months': 12, '13 - 24 months': 24, '25 - 60 months': 60, '61 - 120 months': 120 };
+  return terms[range];
+}
+
+export function investmentRequest(kind, form) {
+  const fundingAccountId = form.fundingAccountId;
+  if (!fundingAccountId || form.noFinEdgeAccountYet) throw new Error('Select an existing funding account to apply.');
+  const common = { fundingAccountId, disclosureVersion: 'v1.0' };
+  if (kind !== 'SSY' && form.nomineeName?.trim()) {
+    common.nomineeName = form.nomineeName.trim();
+    common.nomineeRelationship = form.nomineeRelationship;
+    common.nomineeDob = form.nomineeDob || undefined;
+  }
+  let terms;
+  switch (kind) {
+    case 'FD':
+      terms = {
+        productCode: 'FD_CLASSIC_001', amount: Number(form.fdDepositAmount),
+        tenureMonths: depositTerm(kind, form.fdTenureBand, form.fdTenureMonths),
+        payoutFrequency: form.fdPayoutOption?.startsWith('Monthly') ? 'MONTHLY'
+          : form.fdPayoutOption?.startsWith('Quarterly') ? 'QUARTERLY' : 'MATURITY',
+        autoRenewal: Boolean(form.fdAutoRenew), consentAccepted: form.fdConsentTerms,
+      };
+      break;
+    case 'RD':
+      terms = {
+        productCode: 'RD_FLEXI_001', amount: Number(form.rdMonthlyAmount),
+        tenureMonths: depositTerm(kind, form.rdTenureBand),
+        consentAccepted: form.rdConsentStandingInstruction && form.rdConsentTerms,
+      };
+      break;
+    case 'SIP':
+      terms = {
+        productCode: 'SIP_EQUITY_001', amount: Number(form.sipMonthlyAmount),
+        tenureMonths: Number(form.sipDurationYears) * 12, sipFundCategory: mapSipFundCategory(form.sipFundCategory),
+        sipDebitDay: Number(form.sipDate),
+        consentAccepted: form.sipDeclRisk && form.sipDeclKycPan && form.sipConsentMandate && form.sipDeclFatca,
+      };
+      break;
+    case 'SSY':
+      terms = {
+        productCode: 'SSY_GOV_001', amount: Number(form.ssyAnnualDeposit),
+        ssyGirlChildName: form.ssyChildName.trim(), ssyGirlChildDob: form.ssyChildDob,
+        ssyGuardianName: form.ssyGuardianName.trim(), ssyGuardianRelationship: form.ssyGuardianRelationship,
+        consentAccepted: form.ssyDeclSingleAccount && form.ssyDeclMaxTwo && form.ssyDeclDuration,
+      };
+      break;
+    default: throw new Error('Select an investment product.');
+  }
+  if (terms.consentAccepted !== true) throw new Error('Accept the required disclosures before applying.');
+  if (!Number.isFinite(terms.amount) || terms.amount <= 0) throw new Error('Enter a valid investment amount.');
+  if (kind !== 'SSY' && (!Number.isInteger(terms.tenureMonths) || terms.tenureMonths < 1)) {
+    throw new Error('Select a valid investment term.');
+  }
+  return { ...common, ...terms };
+}
+
 export const investmentService = {
   // Public Catalog & Authoritative Calculators
   async getProducts(type) {

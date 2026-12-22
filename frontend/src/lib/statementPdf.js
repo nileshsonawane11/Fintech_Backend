@@ -3,7 +3,7 @@
 // dynamically inside the function so it never enters the main bundle;
 // only a customer who downloads a statement pays for those bytes.
 
-import { formatDate, formatINR, maskAccount, statusLabel } from './format.js';
+import { formatDate, formatINR, statusLabel } from './format.js';
 
 const MIDNIGHT = [10, 30, 53];
 const PORCELAIN = [250, 248, 244];

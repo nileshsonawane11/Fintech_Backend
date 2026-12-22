@@ -1,8 +1,8 @@
 import Reveal from '../components/Reveal.jsx';
 import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, Scale, Search, X } from 'lucide-react';
-import { Button, Card, Checkbox, EmptyState, Input, Modal, SectionHeader, Table, useToast } from '../components/ui.jsx';
+import { ArrowRight, CheckCircle2, Scale, Search, X, PiggyBank } from 'lucide-react';
+import { Button, EmptyState, Modal, Table, useToast } from '../components/ui.jsx';
 import {
   ACCOUNTS,
   RATE_DISCLAIMER,
@@ -143,7 +143,6 @@ export default function AccountsPage() {
 
   const handleClearSearch = () => {
     setInputValue('');
-    setQ('');
     setParams({}, { replace: true });
   };
 
@@ -341,7 +340,7 @@ export default function AccountsPage() {
                       {/* Product Header */}
                       <div className="relative z-10">
                         <div className="flex items-center justify-between gap-2 mb-3">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-red-100 bg-white/15 px-2.5 py-0.5 rounded-full">
+                          <span className="text-xs font-bold uppercase tracking-wider text-red-100 bg-white/15 px-2.5 py-0.5 rounded-full">
                             {account.accountType}
                           </span>
                           <span className="text-xs font-medium text-red-200/80">

@@ -47,7 +47,7 @@ export const ROLE_TEMPLATES = {
 export const ROLE_ALLOWED_SECTIONS = {
   BANK_MANAGER: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
   KYC_OFFICER: ['dashboard', 'kyc', 'customers', 'audit'],
-  ACCOUNT_OPS: ['dashboard', 'accounts', 'investments', 'cards', 'customers', 'audit'],
+  ACCOUNT_OPS: ['dashboard', 'accounts', 'cards', 'customers', 'audit'],
   AUDIT_COMPLIANCE: ['dashboard', 'customers', 'audit', 'reports'],
   CUSTOMER_SUPPORT: ['dashboard', 'tickets', 'customers'],
   AUDITOR: ['dashboard', 'customers', 'audit', 'reports'],
@@ -145,38 +145,73 @@ function normalizeAddress(addr) {
   };
 }
 
+function buildKycHistory(raw, fullName, docs) {
+  if (Array.isArray(raw.history) && raw.history.length > 0) return raw.history;
+  const entries = [];
+  const submittedAt = raw.submittedAt || raw.createdAt || null;
+  if (submittedAt) {
+    entries.push({
+      action: 'SUBMITTED',
+      actor: fullName && fullName !== '—' ? fullName : 'Applicant',
+      at: submittedAt,
+      note: `${docs.length} verification document${docs.length === 1 ? '' : 's'} submitted.`,
+    });
+  }
+  const status = String(raw.status || '').toUpperCase();
+  if (status && status !== 'SUBMITTED') {
+    entries.push({
+      action: status,
+      actor: raw.reviewedBy || raw.decidedBy || 'Compliance Operations',
+      at: raw.reviewedAt || raw.decidedAt || raw.updatedAt || submittedAt,
+      note: raw.decisionReason || raw.rejectionReason || raw.remarks || `Case status: ${status.replace(/_/g, ' ').toLowerCase()}.`,
+    });
+  }
+  return entries;
+}
+
 function normalizeKycRow(raw) {
   const id = raw.kycCaseId || raw.id;
   const cust = raw.customer || {};
   const fullName = cust.fullName || raw.customerName || raw.fullName || raw.applicantName || '—';
+  const occupation = cust.occupation || raw.occupation || null;
+  const annualIncomeRange = cust.annualIncomeRange || raw.annualIncomeRange || cust.annualIncome || raw.annualIncome || null;
+  const docs = Array.isArray(raw.documents)
+    ? raw.documents.map((d) => ({
+        ...d,
+        name: d.fileName || d.name || '—',
+        fileName: d.fileName || d.name || '—',
+        type: d.documentType || d.type || '',
+        documentType: d.documentType || d.type || '',
+        state: d.status || d.state || 'PENDING',
+        status: d.status || d.state || 'PENDING',
+      }))
+    : [];
   return {
     ...raw,
     id,
     kycCaseId: id,
     customerName: fullName,
+    occupation,
+    annualIncomeRange,
+    riskCategory: raw.riskCategory || cust.riskCategory || 'UNASSESSED',
     submittedAt: raw.submittedAt || raw.createdAt || null,
+    history: buildKycHistory(raw, fullName, docs),
     customer: {
       ...cust,
       id: cust.customerId || raw.customerId,
       customerId: cust.customerId || raw.customerId,
       fullName,
-      email: cust.email || raw.email || null,
-      mobile: cust.mobile || cust.mobileNumber || raw.mobile || null,
-      pan: cust.pan || raw.pan || null,
-      dob: cust.dob || raw.dob || null,
+      email: cust.email || cust.emailMasked || raw.email || raw.emailMasked || null,
+      mobile: cust.mobile || cust.mobileNumber || cust.mobileMasked || raw.mobile || raw.mobileMasked || null,
+      pan: cust.pan || cust.panMasked || raw.pan || raw.panMasked || null,
+      dob: cust.dob || cust.dateOfBirth || raw.dob || null,
+      occupation,
+      annualIncome: annualIncomeRange,
+      annualIncomeRange,
+      riskCategory: raw.riskCategory || cust.riskCategory || 'UNASSESSED',
       address: normalizeAddress(cust.address || raw.address),
     },
-    documents: Array.isArray(raw.documents)
-      ? raw.documents.map((d) => ({
-          ...d,
-          name: d.fileName || d.name || '—',
-          fileName: d.fileName || d.name || '—',
-          type: d.documentType || d.type || '',
-          documentType: d.documentType || d.type || '',
-          state: d.status || d.state || 'PENDING',
-          status: d.status || d.state || 'PENDING',
-        }))
-      : [],
+    documents: docs,
   };
 }
 
@@ -192,6 +227,9 @@ function normalizeCustomerFromKyc(kycRow) {
     pan: cust.pan || null,
     panMasked: cust.pan ? maskPan(cust.pan) : '—',
     dob: cust.dob || null,
+    occupation: cust.occupation || kycRow.occupation || null,
+    annualIncome: cust.annualIncome || kycRow.annualIncomeRange || null,
+    annualIncomeRange: kycRow.annualIncomeRange || cust.annualIncomeRange || null,
     address: normalizeAddress(cust.address),
     kycStatus: kycRow.status || 'SUBMITTED',
     riskCategory: kycRow.riskCategory || 'UNASSESSED',
@@ -199,40 +237,56 @@ function normalizeCustomerFromKyc(kycRow) {
   };
 }
 
-async function fetchEnrichedKycRows() {
-  const detailed = await safeList('/ops/api/v1/kyc/applications/details?status=ALL&query=');
-  const raw = detailed.length > 0 ? detailed : await safeList('/ops/api/v1/kyc/applications');
-  return raw.map(normalizeKycRow);
-}
-
-let _custLookupCache = null;
-let _custLookupAt = 0;
+// Derived rows have exactly the lifetime of their authenticated API response.
+const customerLookups = new WeakMap();
 
 async function buildCustomerLookup() {
-  const now = Date.now();
-  if (_custLookupCache && now - _custLookupAt < 2500) {
-    return _custLookupCache;
-  }
-  const p = (async () => {
-    const kycRows = await fetchEnrichedKycRows();
-    const byId = {};
-    const list = [];
-    for (const row of kycRows) {
-      const c = normalizeCustomerFromKyc(row);
-      if (!c.id || byId[c.id]) continue;
-      byId[c.id] = c;
-      list.push(c);
-    }
-    return { list, byId, kycRows };
-  })();
-  _custLookupCache = p;
-  _custLookupAt = now;
+  let raw;
   try {
-    return await p;
-  } catch (err) {
-    _custLookupCache = null;
-    throw err;
+    raw = unwrapArray(await apiRequest('/ops/api/v1/kyc/applications/details?status=ALL&query=', { isManager: true }));
+  } catch (error) {
+    raw = error.status === 404 ? await safeList('/ops/api/v1/kyc/applications') : [];
   }
+  if (customerLookups.has(raw)) return customerLookups.get(raw);
+  const kycRows = raw.map(normalizeKycRow);
+  const byId = Object.create(null);
+  const list = [];
+  for (const row of kycRows) {
+    const customer = normalizeCustomerFromKyc(row);
+    if (!customer.id || byId[customer.id]) continue;
+    byId[customer.id] = customer;
+    list.push(customer);
+  }
+  const lookup = { list, byId, kycRows };
+  customerLookups.set(raw, lookup);
+  return lookup;
+}
+
+export function filterKycRows(rows, status, query) {
+  const st = String(status || '').toUpperCase();
+  const q = String(query || '').trim().toLowerCase();
+  return rows.filter((r) => {
+    if (st && st !== 'ALL') {
+      if (st === 'UNDER_REVIEW') {
+        if (!KYC_PENDING_STATUSES.includes(r.status)) return false;
+      } else if (r.status !== st) {
+        return false;
+      }
+    }
+    if (q) {
+      const hay = [r.id, r.customerId, r.customerName, r.customer?.email, r.customer?.pan];
+      if (!hay.some((v) => String(v || '').toLowerCase().includes(q))) return false;
+    }
+    return true;
+  });
+}
+
+export function filterCustomers(list, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter((c) =>
+    [c.fullName, c.id, c.email, c.mobile, c.pan].some((v) => String(v || '').toLowerCase().includes(q))
+  );
 }
 
 function buildResolvedCustomer(raw, cust, fallbackName) {
@@ -317,6 +371,40 @@ function normalizeLoanAppRow(raw, customerById = {}) {
   };
 }
 
+function normalizeInvestmentAppRow(raw, customerById = {}) {
+  const id = raw.investmentApplicationId || raw.id;
+  const cust = customerById[raw.customerId];
+  const applicant = raw.applicant || {};
+  const resolvedName = applicant.fullName || raw.applicantName || raw.fullName || raw.customerName || cust?.fullName || raw.customerId || '—';
+  const resolved = buildResolvedCustomer(
+    {
+      ...raw,
+      email: applicant.email || raw.email,
+      mobile: applicant.mobile || raw.mobile,
+      pan: applicant.panNumber || applicant.pan || raw.pan,
+      dob: applicant.dob || raw.dob,
+    },
+    cust,
+    resolvedName,
+  );
+  return {
+    ...raw,
+    id,
+    customer: resolved,
+    customerName: resolved.fullName,
+    applicant: {
+      ...applicant,
+      fullName: resolved.fullName,
+      email: applicant.email || resolved.email,
+      mobile: applicant.mobile || resolved.mobile,
+      panNumber: applicant.panNumber || applicant.pan || resolved.pan,
+      dob: applicant.dob || resolved.dob,
+      kycStatus: applicant.kycStatus || resolved.kycStatus,
+      address: applicant.address || resolved.address,
+    },
+  };
+}
+
 function queueSummary(rows, pendingStatuses) {
   const pending = rows.filter((r) => pendingStatuses.includes(r.status));
   let oldestAt = null;
@@ -347,15 +435,18 @@ function toDecisionAuditRow({ id, at, actor, actorRole, action, entity, entityId
   };
 }
 
-async function aggregateOperationalAuditRows() {
+const directRead = (_, load) => load();
+
+async function aggregateOperationalAuditRows(managerUser = null, read = directRead) {
+  const can = section => !managerUser || hasSectionAccess(section, managerUser);
   const [dirLookup, accRows, cardRows, loanRows, invApps, rawTickets, paymentAuditRes] = await Promise.all([
-    buildCustomerLookup(),
-    safeList('/ops/api/v1/account-applications?limit=100'),
-    safeList('/ops/api/v1/cards/applications'),
-    safeList('/api/v1/loans/ops/applications?size=100'),
-    safeList('/api/v1/investments/applications'),
-    safeList('/ops/api/v1/support/tickets'),
-    apiRequest('/ops/api/v1/payments/audit-logs?page=0&size=50', { isManager: true }).catch(() => null),
+    read('kyc:directory', () => can('customers') ? buildCustomerLookup() : { list: [], kycRows: [] }),
+    read('accountApps', () => can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : []),
+    read('cardApps', () => can('cards') ? safeList('/ops/api/v1/cards/applications') : []),
+    read('loans', () => can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : []),
+    read('investments', () => can('investments') ? safeList('/api/v1/investments/applications') : []),
+    read('support', () => can('tickets') ? safeList('/ops/api/v1/support/tickets') : []),
+    read('accounts:audit', () => can('audit') ? apiRequest('/ops/api/v1/payments/audit-logs?page=0&size=50', { isManager: true }).catch(() => null) : null),
   ]);
 
   const entries = [];
@@ -616,16 +707,17 @@ function getKnownStaffUsers() {
 
 export const managerService = {
   // Operational Dashboard Metrics & Reports (live multi-service aggregation)
-  async getReportsSummary() {
+  async getReportsSummary(managerUser = null, read = directRead) {
+    const can = section => !managerUser || hasSectionAccess(section, managerUser);
     const [dir, accApps, loanApps, cardApps, invApps, invDash, rawTickets, branchesRes] = await Promise.all([
-      buildCustomerLookup(),
-      safeList('/ops/api/v1/account-applications?limit=100'),
-      safeList('/api/v1/loans/ops/applications?size=100'),
-      safeList('/ops/api/v1/cards/applications'),
-      safeList('/api/v1/investments/applications'),
-      apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null),
-      safeList('/ops/api/v1/support/tickets'),
-      safeList('/ops/api/v1/branches'),
+      read('kyc:directory', () => can('customers') ? buildCustomerLookup() : { list: [], kycRows: [] }),
+      read('accountApps', () => can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : []),
+      read('loans', () => can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : []),
+      read('cardApps', () => can('cards') ? safeList('/ops/api/v1/cards/applications') : []),
+      read('investments', () => can('investments') ? safeList('/api/v1/investments/applications') : []),
+      read('investments:dashboard', () => can('investments') ? apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null) : null),
+      read('support', () => can('tickets') ? safeList('/ops/api/v1/support/tickets') : []),
+      read('catalogue:branches', () => can('branches') ? safeList('/ops/api/v1/branches') : []),
     ]);
 
     const approvedAccs = accApps.filter((a) => a.status === 'APPROVED');
@@ -663,7 +755,7 @@ export const managerService = {
     };
   },
 
-  async getLiveEvents({ managerUser = null, limit = 25 } = {}) {
+  async getLiveEvents({ managerUser = null, limit = 25, read = directRead } = {}) {
     const can = (section) => !managerUser || hasSectionAccess(section, managerUser);
     const [
       dir,
@@ -674,13 +766,13 @@ export const managerService = {
       invDash,
       rawTickets,
     ] = await Promise.all([
-      buildCustomerLookup(),
-      apiRequest('/api/v1/notifications?limit=30', { isManager: true }).catch(() => null),
-      can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : Promise.resolve([]),
-      can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : Promise.resolve([]),
-      can('cards') ? safeList('/ops/api/v1/cards/applications') : Promise.resolve([]),
-      can('investments') ? apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null) : Promise.resolve(null),
-      can('tickets') ? safeList('/ops/api/v1/support/tickets') : Promise.resolve([]),
+      read('kyc', () => can('kyc') || can('customers') ? buildCustomerLookup() : { byId: {}, kycRows: [] }),
+      read('notifications', () => apiRequest('/api/v1/notifications?limit=30', { isManager: true }).catch(() => null)),
+      read('accountApps', () => can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : Promise.resolve([])),
+      read('loans', () => can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : Promise.resolve([])),
+      read('cardApps', () => can('cards') ? safeList('/ops/api/v1/cards/applications') : Promise.resolve([])),
+      read('investments', () => can('investments') ? apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null) : Promise.resolve(null)),
+      read('support', () => can('tickets') ? safeList('/ops/api/v1/support/tickets') : Promise.resolve([])),
     ]);
 
     const nameOf = (customerId, fallback) =>
@@ -862,19 +954,15 @@ export const managerService = {
     return this.getReportsSummary();
   },
 
-  async getMyDecisions(limit = 10) {
-    const rows = await aggregateOperationalAuditRows();
+  async getMyDecisions(limit = 10, managerUser = null, read = directRead) {
+    const rows = await aggregateOperationalAuditRows(managerUser, read);
     return rows.slice(0, limit);
   },
 
   // Customers Directory
   async getCustomers(query = '') {
     const { list } = await buildCustomerLookup();
-    const q = String(query || '').trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((c) =>
-      [c.fullName, c.id, c.email, c.mobile, c.pan].some((v) => String(v || '').toLowerCase().includes(q))
-    );
+    return filterCustomers(list, query);
   },
 
   async getCustomerDetail(customerId) {
@@ -928,27 +1016,12 @@ export const managerService = {
 
   // KYC Queue & Approvals
   async getKycApplications({ status = '', query = '' } = {}) {
-    const rows = await fetchEnrichedKycRows();
-    const st = String(status || '').toUpperCase();
-    const q = String(query || '').trim().toLowerCase();
-    return rows.filter((r) => {
-      if (st && st !== 'ALL') {
-        if (st === 'UNDER_REVIEW') {
-          if (!KYC_PENDING_STATUSES.includes(r.status)) return false;
-        } else if (r.status !== st) {
-          return false;
-        }
-      }
-      if (q) {
-        const hay = [r.id, r.customerId, r.customerName, r.customer?.email, r.customer?.pan];
-        if (!hay.some((v) => String(v || '').toLowerCase().includes(q))) return false;
-      }
-      return true;
-    });
+    const { kycRows: rows } = await buildCustomerLookup();
+    return filterKycRows(rows, status, query);
   },
 
   async getKycCase(caseId) {
-    const rows = await fetchEnrichedKycRows();
+    const { kycRows: rows } = await buildCustomerLookup();
     const found = rows.find((r) => r.id === caseId || r.kycCaseId === caseId);
     if (found) return found;
     const raw = await apiRequest(`/ops/api/v1/kyc/applications/${encodeURIComponent(caseId)}`, { isManager: true });
@@ -1007,11 +1080,11 @@ export const managerService = {
   },
 
   // Account Applications Review
-  async getAccountApplications() {
+  async getAccountApplications({ read = directRead } = {}) {
     const [apps, dir, products] = await Promise.all([
-      safeList('/ops/api/v1/account-applications?limit=100'),
-      buildCustomerLookup(),
-      safeList('/api/v1/account-products'),
+      read('accountApps:rows', () => safeList('/ops/api/v1/account-applications?limit=100')),
+      read('kyc:lookup', () => buildCustomerLookup()),
+      read('catalogue:products', () => safeList('/api/v1/account-products')),
     ]);
     const productsByCode = Object.fromEntries(products.map((p) => [p.productCode, p]));
     return apps.map((r) => normalizeAccountAppRow(r, dir.byId, productsByCode));
@@ -1025,11 +1098,14 @@ export const managerService = {
     });
   },
 
-  async rejectAccountApplication(accountApplicationId, { remarks = 'Application requirements not met' } = {}) {
+  async rejectAccountApplication(accountApplicationId, { reasonCode, remarks = 'Application requirements not met' } = {}) {
     return apiRequest(`/ops/api/v1/account-applications/${accountApplicationId}/reject`, {
       method: 'POST',
       isManager: true,
-      body: JSON.stringify({ remarks })
+      body: JSON.stringify({
+        reasonCode: reasonCode || 'OTHER',
+        remarks,
+      })
     });
   },
 
@@ -1042,10 +1118,10 @@ export const managerService = {
   },
 
   // Card Applications Review
-  async getCardApplications() {
+  async getCardApplications({ read = directRead } = {}) {
     const [cards, dir] = await Promise.all([
-      safeList('/ops/api/v1/cards/applications'),
-      buildCustomerLookup(),
+      read('cardApps:rows', () => safeList('/ops/api/v1/cards/applications')),
+      read('kyc:lookup', () => buildCustomerLookup()),
     ]);
     return cards.map((c) => normalizeCardAppRow(c, dir.byId));
   },
@@ -1067,10 +1143,10 @@ export const managerService = {
   },
 
   // Loan Applications Review & Disbursement
-  async getLoanApplications() {
+  async getLoanApplications({ read = directRead } = {}) {
     const [loans, dir] = await Promise.all([
-      safeList('/api/v1/loans/ops/applications?size=100'),
-      buildCustomerLookup(),
+      read('loans:rows', () => safeList('/api/v1/loans/ops/applications?size=100')),
+      read('kyc:lookup', () => buildCustomerLookup()),
     ]);
     return loans.map((l) => normalizeLoanAppRow(l, dir.byId));
   },
@@ -1147,8 +1223,12 @@ export const managerService = {
   },
 
   // Investment Applications Review & Booking
-  async getInvestmentApplications() {
-    return apiRequest('/api/v1/investments/applications', { isManager: true });
+  async getInvestmentApplications({ read = directRead } = {}) {
+    const [apps, dir] = await Promise.all([
+      read('investments:rows', () => safeList('/api/v1/investments/applications')),
+      read('kyc:lookup', () => buildCustomerLookup()),
+    ]);
+    return apps.map((a) => normalizeInvestmentAppRow(a, dir.byId));
   },
 
   async decideInvestmentApplication(appId, payload = {}) {
@@ -1448,18 +1528,11 @@ export const managerService = {
   },
 
   async listRoles() {
-    const roles = await apiRequest('/api/v1/admin/roles', { isManager: true });
-    const list = unwrapArray(roles);
-    return Promise.all(
-      list.map(async (r) => {
-        const perms = await safeList(`/api/v1/admin/roles/${encodeURIComponent(r.id)}/permissions`);
-        return {
-          ...r,
-          isSystem: SYSTEM_ROLE_NAMES.includes(String(r.name || '').toUpperCase()),
-          permissions: perms.map((p) => p.code),
-        };
-      })
-    );
+    const roles = await apiRequest('/api/v1/admin/roles/with-permissions', { isManager: true });
+    return unwrapArray(roles).map((role) => ({
+      ...role,
+      isSystem: SYSTEM_ROLE_NAMES.includes(String(role.name || '').toUpperCase()),
+    }));
   },
 
   async createRole(roleData) {
@@ -1665,7 +1738,7 @@ export const managerService = {
   },
 
   // Audit Logs
-  async getAuditLogs() {
-    return aggregateOperationalAuditRows();
+  async getAuditLogs(managerUser = null, read = directRead) {
+    return aggregateOperationalAuditRows(managerUser, read);
   }
 };

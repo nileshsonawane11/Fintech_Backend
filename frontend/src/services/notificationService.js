@@ -11,13 +11,8 @@ export const notificationService = {
   },
 
   async getUnreadCount({ isManager = false } = {}) {
-    const direct = await apiRequest('/api/v1/notifications/unread/count', { isManager }).catch(() => null);
-    if (direct && (typeof direct.unreadCount === 'number' || typeof direct.count === 'number')) {
-      return direct.unreadCount ?? direct.count ?? 0;
-    }
-    const res = await this.getNotifications({ unreadOnly: true, limit: 50, isManager });
-    const list = Array.isArray(res) ? res : res?.data || res?.content || [];
-    return res?.unreadCount ?? list.filter((n) => !n.read).length;
+    const result = await apiRequest('/api/v1/notifications/unread/count', { isManager });
+    return result?.unreadCount ?? result?.count ?? 0;
   },
 
   async markRead(notificationId, { isManager = false } = {}) {

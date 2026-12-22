@@ -26,9 +26,11 @@ export function normalizeNominee(nominee) {
   else if (relRaw === 'PARENT' || relRaw === 'FATHER' || relRaw === 'MOTHER') relationship = 'PARENT';
   else if (relRaw === 'SIBLING' || relRaw === 'BROTHER' || relRaw === 'SISTER') relationship = 'SIBLING';
 
-  const dob = nominee.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(String(nominee.dateOfBirth))
-    ? nominee.dateOfBirth
-    : '1995-01-01';
+  const dob = nominee.dateOfBirth;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || !Number.isFinite(Date.parse(dob)) ||
+      new Date(dob).toISOString().slice(0, 10) !== dob || dob >= new Date().toISOString().slice(0, 10)) {
+    throw new Error('Enter a valid nominee date of birth in the past.');
+  }
   const mob = nominee.mobileNumber && /^[0-9]{10}$/.test(String(nominee.mobileNumber))
     ? String(nominee.mobileNumber)
     : undefined;
@@ -49,9 +51,10 @@ export const accountService = {
   },
 
   // Apply for New Account (Section 4.2)
-  async applyForAccount({ productCode, productName, title, initialFundingAmount, initialFunding, branchId, ifscCode, ifsc, nominee }) {
-    const resolvedCode = mapAccountProductCode(productCode, productName || title);
-    const amount = Math.max(0, Number(initialFundingAmount ?? initialFunding) || 0);
+  async applyForAccount({ productCode, productSlug, productName, title, initialFundingAmount, initialFunding, branchId, ifscCode, ifsc, nominee }) {
+    const resolvedCode = mapAccountProductCode(productCode || productSlug, productName || title);
+    const amount = Number(initialFundingAmount ?? initialFunding);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter a valid funding amount.');
     return apiRequest('/api/v1/accounts', {
       method: 'POST',
       body: JSON.stringify({
@@ -70,27 +73,35 @@ export const accountService = {
     const addr = data.address || {};
     const cust = data.customer || data.applicant || {};
     const mobile = String(data.mobileNumber || data.mobile || cust.mobile || '').replace(/\D/g, '').slice(-10);
-    const dob = data.dateOfBirth || data.dob || cust.dob || '1995-01-01';
-    const genderRaw = String(data.gender || cust.gender || 'OTHER').toUpperCase();
-    const gender = ['MALE', 'FEMALE', 'OTHER'].includes(genderRaw) ? genderRaw : 'OTHER';
+    const dob = data.dateOfBirth || data.dob || cust.dob;
+    const gender = String(data.gender || cust.gender || '').toUpperCase();
+    const aadhaarNumber = String(data.aadhaarNumber || cust.aadhaarNumber || '').trim();
+    const addressLine1 = (data.addressLine1 || data.addressLine || addr.line1 || addr.addressLine1 || '').trim();
+    const postalCode = String(data.postalCode || data.pincode || addr.pin || addr.postalCode || '').trim();
+    const amount = Number(data.initialFundingAmount ?? data.initialFunding);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Enter a valid funding amount.');
+    if (!dob || !aadhaarNumber || !['MALE', 'FEMALE', 'OTHER'].includes(gender)) {
+      throw new Error('Complete your identity details before applying.');
+    }
+    if (!addressLine1 || !/^\d{6}$/.test(postalCode)) throw new Error('Enter your address and six-digit PIN code.');
 
     return apiRequest('/api/v1/accounts/apply-unregistered', {
       method: 'POST',
       body: JSON.stringify({
         productCode: resolvedCode,
-        initialFundingAmount: Math.max(0, Number(data.initialFundingAmount ?? data.initialFunding ?? 5000)),
+        initialFundingAmount: amount,
         fullName: (data.fullName || data.applicantName || cust.fullName || '').trim(),
         dateOfBirth: dob,
         gender,
         mobileNumber: mobile,
         email: (data.email || cust.email || '').trim(),
-        addressLine1: (data.addressLine1 || addr.line1 || addr.addressLine1 || '').trim(),
+        addressLine1,
         addressLine2: (data.addressLine2 || addr.line2 || addr.addressLine2 || '').trim() || undefined,
         city: (data.city || addr.city || '').trim(),
         state: (data.state || addr.state || '').trim(),
-        postalCode: String(data.postalCode || addr.pin || addr.postalCode || '').trim(),
+        postalCode,
         pan: String(data.pan || data.panNumber || cust.pan || '').trim().toUpperCase(),
-        aadhaarNumber: String(data.aadhaarNumber || cust.aadhaarNumber || '123456789012').trim(),
+        aadhaarNumber,
         branchId: data.branchId || undefined,
         ifscCode: (data.ifscCode || data.ifsc || '').trim().toUpperCase() || undefined,
         nominee: normalizeNominee(data.nominee)
@@ -156,10 +167,11 @@ export const accountService = {
     return apiRequest(endpoint);
   },
 
-  // Initiate External Bank Transfer (NEFT / IMPS / RTGS)
-  async initiateTransfer({ sourceAccountId, destinationAccountId, amount, remarks, reference }) {
+  // The ledger posts between resolved FinEdge accounts, including simulated rails.
+  async initiateTransfer({ sourceAccountId, destinationAccountId, amount, remarks, reference, idempotencyKey }) {
     return apiRequest('/api/v1/transfers', {
       method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify({
         sourceAccountId,
         destinationAccountId,
@@ -172,24 +184,15 @@ export const accountService = {
   },
 
   // Initiate Internal Account-to-Account Transfer (Ledger Service)
-  async initiateInternalTransfer({ sourceAccountId, destinationAccountId, amount, remarks, reference }) {
-    return apiRequest('/api/v1/transfers', {
-      method: 'POST',
-      body: JSON.stringify({
-        sourceAccountId,
-        destinationAccountId,
-        amount: Number(amount),
-        currency: 'INR',
-        remarks: remarks || 'Internal Account Transfer',
-        reference
-      })
-    });
+  async initiateInternalTransfer(transfer) {
+    return accountService.initiateTransfer(transfer);
   },
 
   // Initiate UPI Payout (Payment Service)
-  async initiateUpiTransfer({ debitAccountId, beneficiaryId, amount, remarks }) {
+  async initiateUpiTransfer({ debitAccountId, beneficiaryId, amount, remarks, idempotencyKey }) {
     return apiRequest('/api/v1/payments/transfers/upi', {
       method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
       body: JSON.stringify({
         debitAccountId,
         beneficiaryId,
@@ -227,11 +230,30 @@ export const accountService = {
 };
 
 export const RAILS = [
-  { id: 'IMPS', label: 'IMPS (Instant)', min: 1, max: 500000, fee: 0, eta: 'Instant' },
-  { id: 'NEFT', label: 'NEFT', min: 1, max: 1000000, fee: 0, eta: 'Within 30 mins' },
-  { id: 'RTGS', label: 'RTGS', min: 200000, max: 10000000, fee: 0, eta: 'Real-time (₹2L+)' },
-  { id: 'UPI', label: 'UPI', min: 1, max: 100000, fee: 0, eta: 'Instant' },
+  { id: 'INTERNAL', label: 'FinEdge internal', min: 0.01, fee: 0, eta: 'Instant' },
+  { id: 'IMPS', label: 'IMPS (Instant)', min: 1, max: 500000, fee: 0, eta: 'Instant', simulated: true },
+  { id: 'NEFT', label: 'NEFT', min: 1, max: 1000000, fee: 0, eta: 'Within 30 mins', simulated: true },
+  { id: 'RTGS', label: 'RTGS', min: 200000, max: 10000000, fee: 0, eta: 'Real-time (₹2L+)', simulated: true },
+  { id: 'UPI', label: 'UPI', min: 1, max: 100000, fee: 0, eta: 'Instant', simulated: true },
 ];
+
+export function transferReceipt(result, { rail, fromAccount, toName }) {
+  const status = String(result?.status || 'UNKNOWN').toUpperCase();
+  const reference = result?.referenceNumber || result?.transactionId || result?.reference;
+  const confirmed = status === 'SUCCESS' && Boolean(reference) && Number(result?.amount) > 0;
+  const pending = ['INITIATED', 'PENDING', 'PROCESSING'].includes(status);
+  const unsuccessful = ['FAILED', 'CANCELLED', 'REVERSED'].includes(status);
+  const charges = result?.charges ?? rail.fee;
+  return {
+    confirmed,
+    title: confirmed ? 'Transfer completed' : pending ? 'Transfer pending'
+      : unsuccessful ? 'Transfer ' + status.toLowerCase() : 'Transfer status unconfirmed',
+    reference, amount: result?.amount, charges,
+    totalDebit: confirmed ? result.totalDebit ?? (Number(result.amount) + Number(charges)) : null,
+    fromAccount: fromAccount.accountNumber, toName, rail: rail.label, simulated: rail.simulated,
+    balanceAfter: result?.balanceAfter, at: result?.createdAt || result?.at,
+  };
+}
 
 export function statementCsv(account, transactions = []) {
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
