@@ -12,6 +12,9 @@ import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.List;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.web.client.RestClientException;
 
 @Component
 public class LedgerServiceClientImpl implements LedgerServiceClient {
@@ -34,7 +37,7 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
     public LedgerServiceClientImpl(
             @LoadBalanced RestClient.Builder restClientBuilder,
             @Value("${app.services.ledger-service.service-id:${app.services.ledger-service.url:LEDGER-TRANSACTION-SERVICE}}") String ledgerServiceIdentifier,
-            @Value("${app.services.ledger-service.mock-enabled:true}") boolean mockLedgerEnabled,
+            @Value("${app.services.ledger-service.mock-enabled:false}") boolean mockLedgerEnabled,
             @Value("${security.internal.secret-token:finbank-internal-secret-token}") String internalSecretToken) {
         String baseUrl = ledgerServiceIdentifier.startsWith("http://") || ledgerServiceIdentifier.startsWith("https://")
                 ? ledgerServiceIdentifier
@@ -47,28 +50,41 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
     }
 
     @Override
+    public Map<String, BigDecimal> getLedgerBalances(List<String> accountIds) {
+        if (accountIds.isEmpty()) return Map.of();
+        try {
+            Map<String, BigDecimal> result = restClient.post()
+                    .uri("/internal/api/v1/accounts/ledger-balances")
+                    .header("X-Internal-Service-Secret", internalSecretToken)
+                    .body(accountIds)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<Map<String, BigDecimal>>() {});
+            if (result != null && accountIds.stream().allMatch(id -> result.get(id) != null)) {
+                return result;
+            }
+        } catch (RestClientException ex) {
+            log.warn("Batch ledger read failed for {} accounts ({})", accountIds.size(), ex.getClass().getSimpleName());
+        }
+        throw AccountException.serviceUnavailable("Unable to retrieve all account balances.");
+    }
+
+    @Override
     public BalanceResponse getAccountBalance(String accountId) {
-        log.info("Requesting balance from Ledger Service for account: {}", accountId);
+        log.debug("Requesting balance from Ledger Service for account: {}", accountId);
 
         try {
-            return restClient.get()
-                    .uri("/internal/api/v1/ledger/accounts/{accountId}/balance", accountId)
+            BalanceResponse balance = restClient.get()
+                    .uri("/internal/api/v1/accounts/{accountId}/balance", accountId)
                     .header("X-Internal-Service-Secret", internalSecretToken)
                     .retrieve()
                     .body(BalanceResponse.class);
-        } catch (Exception ex) {
-            log.warn("Ledger service unavailable at target URL ({}) for balance retrieval. Using documented integration strategy.", ex.getMessage());
-            if (mockLedgerEnabled) {
-                // Documented integration strategy: Default initial operational balance view until Ledger Service is deployed
-                return new BalanceResponse(
-                        BigDecimal.ZERO.setScale(2),
-                        BigDecimal.ZERO.setScale(2),
-                        BigDecimal.ZERO.setScale(2),
-                        "INR"
-                );
+            if (balance != null && balance.ledgerBalance() != null && balance.availableBalance() != null) {
+                return balance;
             }
-            throw AccountException.serviceUnavailable("Ledger Service is currently unavailable to retrieve live balance.");
+        } catch (RestClientException ex) {
+            log.warn("Ledger read failed ({})", ex.getClass().getSimpleName());
         }
+        throw AccountException.serviceUnavailable("Ledger Service is currently unavailable to retrieve live balance.");
     }
 
     @Override
@@ -136,16 +152,8 @@ public class LedgerServiceClientImpl implements LedgerServiceClient {
 
         try {
             BalanceResponse balance = getAccountBalance(accountId);
-            if (balance != null && balance.ledgerBalance() != null && balance.ledgerBalance().compareTo(BigDecimal.ZERO) != 0) {
-                log.warn("Account {} has non-zero ledger balance: {}", accountId, balance.ledgerBalance());
-                return false;
-            }
-            return true;
-        } catch (Exception ex) {
-            log.warn("Unable to verify account obligations with Ledger Service: {}", ex.getMessage());
-            if (mockLedgerEnabled) {
-                return true;
-            }
+            return balance.ledgerBalance().signum() == 0 && balance.availableBalance().signum() == 0;
+        } catch (AccountException ex) {
             throw AccountException.unprocessable("ACCOUNT_OBLIGATIONS_UNVERIFIED",
                     "Cannot close account: unable to verify zero financial obligations with Ledger Service.");
         }

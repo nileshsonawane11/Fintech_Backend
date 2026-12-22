@@ -95,7 +95,8 @@ class SecurityAndBusinessScenariosTest {
                 applicationRepository, productRepository, accountRepository, customerServiceClient,
                 numberGenerator, outboxEventService, nomineeService, idempotencyService, auditLogger
         );
-        accountService = new AccountService(accountRepository, ledgerServiceClient);
+        accountService = new AccountService(accountRepository, ledgerServiceClient,
+                mock(com.fintech.account.repository.BranchRepository.class), holdRepository);
         lifecycleService = new AccountLifecycleService(
                 accountRepository, holdRepository, mock(com.fintech.account.repository.AccountLifecycleHistoryRepository.class),
                 ledgerServiceClient, outboxEventService, idempotencyService, auditLogger

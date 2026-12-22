@@ -23,12 +23,10 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+        named = "CARD_TEST_DB_URL", matches = "jdbc:postgresql://[^/]+/[A-Za-z0-9_]+_test")
 @TestMethodOrder(MethodOrderer.DisplayName.class)
 class CardProductRepositoryTest {
-
-    private static final String PG_BIN = "C:\\Program Files\\PostgreSQL\\19\\bin\\pg_ctl.exe";
-    private static final String PG_DATA = "C:\\Users\\niles\\.gemini\\antigravity\\brain\\984c6a00-8e90-48e5-b17f-e90846a7b846\\scratch\\pgdata";
-    private static final String LOG_FILE = "C:\\Users\\niles\\.gemini\\antigravity\\brain\\984c6a00-8e90-48e5-b17f-e90846a7b846\\scratch\\pg.log";
 
     private static SessionFactory sessionFactory;
     private static EntityManager entityManager;
@@ -39,21 +37,15 @@ class CardProductRepositoryTest {
 
     @BeforeAll
     static void setUp() throws Exception {
-        Process p = new ProcessBuilder(
-                PG_BIN,
-                "-D", PG_DATA,
-                "-o", "-p 5433",
-                "-l", LOG_FILE,
-                "start", "-w"
-        ).start();
-        int exitCode = p.waitFor();
-        assertEquals(0, exitCode, "Postgres server should start successfully");
-
+        String url = System.getenv("CARD_TEST_DB_URL");
+        String user = System.getenv("TEST_DB_USER");
+        String password = System.getenv("TEST_DB_PASSWORD");
+        org.flywaydb.core.Flyway.configure().dataSource(url, user, password).load().migrate();
         Map<String, Object> settings = new HashMap<>();
         settings.put("hibernate.connection.driver_class", "org.postgresql.Driver");
-        settings.put("hibernate.connection.url", "jdbc:postgresql://localhost:5433/fintech_card");
-        settings.put("hibernate.connection.username", "postgres");
-        settings.put("hibernate.connection.password", "");
+        settings.put("hibernate.connection.url", url);
+        settings.put("hibernate.connection.username", user);
+        settings.put("hibernate.connection.password", password);
         settings.put("hibernate.dialect", "org.hibernate.dialect.PostgreSQLDialect");
         settings.put("hibernate.show_sql", "true");
         settings.put("hibernate.format_sql", "true");
@@ -71,10 +63,7 @@ class CardProductRepositoryTest {
         JpaRepositoryFactory factory = new JpaRepositoryFactory(entityManager);
         cardProductRepository = factory.getRepository(CardProductRepository.class);
 
-        // Clean up any test records if left over, then seed an inactive product and a deleted product
         entityManager.getTransaction().begin();
-        entityManager.createQuery("DELETE FROM CardProduct p WHERE p.productCode IN ('SECURED_CREDIT_CARD', 'OLD_DEBIT_CARD')")
-                .executeUpdate();
 
         inactiveProductId = UUID.randomUUID();
         CardProduct inactiveProduct = new CardProduct();
@@ -122,30 +111,16 @@ class CardProductRepositoryTest {
         deletedProduct.setVersion(0L);
         entityManager.persist(deletedProduct);
 
-        entityManager.getTransaction().commit();
+        entityManager.flush();
     }
 
     @AfterAll
-    static void tearDown() throws Exception {
+    static void tearDown() {
         if (entityManager != null && entityManager.isOpen()) {
-            try {
-                entityManager.getTransaction().begin();
-                entityManager.createQuery("DELETE FROM CardProduct p WHERE p.productCode IN ('SECURED_CREDIT_CARD', 'OLD_DEBIT_CARD')")
-                        .executeUpdate();
-                entityManager.getTransaction().commit();
-            } catch (Exception ignored) {
-            }
+            if (entityManager.getTransaction().isActive()) entityManager.getTransaction().rollback();
             entityManager.close();
         }
-        if (sessionFactory != null && sessionFactory.isOpen()) {
-            sessionFactory.close();
-        }
-        Process p = new ProcessBuilder(
-                PG_BIN,
-                "-D", PG_DATA,
-                "stop", "-m", "fast"
-        ).start();
-        p.waitFor();
+        if (sessionFactory != null) sessionFactory.close();
     }
 
     // Scenario 1: All filters are null

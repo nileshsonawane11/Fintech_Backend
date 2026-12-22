@@ -128,6 +128,8 @@ public class JwtSecurityConfig {
         configuration.setAllowedMethods(List.of("*"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
+        // Reuse successful browser preflights. Each API call still requires authorization.
+        configuration.setMaxAge(600L);
 
         // This is now utilizing org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

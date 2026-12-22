@@ -20,6 +20,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 @RestController
 @Tag(name = "Balances", description = "Financial balance snapshots, available balance, and historical ledger balances")
@@ -31,6 +34,12 @@ public class BalanceController {
 
     public BalanceController(BalanceService balanceService) {
         this.balanceService = balanceService;
+    }
+
+    @PostMapping("/internal/api/v1/accounts/ledger-balances")
+    @PreAuthorize("hasRole('INTERNAL') or hasRole('SYSTEM')")
+    public Map<String, BigDecimal> customerLedgerBalances(@RequestBody List<String> ids) {
+        return balanceService.customerLedgerBalances(ids);
     }
 
     @GetMapping({"/api/v1/accounts/{accountId}/balance"})

@@ -8,16 +8,20 @@ import com.fintech.account.enums.AccountStatus;
 import com.fintech.account.enums.AccountType;
 import com.fintech.account.exception.AccountException;
 import com.fintech.account.repository.AccountRepository;
+import com.fintech.account.repository.AccountHoldRepository;
 import com.fintech.account.repository.BranchRepository;
 import com.fintech.account.security.SecurityUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Slice;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
 
 @Service
 public class AccountService {
@@ -25,15 +29,13 @@ public class AccountService {
     private final AccountRepository accountRepository;
     private final LedgerServiceClient ledgerServiceClient;
     private final BranchRepository branchRepository;
+    private final AccountHoldRepository holdRepository;
 
-    public AccountService(AccountRepository accountRepository, LedgerServiceClient ledgerServiceClient) {
-        this(accountRepository, ledgerServiceClient, null);
-    }
-
-    @Autowired
     public AccountService(AccountRepository accountRepository,
                           LedgerServiceClient ledgerServiceClient,
-                          BranchRepository branchRepository) {
+                          BranchRepository branchRepository,
+                          AccountHoldRepository holdRepository) {
+        this.holdRepository = holdRepository;
         this.accountRepository = accountRepository;
         this.ledgerServiceClient = ledgerServiceClient;
         this.branchRepository = branchRepository;
@@ -46,30 +48,23 @@ public class AccountService {
         Slice<Account> slice = accountRepository.findMyAccountsWithCursor(
                 identitySubject, status, accountType, cursor, PageRequest.of(0, pageSize));
 
+        Map<UUID, Branch> branches = new HashMap<>();
+        List<UUID> branchIds = slice.getContent().stream().map(Account::getBranchId)
+                .filter(Objects::nonNull).distinct().toList();
+        if (!branchIds.isEmpty()) {
+            branchRepository.findAllById(branchIds).forEach(branch -> branches.put(branch.getId(), branch));
+        }
+
+        List<String> ids = slice.getContent().stream().map(Account::getAccountId).toList();
+        Map<String, BigDecimal> available = new HashMap<>();
+        if (!ids.isEmpty()) {
+            available.putAll(ledgerServiceClient.getLedgerBalances(ids));
+            for (var hold : holdRepository.activeTotals(ids)) {
+                available.computeIfPresent(hold.getAccountId(), (id, amount) -> amount.subtract(hold.getAmount()));
+            }
+        }
         List<AccountResponse> items = slice.getContent().stream()
-                .map(account -> {
-                    AccountResponse acc = toResponse(account);
-
-                    BalanceResponse balance = ledgerServiceClient
-                            .getAccountBalance(acc.accountId());
-
-                    Branch branchResponse = branchRepository.findById(acc.branchId()).get();
-
-                    return new AccountResponse(
-                            acc.accountId(),
-                            acc.accountNumber(),
-                            acc.accountType(),
-                            acc.productCode(),
-                            acc.status(),
-                            acc.currency(),
-                            acc.openedAt(),
-                            balance.availableBalance(),
-                            branchResponse.getId(),
-                            branchResponse.getBranchName(),
-                            branchResponse.getBranchCode(),
-                            branchResponse.getIfscCode()
-                    );
-                })
+                .map(account -> toResponse(account, branches.get(account.getBranchId()), available.get(account.getAccountId())))
                 .toList();
 
         String nextCursor = null;
@@ -85,7 +80,7 @@ public class AccountService {
         Account account = accountRepository.findByAccountId(accountId)
                 .orElseThrow(() -> AccountException.notFound("Account not found: " + accountId));
 
-        if (!isOps && !account.getIdentitySubject().equals(identitySubject)) {
+        if (!isOps && (identitySubject == null || identitySubject.isBlank() || !identitySubject.equals(account.getIdentitySubject()))) {
             // Ownership-safe: resource not found or forbidden
             throw AccountException.forbidden("ACCESS_DENIED", "You do not own this account.");
         }
@@ -95,7 +90,7 @@ public class AccountService {
 
         return new AccountDetailResponse(
                 account.getAccountId(),
-                account.getAccountNumber(),
+                SecurityUtils.maskAccountNumber(account.getAccountNumber()),
                 account.getAccountType(),
                 account.getProductCode(),
                 account.getAccountStatus(),
@@ -115,7 +110,7 @@ public class AccountService {
         Account account = accountRepository.findByAccountId(accountId)
                 .orElseThrow(() -> AccountException.notFound("Account not found: " + accountId));
 
-        if (!isOps && !account.getIdentitySubject().equals(identitySubject)) {
+        if (!isOps && (identitySubject == null || identitySubject.isBlank() || !identitySubject.equals(account.getIdentitySubject()))) {
             throw AccountException.forbidden("ACCESS_DENIED", "You do not own this account.");
         }
 
@@ -127,37 +122,25 @@ public class AccountService {
     }
 
     private Branch resolveBranch(java.util.UUID branchId) {
-        if (branchId == null || branchRepository == null) {
+        if (branchId == null) {
             return null;
         }
         return branchRepository.findById(branchId).orElse(null);
     }
 
-    private AccountResponse toResponse(Account account) {
-        BigDecimal balanceAmount = BigDecimal.ZERO;
-        try {
-            BalanceResponse bal = ledgerServiceClient.getAccountBalance(account.getAccountId());
-            if (bal != null) {
-                balanceAmount = bal.availableBalance() != null ? bal.availableBalance()
-                        : (bal.ledgerBalance() != null ? bal.ledgerBalance() : BigDecimal.ZERO);
-            }
-        } catch (Exception ignored) {
-            // Fallback to zero if ledger is temporarily unreachable during list
-        }
-        Branch branch = resolveBranch(account.getBranchId());
-
+    private AccountResponse toResponse(Account account, Branch branch, BigDecimal balanceAmount) {
         return new AccountResponse(
                 account.getAccountId(),
-                account.getAccountNumber(),
+                SecurityUtils.maskAccountNumber(account.getAccountNumber()),
                 account.getAccountType(),
                 account.getProductCode(),
                 account.getAccountStatus(),
                 account.getCurrency(),
                 account.getOpenedAt(),
                 balanceAmount,
-                branch != null ? branch.getId() : null,
+                account.getBranchId(),
                 branch != null ? branch.getBranchName() : null,
-                branch != null ? branch.getBranchName() : null,
+                branch != null ? branch.getBranchCode() : null,
                 branch != null ? branch.getIfscCode() : null,
                 branch != null ? branch.getIfscCode() : null
         );

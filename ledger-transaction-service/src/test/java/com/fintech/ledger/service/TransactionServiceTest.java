@@ -6,6 +6,7 @@ import com.fintech.ledger.dto.response.LedgerEntryResponse;
 import com.fintech.ledger.entity.LedgerEntry;
 import com.fintech.ledger.entity.LedgerTransaction;
 import com.fintech.ledger.enums.EntryType;
+import com.fintech.ledger.enums.TransactionDirection;
 import com.fintech.ledger.enums.TransactionStatus;
 import com.fintech.ledger.enums.TransactionType;
 import com.fintech.ledger.exception.LedgerException;
@@ -75,6 +76,37 @@ class TransactionServiceTest {
                 "Fund transfer",
                 "REF-001"
         );
+    }
+
+    @Test
+    void fetchesOneBatchOfEntriesForThePageAndPreservesOrder() {
+        var credit = new LedgerTransaction();
+        credit.setId(UUID.randomUUID());
+        credit.setTransactionId("TXN-10002");
+        var entry = new LedgerEntry(UUID.randomUUID(), "LE-002", credit, "ACC-1001",
+                EntryType.CREDIT, BigDecimal.TEN, "INR", LocalDate.now(), "Credit", "REF-2");
+        var ids = List.of(sampleTx.getId(), credit.getId());
+        when(transactionRepository.findByAccountAndFilters("ACC-1001", null, null, null, null,
+                null, null, PageRequest.of(0, 20))).thenReturn(new PageImpl<>(List.of(sampleTx, credit)));
+        when(entryRepository.findByAccountIdAndTransaction_IdIn("ACC-1001", ids))
+                .thenReturn(List.of(entry, sampleEntry));
+
+        var result = transactionService.getAccountTransactions("ACC-1001", "customer", false,
+                null, null, null, null, null, null, null, 20, null);
+        assertEquals(2, result.data().size());
+        assertEquals(TransactionDirection.DEBIT, result.data().get(0).direction());
+        assertEquals(TransactionDirection.CREDIT, result.data().get(1).direction());
+        assertEquals(BigDecimal.TEN, result.data().get(1).amount());
+        verify(accountServiceClient).validateCustomerOwnership("ACC-1001", "customer");
+        verify(entryRepository).findByAccountIdAndTransaction_IdIn("ACC-1001", ids);
+        verifyNoMoreInteractions(entryRepository);
+    }
+
+    @Test
+    void systemAccountHistoryRequiresOperationsAccess() {
+        assertThrows(LedgerException.class, () -> transactionService.getAccountTransactions(
+                "LA-BANK-CASH-INR", "customer", false, null, null, null, null, null, null, null, 20, null));
+        verifyNoInteractions(transactionRepository, entryRepository);
     }
 
     @Test

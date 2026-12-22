@@ -45,6 +45,67 @@ public class AuthorizationService {
         this.auditLogRepository = auditLogRepository;
     }
 
+    public record RolesAndPermissions(List<String> roles, List<String> permissions) {}
+
+    @Transactional(readOnly = true)
+    public RolesAndPermissions getRolesAndEffectivePermissions(UUID userId) {
+        List<UserRole> userRoles = userRoleRepository.findByIdUserId(userId);
+        Set<UUID> roleIds = userRoles.stream()
+                .map(UserRole::getRoleId)
+                .collect(Collectors.toSet());
+
+        List<String> roleNames = roleIds.isEmpty()
+                ? Collections.emptyList()
+                : roleRepository.findAllById(roleIds).stream()
+                        .map(RoleEntity::getName)
+                        .sorted()
+                        .toList();
+
+        List<RolePermission> rolePermissions = roleIds.isEmpty()
+                ? Collections.emptyList()
+                : rolePermissionRepository.findByIdRoleIdIn(roleIds);
+
+        List<UserPermission> userPermissions = userPermissionRepository.findByIdUserId(userId);
+
+        Set<UUID> rolePermIds = rolePermissions.stream()
+                .map(RolePermission::getPermissionId)
+                .collect(Collectors.toSet());
+        Set<UUID> allowPermIds = new HashSet<>();
+        Set<UUID> denyPermIds = new HashSet<>();
+        for (UserPermission up : userPermissions) {
+            if ("ALLOW".equalsIgnoreCase(up.getEffect())) {
+                allowPermIds.add(up.getPermissionId());
+            } else if ("DENY".equalsIgnoreCase(up.getEffect())) {
+                denyPermIds.add(up.getPermissionId());
+            }
+        }
+
+        Set<UUID> allPermIds = new HashSet<>(rolePermIds);
+        allPermIds.addAll(allowPermIds);
+        allPermIds.addAll(denyPermIds);
+
+        Map<UUID, String> codeById = allPermIds.isEmpty()
+                ? Collections.emptyMap()
+                : permissionRepository.findAllById(allPermIds).stream()
+                        .collect(Collectors.toMap(PermissionEntity::getId, PermissionEntity::getCode));
+
+        Set<String> effective = new TreeSet<>();
+        for (UUID id : rolePermIds) {
+            String code = codeById.get(id);
+            if (code != null) effective.add(code);
+        }
+        for (UUID id : allowPermIds) {
+            String code = codeById.get(id);
+            if (code != null) effective.add(code);
+        }
+        for (UUID id : denyPermIds) {
+            String code = codeById.get(id);
+            if (code != null) effective.remove(code);
+        }
+
+        return new RolesAndPermissions(roleNames, new ArrayList<>(effective));
+    }
+
     @Transactional(readOnly = true)
     public List<String> getAssignedRoleNames(UUID userId) {
         List<UserRole> userRoles = userRoleRepository.findByIdUserId(userId);

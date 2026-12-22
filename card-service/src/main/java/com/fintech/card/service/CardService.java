@@ -145,6 +145,106 @@ public class CardService {
     }
 
     @Transactional
+    public CardResponse activateCard(String identitySubject, String cardId, String pin) {
+        Card card = findCardOrThrow(cardId);
+
+        if (!isCardOwnedBy(card, identitySubject)) {
+            throw new ApiException("CARD_NOT_FOUND", "Card not found: " + cardId, HttpStatus.NOT_FOUND);
+        }
+
+        if ("BLOCKED".equals(card.getStatus())) {
+            throw new ApiException("CARD_BLOCKED",
+                    "Blocked cards cannot be activated. Unblock or request a replacement card.",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (pin == null || !pin.matches("^\\d{4}$")) {
+            throw new ApiException("INVALID_PIN",
+                    "A 4-digit PIN is required to activate the card.",
+                    HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (!"ACTIVE".equals(card.getStatus())) {
+            card.setStatus("ACTIVE");
+            card.setPinHash(hashPin(pin));
+            cardRepository.save(card);
+
+            enqueueCardNotification(
+                    resolveRecipient(card, identitySubject),
+                    "CARD_ACTIVATED",
+                    card.getCardId(),
+                    "Card Activated",
+                    "Your card (" + card.getMaskedCardNumber() + ") is now active and your 4-digit PIN has been set.",
+                    "NORMAL",
+                    java.util.Map.of("cardId", card.getCardId(), "maskedCardNumber", card.getMaskedCardNumber())
+            );
+        } else if (card.getPinHash() == null) {
+            card.setPinHash(hashPin(pin));
+            cardRepository.save(card);
+        }
+
+        return toCardResponse(card);
+    }
+
+    @Transactional
+    public CardResponse changePin(String identitySubject, String cardId, String oldPin, String newPin) {
+        Card card = findCardOrThrow(cardId);
+
+        if (!isCardOwnedBy(card, identitySubject)) {
+            throw new ApiException("CARD_NOT_FOUND", "Card not found: " + cardId, HttpStatus.NOT_FOUND);
+        }
+
+        if ("BLOCKED".equals(card.getStatus())) {
+            throw new ApiException("CARD_BLOCKED", "Cannot change PIN on a blocked card.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (!"ACTIVE".equals(card.getStatus())) {
+            throw new ApiException("CARD_NOT_ACTIVE", "Please activate the card first before changing its PIN.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (oldPin == null || !oldPin.matches("^\\d{4}$")) {
+            throw new ApiException("INVALID_OLD_PIN", "Current 4-digit PIN is required.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (newPin == null || !newPin.matches("^\\d{4}$")) {
+            throw new ApiException("INVALID_NEW_PIN", "New PIN must be exactly 4 digits.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (card.getPinHash() != null && !hashPin(oldPin).equals(card.getPinHash())) {
+            throw new ApiException("INVALID_OLD_PIN", "Current PIN is incorrect.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (oldPin.equals(newPin)) {
+            throw new ApiException("PIN_UNCHANGED", "New PIN must be different from your current PIN.", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        card.setPinHash(hashPin(newPin));
+        cardRepository.save(card);
+
+        enqueueCardNotification(
+                resolveRecipient(card, identitySubject),
+                "CARD_PIN_CHANGED",
+                card.getCardId(),
+                "Card PIN Updated",
+                "The 4-digit PIN for your card (" + card.getMaskedCardNumber() + ") has been updated.",
+                "NORMAL",
+                java.util.Map.of("cardId", card.getCardId(), "maskedCardNumber", card.getMaskedCardNumber())
+        );
+
+        return toCardResponse(card);
+    }
+
+    private String hashPin(String pin) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] encoded = digest.digest(pin.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(encoded);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    @Transactional
     public CardControlResponse updateControls(String identitySubject, String cardId, UpdateCardControlsRequest request) {
         Card card = findCardOrThrow(cardId);
 
@@ -154,6 +254,10 @@ public class CardService {
 
         if ("BLOCKED".equals(card.getStatus())) {
             throw new ApiException("CARD_BLOCKED", "Cannot update controls on a blocked card", HttpStatus.UNPROCESSABLE_ENTITY);
+        }
+
+        if (!"ACTIVE".equals(card.getStatus())) {
+            throw new ApiException("CARD_NOT_ACTIVE", "Please activate your card first before updating controls or limits.", HttpStatus.UNPROCESSABLE_ENTITY);
         }
 
         CardControl ctrl = card.getCardControl();
@@ -221,10 +325,10 @@ public class CardService {
     }
 
     @Transactional
-    public PayCardResponse payCard(String customerId, String cardId, PayCardRequest request) {
+    public PayCardResponse payCard(String identitySubject, String cardId, PayCardRequest request) {
         Card card = findCardOrThrow(cardId);
 
-        if (!card.getCustomerId().equals(customerId)) {
+        if (!isCardOwnedBy(card, identitySubject)) {
             throw new ApiException("CARD_NOT_FOUND", "Card not found: " + cardId, HttpStatus.NOT_FOUND);
         }
 

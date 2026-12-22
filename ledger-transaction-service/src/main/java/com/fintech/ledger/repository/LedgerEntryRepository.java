@@ -18,9 +18,24 @@ import java.util.UUID;
 @Repository
 public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> {
 
+    interface AccountTotal {
+        String getAccountId();
+        BigDecimal getBalance();
+    }
+
+    @Query("""
+            select e.accountId as accountId,
+                   sum(case when e.entryType = com.fintech.ledger.enums.EntryType.CREDIT
+                            then e.amount else -e.amount end) as balance
+            from LedgerEntry e where e.accountId in :ids group by e.accountId
+            """)
+    List<AccountTotal> customerBalances(@Param("ids") List<String> ids);
+
     Optional<LedgerEntry> findByEntryId(String entryId);
 
     List<LedgerEntry> findByTransaction_Id(UUID transactionId);
+
+    List<LedgerEntry> findByAccountIdAndTransaction_IdIn(String accountId, List<UUID> transactionIds);
 
     List<LedgerEntry> findByTransaction_TransactionId(String transactionId);
 

@@ -70,6 +70,31 @@ class AdminControllersTest {
     }
 
     @Test
+    void rolesWithPermissionsUsesOneBulkReadPerRepository() {
+        UUID secondId = UUID.randomUUID();
+        RoleEntity first = mock(RoleEntity.class);
+        RoleEntity second = mock(RoleEntity.class);
+        PermissionEntity permission = mock(PermissionEntity.class);
+        when(first.getId()).thenReturn(roleId);
+        when(second.getId()).thenReturn(secondId);
+        when(permission.getId()).thenReturn(permId);
+        when(permission.getCode()).thenReturn("ACCOUNT_VIEW");
+        when(roleRepository.findAll()).thenReturn(List.of(first, second));
+        when(rolePermissionRepository.findByIdRoleIdIn(List.of(roleId, secondId)))
+                .thenReturn(List.of(new RolePermission(roleId, permId, null)));
+        when(permissionRepository.findAllById(Set.of(permId))).thenReturn(List.of(permission));
+
+        var result = roleController.getRolesWithPermissions();
+
+        assertEquals(List.of("ACCOUNT_VIEW"), result.get(0).permissions());
+        assertTrue(result.get(1).permissions().isEmpty());
+        verify(roleRepository).findAll();
+        verify(rolePermissionRepository).findByIdRoleIdIn(List.of(roleId, secondId));
+        verify(permissionRepository).findAllById(Set.of(permId));
+        verifyNoMoreInteractions(roleRepository, rolePermissionRepository, permissionRepository);
+    }
+
+    @Test
     @DisplayName("Admin can view all roles")
     void testAdminCanViewRoles() {
         when(roleRepository.findAll()).thenReturn(List.of(

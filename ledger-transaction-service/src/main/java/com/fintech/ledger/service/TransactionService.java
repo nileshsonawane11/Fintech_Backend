@@ -53,26 +53,36 @@ public class TransactionService {
             throw LedgerException.badRequest("INVALID_ACCOUNT_ID", "Account ID must not be blank");
         }
 
-        if (!isOps && !isSystemAccount(accountId)) {
+        if (!isOps) {
+            if (isSystemAccount(accountId)) {
+                throw LedgerException.forbidden("System accounts require operations access");
+            }
             accountServiceClient.validateCustomerOwnership(accountId, customerSubject);
         }
 
+        limit = limit <= 0 ? 20 : Math.min(limit, 100);
         int page = 0;
         if (cursor != null && !cursor.isBlank()) {
             try {
-                page = Integer.parseInt(cursor);
+                page = Math.max(0, Integer.parseInt(cursor));
             } catch (NumberFormatException ignored) {}
         }
 
         Page<LedgerTransaction> txPage = transactionRepository.findByAccountAndFilters(
                 accountId, fromDate, toDate, txType, status, minAmount, maxAmount, PageRequest.of(page, limit));
 
+        // Fetch only the requested account's entries in one query, preserving page order.
+        Map<UUID, LedgerEntry> byTransaction = new HashMap<>();
+        if (!txPage.isEmpty()) {
+            List<UUID> ids = txPage.getContent().stream().map(LedgerTransaction::getId).toList();
+            for (LedgerEntry entry : entryRepository.findByAccountIdAndTransaction_IdIn(accountId, ids)) {
+                byTransaction.putIfAbsent(entry.getTransaction().getId(), entry);
+            }
+        }
+
         List<TransactionResponse> responseList = new ArrayList<>();
         for (LedgerTransaction tx : txPage.getContent()) {
-            List<LedgerEntry> entries = entryRepository.findByTransaction_Id(tx.getId());
-            Optional<LedgerEntry> accountEntry = entries.stream()
-                    .filter(e -> accountId.equalsIgnoreCase(e.getAccountId()))
-                    .findFirst();
+            Optional<LedgerEntry> accountEntry = Optional.ofNullable(byTransaction.get(tx.getId()));
 
             TransactionDirection derivedDirection = accountEntry
                     .map(e -> e.getEntryType() == EntryType.DEBIT ? TransactionDirection.DEBIT : TransactionDirection.CREDIT)
@@ -113,7 +123,10 @@ public class TransactionService {
 
         List<LedgerEntry> entries = entryRepository.findByTransaction_Id(tx.getId());
 
-        if (!isOps && customerSubject != null && !customerSubject.isBlank()) {
+        if (!isOps) {
+            if (customerSubject == null || customerSubject.isBlank()) {
+                throw LedgerException.unauthorized("Authentication required");
+            }
             boolean ownsAny = entries.stream()
                     .filter(e -> !isSystemAccount(e.getAccountId()))
                     .anyMatch(e -> accountServiceClient.verifyAccountOwnership(e.getAccountId(), customerSubject));
@@ -164,7 +177,10 @@ public class TransactionService {
         String sourceAcc = sourceEntry != null ? sourceEntry.getAccountId() : "SYSTEM";
         String destAcc = destEntry != null ? destEntry.getAccountId() : "SYSTEM";
 
-        if (!isOps && customerSubject != null && !customerSubject.isBlank()) {
+        if (!isOps) {
+            if (customerSubject == null || customerSubject.isBlank()) {
+                throw LedgerException.unauthorized("Authentication required");
+            }
             boolean ownsSource = sourceEntry != null && !isSystemAccount(sourceAcc) &&
                     accountServiceClient.verifyAccountOwnership(sourceAcc, customerSubject);
             boolean ownsDest = destEntry != null && !isSystemAccount(destAcc) &&
@@ -279,7 +295,9 @@ public class TransactionService {
     }
 
     private boolean isSystemAccount(String accountId) {
-        return accountId != null && (
+        if (accountId == null) return false;
+        accountId = accountId.trim().toUpperCase(Locale.ROOT);
+        return (
                 accountId.startsWith("LA-BANK-") ||
                 accountId.startsWith("LA-INTEREST-") ||
                 accountId.startsWith("LA-FEE-") ||

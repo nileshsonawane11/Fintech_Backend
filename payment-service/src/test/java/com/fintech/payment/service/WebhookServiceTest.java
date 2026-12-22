@@ -81,7 +81,11 @@ class WebhookServiceTest {
         WebhookResponse res = webhookService.processRazorpayWebhook(sig, "evt_cap_1", body);
 
         assertEquals("PROCESSED", res.status());
-        verify(paymentService).applyCapturedWebhook("order_1", "pay_1", "upi", new BigDecimal("2500.00"), "INR");
+        verify(paymentService).applyCapturedWebhook(
+                org.mockito.ArgumentMatchers.eq("order_1"), org.mockito.ArgumentMatchers.eq("pay_1"),
+                org.mockito.ArgumentMatchers.eq("upi"),
+                org.mockito.AdditionalMatchers.cmpEq(new BigDecimal("2500.00")),
+                org.mockito.ArgumentMatchers.eq("INR"));
     }
 
     private String sign(byte[] payload, String secret) throws Exception {

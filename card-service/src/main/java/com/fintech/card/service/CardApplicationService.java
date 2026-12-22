@@ -25,6 +25,8 @@ import com.fintech.card.event.model.CardApplicationSubmittedEvent;
 import com.fintech.card.event.model.CardIssuedEvent;
 import com.fintech.card.event.producer.CardOutboxEventService;
 import com.fintech.card.exception.ApiException;
+import com.fintech.card.exception.AccountOwnershipMismatchException;
+import com.fintech.card.exception.AddressOwnershipMismatchException;
 import com.fintech.card.exception.CardApplicationValidationException;
 import com.fintech.card.repository.CardApplicationIdempotencyKeyRepository;
 import com.fintech.card.repository.CardApplicationRepository;
@@ -132,12 +134,13 @@ public class CardApplicationService {
 
         // 4. Synchronous Inter-Service REST Validation (outside database transaction)
         AccountVerificationDto account = accountServiceClient.getAccountVerification(canonical.linkedAccountId());
+        if (authenticatedSubject == null || authenticatedSubject.isBlank() || account == null ||
+                !authenticatedSubject.equals(account.identitySubject())) {
+            throw new AccountOwnershipMismatchException("Account ownership could not be verified.");
+        }
         AddressVerificationDto address = customerServiceClient.getAddressVerification(canonical.deliveryAddressId());
-
-        boolean owns = (account.identitySubject().equalsIgnoreCase(authenticatedSubject) && address.identitySubject().equalsIgnoreCase(authenticatedSubject));
-        if (!owns) {
-            log.warn("Unauthorized access attempt  by identitySubject {}",  authenticatedSubject);
-            throw new AccessDeniedException("Access Denied: You do not own this card application.");
+        if (address == null || !authenticatedSubject.equals(address.identitySubject())) {
+            throw new AddressOwnershipMismatchException("Address ownership could not be verified.");
         }
 
         CustomerProfileDto customerProfile = null;
@@ -317,7 +320,7 @@ public class CardApplicationService {
         card.setCardType(app.getCardType());
         card.setCardNumber(rawNumber);
         card.setMaskedCardNumber("************" + last4);
-        card.setStatus("ACTIVE");
+        card.setStatus("PENDING_ACTIVATION");
         card.setLinkedAccountId(app.getLinkedAccountId());
         card.setIdentitySubject(app.getIdentitySubject());
         card.setExpiryMonth(12);

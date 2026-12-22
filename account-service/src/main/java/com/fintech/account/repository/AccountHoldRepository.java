@@ -11,12 +11,27 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
+import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 @Repository
 public interface AccountHoldRepository extends JpaRepository<AccountHold, UUID>,
         JpaSpecificationExecutor<AccountHold>,
         AccountHoldRepositoryCustom {
+
+    interface ActiveTotal {
+        String getAccountId();
+        BigDecimal getAmount();
+    }
+
+    @Query("""
+            select h.accountId as accountId, sum(h.amount) as amount
+            from AccountHold h where h.accountId in :ids
+              and h.holdStatus = com.fintech.account.enums.HoldStatus.ACTIVE
+            group by h.accountId
+            """)
+    List<ActiveTotal> activeTotals(@Param("ids") List<String> ids);
 
     Optional<AccountHold> findByHoldId(String holdId);
 

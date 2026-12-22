@@ -24,6 +24,8 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.UUID;
 
 @Service
@@ -60,6 +62,31 @@ public class BalanceService {
         );
     }
 
+    // The account service already selected the owner's accounts and applies local holds.
+    @Transactional(readOnly = true)
+    public Map<String, BigDecimal> customerLedgerBalances(List<String> ids) {
+        if (ids == null || ids.isEmpty() || ids.size() > 100 ||
+                ids.stream().anyMatch(id -> id == null || id.isBlank() || id.length() > 128 ||
+                        !id.equals(id.trim()) || isSystemAccount(id))) {
+            throw LedgerException.badRequest("INVALID_ACCOUNT_ID", "Expected 1 to 100 customer account IDs");
+        }
+        Map<String, BigDecimal> balances = new HashMap<>();
+        for (LedgerBalanceSnapshot snapshot : snapshotRepository.findByAccountIdIn(ids)) {
+            if (snapshot.getLedgerBalance() != null) {
+                balances.put(snapshot.getAccountId(), snapshot.getLedgerBalance());
+            }
+        }
+        List<String> missing = ids.stream().filter(id -> !balances.containsKey(id)).distinct().toList();
+        if (!missing.isEmpty()) {
+            for (var total : entryRepository.customerBalances(missing)) {
+                balances.put(total.getAccountId(), total.getBalance());
+            }
+            // Accounts with neither a snapshot nor entries have no posted activity.
+            missing.forEach(id -> balances.putIfAbsent(id, BigDecimal.ZERO));
+        }
+        return balances;
+    }
+
     @Transactional(readOnly = true)
     public BalanceResponse getAccountBalance(String accountId, String customerSubject, boolean isOps) {
         if (accountId == null || accountId.isBlank()) {
@@ -69,11 +96,12 @@ public class BalanceService {
 
         String currency = "INR";
         BigDecimal activeHolds = BigDecimal.ZERO;
-        if (!isSystemAccount(finalAccountId)) {
-            if (!isOps) {
-                accountServiceClient.validateCustomerOwnership(finalAccountId, customerSubject);
-            }
-            AccountDetailsDto accountDetails = accountServiceClient.getAccount(finalAccountId);
+        if (isSystemAccount(finalAccountId)) {
+            if (!isOps) throw LedgerException.forbidden("System accounts require operations access");
+        } else {
+            AccountDetailsDto accountDetails = isOps
+                    ? accountServiceClient.getAccount(finalAccountId)
+                    : accountServiceClient.getOwnedAccount(finalAccountId, customerSubject);
             if (accountDetails != null && accountDetails.currency() != null) {
                 currency = accountDetails.currency();
             }
@@ -121,11 +149,12 @@ public class BalanceService {
 
         String currency = "INR";
         BigDecimal activeHolds = BigDecimal.ZERO;
-        if (!isSystemAccount(finalAccountId)) {
-            if (!isOps) {
-                accountServiceClient.validateCustomerOwnership(finalAccountId, customerSubject);
-            }
-            AccountDetailsDto accountDetails = accountServiceClient.getAccount(finalAccountId);
+        if (isSystemAccount(finalAccountId)) {
+            if (!isOps) throw LedgerException.forbidden("System accounts require operations access");
+        } else {
+            AccountDetailsDto accountDetails = isOps
+                    ? accountServiceClient.getAccount(finalAccountId)
+                    : accountServiceClient.getOwnedAccount(finalAccountId, customerSubject);
             if (accountDetails != null && accountDetails.currency() != null) {
                 currency = accountDetails.currency();
             }

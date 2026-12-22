@@ -94,7 +94,7 @@ class LoanDisbursementServiceTest {
         assertEquals(DisbursementStatus.COMPLETED, res.disbursement().getDisbursementStatus());
         assertEquals("TXN-DISB-1", res.disbursement().getLedgerTransactionReference());
 
-        verify(ledgerServiceClient).postBatch(eq(res.disbursement().getDisbursementReference()), any(MultiLinePostingRequest.class));
+        verify(ledgerServiceClient).postBatch(eq("DISB-LN-APP-1"), any(MultiLinePostingRequest.class));
         verify(scheduleRepository).saveAll(argThat(list -> {
             var items = (List<LoanRepaymentSchedule>) list;
             return items.size() == 120

@@ -2,6 +2,7 @@ package com.fintech.customer.repository;
 
 import com.fintech.customer.model.KycCase;
 import com.fintech.customer.model.kyc.state.KycStatus;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -43,5 +44,6 @@ public interface KycCaseRepository extends JpaRepository<KycCase, UUID> {
 
     Optional<KycCase> findByKycCaseId(String kycCaseId);
 
+    @EntityGraph(attributePaths = "customerProfile")
     List<KycCase> findAllByOrderByCreatedAtDesc();
 }

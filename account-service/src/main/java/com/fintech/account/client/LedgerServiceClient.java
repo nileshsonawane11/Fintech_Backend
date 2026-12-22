@@ -3,14 +3,18 @@ package com.fintech.account.client;
 import com.fintech.account.dto.response.BalanceResponse;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 public interface LedgerServiceClient {
 
     /**
      * Retrieves current balance from Ledger / Transaction Service.
-     * Returns BalanceResponse or null / documented temporary strategy when service is not yet available.
+     * Fails if a complete live balance cannot be verified.
      */
     BalanceResponse getAccountBalance(String accountId);
+
+    Map<String, BigDecimal> getLedgerBalances(List<String> accountIds);
 
     /**
      * Coordinates with Ledger Service to reserve funds for a hold.

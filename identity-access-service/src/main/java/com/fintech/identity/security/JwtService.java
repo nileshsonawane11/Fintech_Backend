@@ -124,8 +124,12 @@ public class JwtService {
 
         if (authorizationService != null) {
             try {
-                roles = authorizationService.getAssignedRoleNames(customer.getId());
-                permissions = authorizationService.getEffectivePermissions(customer.getId());
+                AuthorizationService.RolesAndPermissions rp =
+                        authorizationService.getRolesAndEffectivePermissions(customer.getId());
+                if (rp != null) {
+                    roles = rp.roles();
+                    permissions = rp.permissions();
+                }
             } catch (Exception ignored) {
             }
         }

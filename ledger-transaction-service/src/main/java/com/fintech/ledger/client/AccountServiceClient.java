@@ -12,7 +12,11 @@ public interface AccountServiceClient {
 
     AccountDetailsDto validateAccountEligible(String accountId, String expectedCurrency);
 
-    void validateCustomerOwnership(String accountId, String identitySubject);
+    AccountDetailsDto getOwnedAccount(String accountId, String identitySubject);
+
+    default void validateCustomerOwnership(String accountId, String identitySubject) {
+        getOwnedAccount(accountId, identitySubject);
+    }
 
     boolean verifyAccountOwnership(String accountId, String identitySubject);
 

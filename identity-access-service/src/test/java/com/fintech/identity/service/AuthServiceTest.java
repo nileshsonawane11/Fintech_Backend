@@ -101,6 +101,7 @@ class AuthServiceTest {
                 "TERMS_V1",
                 true
         );
+        org.springframework.test.util.ReflectionTestUtils.setField(savedCustomer, "id", UUID.randomUUID());
         savedCustomer.activate();
         when(customerRepository.saveAndFlush(any())).thenReturn(savedCustomer);
 

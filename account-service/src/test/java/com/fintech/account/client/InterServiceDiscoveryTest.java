@@ -19,14 +19,52 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class InterServiceDiscoveryTest {
 
     @Test
+    void closureRequiresCompleteZeroBalancesEvenWhenMocksAreEnabled() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        var client = new LedgerServiceClientImpl(builder, "LEDGER-SERVICE", true, "test-only");
+        String url = "http://LEDGER-SERVICE/internal/api/v1/accounts/ACC-1/balance";
+        server.expect(requestTo(url)).andRespond(withServerError());
+        server.expect(requestTo(url)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(url)).andRespond(withSuccess(
+                "{\"ledgerBalance\":0,\"availableBalance\":-5}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(url)).andRespond(withSuccess(
+                "{\"ledgerBalance\":0,\"availableBalance\":0}", MediaType.APPLICATION_JSON));
+        assertThrows(com.fintech.account.exception.AccountException.class,
+                () -> client.verifyZeroObligationsForClosure("ACC-1"));
+        assertThrows(com.fintech.account.exception.AccountException.class,
+                () -> client.verifyZeroObligationsForClosure("ACC-1"));
+        assertFalse(client.verifyZeroObligationsForClosure("ACC-1"));
+        assertTrue(client.verifyZeroObligationsForClosure("ACC-1"));
+        server.verify();
+    }
+
+    @Test
+    void bulkLedgerReadsUseTheInternalRouteAndRejectMissingBalances() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        var client = new LedgerServiceClientImpl(builder, "LEDGER-SERVICE", false, "test-only");
+        var ids = java.util.List.of("ACC-1", "ACC-2");
+        String url = "http://LEDGER-SERVICE/internal/api/v1/accounts/ledger-balances";
+        server.expect(requestTo(url)).andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Internal-Service-Secret", "test-only"))
+                .andExpect(content().json("[\"ACC-1\",\"ACC-2\"]"))
+                .andRespond(withSuccess("{\"ACC-1\":45.23,\"ACC-2\":0}", MediaType.APPLICATION_JSON));
+        server.expect(requestTo(url)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        assertEquals(new java.math.BigDecimal("45.23"), client.getLedgerBalances(ids).get("ACC-1"));
+        assertThrows(com.fintech.account.exception.AccountException.class, () -> client.getLedgerBalances(ids));
+        server.verify();
+    }
+
+    @Test
     @DisplayName("Verify RestClientConfig declares @LoadBalanced RestClient.Builder bean")
     void testRestClientConfigHasLoadBalancedBean() throws NoSuchMethodException {
         RestClientConfig config = new RestClientConfig();
-        assertNotNull(config.restClientBuilder());
+        assertNotNull(config.loadBalancedRestClientBuilder());
 
-        Method method = RestClientConfig.class.getMethod("restClientBuilder");
+        Method method = RestClientConfig.class.getMethod("loadBalancedRestClientBuilder");
         assertTrue(method.isAnnotationPresent(LoadBalanced.class),
-                "restClientBuilder bean method must be annotated with @LoadBalanced for Eureka service discovery");
+                "loadBalancedRestClientBuilder bean method must be annotated with @LoadBalanced for Eureka service discovery");
     }
 
     @Test
