@@ -45,16 +45,16 @@ export const ROLE_TEMPLATES = {
 };
 
 export const ROLE_ALLOWED_SECTIONS = {
-  BANK_MANAGER: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
-  KYC_OFFICER: ['dashboard', 'kyc', 'customers', 'audit'],
-  ACCOUNT_OPS: ['dashboard', 'accounts', 'cards', 'customers', 'audit'],
-  AUDIT_COMPLIANCE: ['dashboard', 'customers', 'audit', 'reports'],
-  CUSTOMER_SUPPORT: ['dashboard', 'tickets', 'customers'],
-  AUDITOR: ['dashboard', 'customers', 'audit', 'reports'],
-  OFFICER: ['dashboard', 'kyc', 'customers', 'audit'],
-  MANAGER: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
-  OPERATIONS: ['dashboard', 'kyc', 'accounts', 'investments', 'cards', 'tickets', 'customers', 'audit'],
-  ADMIN: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff', 'user-management', 'roles-permissions', 'product-catalogue', 'branches', 'site-content', 'platform-settings']
+  BANK_MANAGER: ['dashboard', 'notifications', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
+  KYC_OFFICER: ['dashboard', 'notifications', 'kyc', 'customers', 'audit'],
+  ACCOUNT_OPS: ['dashboard', 'notifications', 'accounts', 'cards', 'customers', 'audit'],
+  AUDIT_COMPLIANCE: ['dashboard', 'notifications', 'customers', 'audit', 'reports'],
+  CUSTOMER_SUPPORT: ['dashboard', 'notifications', 'tickets', 'customers'],
+  AUDITOR: ['dashboard', 'notifications', 'customers', 'audit', 'reports'],
+  OFFICER: ['dashboard', 'notifications', 'kyc', 'customers', 'audit'],
+  MANAGER: ['dashboard', 'notifications', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'],
+  OPERATIONS: ['dashboard', 'notifications', 'kyc', 'accounts', 'investments', 'cards', 'tickets', 'customers', 'audit'],
+  ADMIN: ['dashboard', 'notifications', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff', 'user-management', 'roles-permissions', 'product-catalogue', 'branches', 'site-content', 'platform-settings']
 };
 
 export function getFirstQueueForRole(role) {

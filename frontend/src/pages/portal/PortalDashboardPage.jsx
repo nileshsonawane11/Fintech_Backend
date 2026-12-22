@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import { Logo } from '../../components/layout/Header';
 import { Button, Input, Modal, PageLoading, useToast } from '../../components/ui.jsx';
-import { notificationService } from '../../services/notificationService.js';
+import { buildApplicationNotifications, notificationService } from '../../services/notificationService.js';
+import { getActivityNotifications, markActivityNotificationRead } from '../../services/notificationActivity.js';
 import { cardService } from '../../services/cardService.js';
 import { accountService } from '../../services/accountService.js';
 import { loanService } from '../../services/loanService.js';
@@ -105,10 +106,6 @@ export const PortalDashboardPage = () => {
     notificationService.getUnreadCount().then(c => { if (active) setAsyncUnread(c || 0); }).catch(() => {});
 
     const toArr = (res) => (Array.isArray(res) ? res : res?.data || res?.content || []);
-    const DECISION_STATUSES = new Set([
-      'APPROVED', 'REJECTED', 'DECLINED', 'ISSUED', 'DISBURSED',
-      'SANCTIONED', 'BOOKED', 'INFO_REQUIRED', 'NEEDS_INFO',
-    ]);
 
     Promise.all([
       notificationService.getNotifications({ unreadOnly: true, limit: 10 }).then(toArr).catch(() => []),
@@ -122,40 +119,20 @@ export const PortalDashboardPage = () => {
         .map((n) => ({ ...n, id: n.notificationId || n.id }))
         .filter((n) => !n.read);
 
-      const appNotices = [];
-      const pushAppNotice = (kind, raw, idKey, to) => {
-        const appId = raw[idKey] || raw.id;
-        const st = String(raw.status || '').toUpperCase();
-        if (!appId || !DECISION_STATUSES.has(st)) return;
-        const ackKey = `finedge_ack_decision_${user.customerId}_${appId}_${st}`;
-        if (localStorage.getItem(ackKey)) return;
-        const alreadyInNotifs = unread.some((n) =>
-          `${n.title || ''} ${n.message || n.body || ''}`.includes(appId),
-        );
-        if (alreadyInNotifs) return;
-        const isReject = st === 'REJECTED' || st === 'DECLINED';
-        const isInfo = st === 'INFO_REQUIRED' || st === 'NEEDS_INFO';
-        const statusWord = isReject ? 'Rejected' : isInfo ? 'Information Required' : 'Approved';
-        const reasonText = raw.rejectionReason || raw.remarks || '';
-        appNotices.push({
-          id: `app-${appId}-${st}`,
-          _ackKey: ackKey,
-          to,
-          title: `${kind} Request ${statusWord}`,
-          message: isReject
-            ? `Your ${kind.toLowerCase()} request (${appId}) was not approved.${reasonText ? ` Reason: ${reasonText}` : ''}`
-            : isInfo
-              ? `Additional details are required for your ${kind.toLowerCase()} request (${appId}).${reasonText ? ` Note: ${reasonText}` : ''}`
-              : `Your ${kind.toLowerCase()} request (${appId}) has been ${st.toLowerCase()}.`,
-        });
-      };
+      const unreadActivity = getActivityNotifications(user.customerId).filter((n) => !n.read);
 
-      cardApps.forEach((a) => pushAppNotice('Card', a, 'cardApplicationId', '/portal/cards'));
-      accApps.forEach((a) => pushAppNotice('Account', a, 'accountApplicationId', '/portal/accounts'));
-      loanApps.forEach((a) => pushAppNotice('Loan', a, 'loanApplicationId', '/portal/loans'));
-      invApps.forEach((a) => pushAppNotice('Investment', a, 'investmentApplicationId', '/portal/investments'));
+      const appNotices = buildApplicationNotifications(
+        user.customerId,
+        { cardApps, accApps, loanApps, invApps },
+        [...unread, ...unreadActivity],
+        { includeAcknowledged: false }
+      );
 
-      const combined = [...unread, ...appNotices];
+      const combined = [...unread, ...unreadActivity, ...appNotices].sort((a, b) => {
+        const ta = Date.parse(a.createdAt || '') || 0;
+        const tb = Date.parse(b.createdAt || '') || 0;
+        return tb - ta;
+      });
       setUnreadNotices(combined);
       if (combined.length > 0) {
         const latest = combined[0];
@@ -179,7 +156,8 @@ export const PortalDashboardPage = () => {
     return () => { active = false; };
   }, [user?.customerId, pathname, tabParam, dbTick, toast]);
 
-  const unreadN = asyncUnread;
+  const localUnreadCount = unreadNotices.filter((n) => n._isSynthetic || n._isActivity).length;
+  const unreadN = asyncUnread + localUnreadCount;
 
   // 15-Minute Session Inactivity Lock
   const lockMinutes = Number(getSetting('inactivityLockMinutes')) || 15;
@@ -477,7 +455,9 @@ export const PortalDashboardPage = () => {
                           to={n.to}
                           onClick={async () => {
                             setUnreadNotices((prev) => prev.filter((x) => x.id !== n.id));
-                            if (n._ackKey) {
+                            if (n._isActivity) {
+                              markActivityNotificationRead(user?.customerId, n.id);
+                            } else if (n._ackKey) {
                               localStorage.setItem(n._ackKey, '1');
                             } else {
                               setAsyncUnread((c) => Math.max(0, c - 1));
@@ -493,7 +473,9 @@ export const PortalDashboardPage = () => {
                         type="button"
                         onClick={async () => {
                           setUnreadNotices((prev) => prev.filter((x) => x.id !== n.id));
-                          if (n._ackKey) {
+                          if (n._isActivity) {
+                            markActivityNotificationRead(user?.customerId, n.id);
+                          } else if (n._ackKey) {
                             localStorage.setItem(n._ackKey, '1');
                           } else {
                             setAsyncUnread((c) => Math.max(0, c - 1));

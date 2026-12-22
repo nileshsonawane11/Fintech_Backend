@@ -4,6 +4,7 @@ import { useAuth, usePanelReads } from '../../context/AuthContext';
 import StaffEventsBell from '../../components/manager/StaffEventsBell';
 import {
   BarChart3,
+  Bell,
   CheckCircle2,
   CreditCard,
   FileSearch,
@@ -44,11 +45,13 @@ const ManagerProductCatalogueSection = lazy(() => import('./sections/ManagerProd
 const ManagerSiteContentSection = lazy(() => import('./sections/ManagerSiteContentSection'));
 const ManagerPlatformSettingsSection = lazy(() => import('./sections/ManagerPlatformSettingsSection'));
 const ManagerBranchesSection = lazy(() => import('./sections/ManagerBranchesSection'));
+const ManagerNotificationsSection = lazy(() => import('./sections/ManagerNotificationsSection'));
 import { Package, Globe, Sliders, Building2 } from 'lucide-react';
 
 const NAV_ITEMS = [
   { group: 'Work queues' },
   { section: 'dashboard', to: '/manager/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { section: 'notifications', to: '/manager/notifications', label: 'Notifications', icon: Bell },
   { section: 'kyc', to: '/manager/kyc', label: 'KYC Queue', icon: ShieldCheck },
   { section: 'accounts', to: '/manager/account-applications', altTo: '/manager/accounts', label: 'Account Applications', icon: FileText },
   { section: 'loans', to: '/manager/loans', label: 'Loan Applications', icon: Receipt },
@@ -74,6 +77,7 @@ const NAV_ITEMS = [
 
 const MANAGER_TITLES = {
   'dashboard': 'Executive Overview & Queues',
+  'notifications': 'Staff Notifications & Live Events',
   'customers': 'Customer Directory & Profiles',
   'kyc': 'KYC Verification & Document Queue',
   'accounts': 'Savings & Current Account Applications',
@@ -138,6 +142,8 @@ export const ManagerPortalPage = () => {
 
   if (pathname === '/manager/dashboard' || pathname === '/manager') {
     activeSection = 'dashboard';
+  } else if (pathname === '/manager/notifications') {
+    activeSection = 'notifications';
   } else if (pathname === '/manager/customers') {
     activeSection = 'customers';
   } else if (pathname === '/manager/kyc') {
@@ -399,6 +405,7 @@ export const ManagerPortalPage = () => {
           <SectionErrorBoundary title={'Unable to load ' + activeSection}>
             <Suspense fallback={<PageLoading />}>
               {activeSection === 'dashboard' && <ManagerDashboardSection liveEvents={events} refreshEvents={refreshEvents} />}
+              {activeSection === 'notifications' && <ManagerNotificationsSection liveEvents={events} refreshEvents={refreshEvents} />}
               {activeSection === 'customers' && <ManagerCustomersSection />}
               {activeSection === 'kyc' && <ManagerKycSection />}
               {activeSection === 'accounts' && <ManagerAccountsSection />}

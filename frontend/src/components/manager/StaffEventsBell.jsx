@@ -164,10 +164,10 @@ export default function StaffEventsBell({ data, refreshEvents }) {
             )}
             <button
               type="button"
-              onClick={() => { setOpen(false); navigate('/manager/dashboard'); }}
+              onClick={() => { setOpen(false); navigate('/manager/notifications'); }}
               className="text-xs font-semibold text-bank-primary hover:underline"
             >
-              Open Console Dashboard →
+              View All Notifications →
             </button>
           </div>
         </div>
