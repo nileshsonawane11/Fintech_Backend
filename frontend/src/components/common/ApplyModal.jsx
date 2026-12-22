@@ -1,17 +1,17 @@
-import { useServerMode } from '../../lib/serverMode.js';
 import { traceForm } from '../../lib/trace.js';
 import { ConfirmationCheckmark } from './ConfirmationCheckmark.jsx';
 import { ModalErrorBoundary } from './RouteErrorBoundary.jsx';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../../context/AuthContext';
-import { Button, Badge } from '../ui.jsx';
-import { CheckCircle2, X, AlertCircle, Info, CreditCard, Landmark, Check, TrendingUp, Sprout, ScrollText, ArrowRight, ShieldCheck, AlertTriangle } from 'lucide-react';
+import { Button } from '../ui.jsx';
+import { X, AlertCircle, Info, CreditCard, ArrowRight, ShieldCheck } from 'lucide-react';
 import { shortProductName, formatINRWhole, formatINR } from '../../lib/format.js';
-import { calculateEMI, calculateBulletRepayment, calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../lib/finance.js';
-import { getProductBySlug, getProductsByCategory, FD, RD, SIP, SSY } from '../../data/products.js';
+import { calculateEMI, calculateBulletRepayment } from '../../lib/finance.js';
+import { getProductBySlug } from '../../data/products.js';
 import { InvestmentFormFields } from './InvestmentFormFields.jsx';
-import { customerService } from '../../services/customerService.js';
+import { applicationProfile, fillMissingProfileFields } from '../../services/customerService.js';
+import { investmentRequest } from '../../services/investmentService.js';
 import { accountService } from '../../services/accountService.js';
 
 const INDIAN_STATES = [
@@ -93,26 +93,52 @@ function calculateAge(dobString) {
   return age;
 }
 
-export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, initialAmount, initialTenure, initialCategory, initialTenureMonths }) => {
+export const ApplyModal = (props) => {
+  const { user } = useAuth();
+  if (!(props.open ?? props.isOpen)) return null;
+  // Opening a new account does not require fetching any existing balances.
+  const needsAccounts = props.product?.category !== 'account';
+  return <OpenApplication key={`${user?.customerId || 'guest'}:${props.product?.slug || props.product?.category}`} {...props}
+    customerId={needsAccounts ? user?.customerId : null} />;
+};
+
+// Wait for the signed-in customer's account choices before initializing form defaults.
+function OpenApplication({ customerId, ...props }) {
+  const [accounts, setAccounts] = useState(customerId ? null : []);
+  const [accountForCard, setAccountForCard] = useState(null);
+  useEffect(() => {
+    if (!customerId) return;
+    let active = true;
+    accountService.getAccounts().then((res) => {
+      const list = res?.data ?? res?.content ?? res;
+      if (active) setAccounts(Array.isArray(list) ? list : []);
+    }).catch(() => { if (active) setAccounts([]); });
+    return () => { active = false; };
+  }, [customerId]);
+  if (!accounts) return (
+    <div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-black/40 text-white">
+      Loading account choices…
+    </div>
+  );
+  const product = accountForCard || props.product;
+  return <ApplicationForm key={product?.slug} {...props} product={product} accounts={accounts}
+    openAccountForCard={setAccountForCard}
+    cardRequestedNote={accountForCard ? `${props.product.name} requested with this account.` : ''} />;
+}
+
+const ApplicationForm = ({ accounts, isOpen, open, onClose, product, openAccountForCard, cardRequestedNote, initialAmount, initialTenure, initialCategory, initialTenureMonths }) => {
   const isModalOpen = open ?? isOpen;
-  const { isDemo } = useServerMode();
-  const { submitApplication, user } = useAuth();
-  const [accounts, setAccounts] = useState([]);
+  const { submitApplication: submit, user, profile } = useAuth();
+  const submitApplication = (data) => submit(data, accounts);
   const modalRef = useRef(null);
   const firstInputRef = useRef(null);
   const openerRef = useRef(null);
-  const [customerRecord, setCustomerRecord] = useState(null);
+  const editedFields = useRef(new Set());
+  const submitting = useRef(false);
+  const customerRecord = useMemo(() =>
+    applicationProfile(profile, user?.customerId) || applicationProfile(user, user?.customerId),
+  [profile, user]);
 
-  // Active product can be switched (e.g. debit card path b transitions to account product)
-  const [activeProduct, setActiveProduct] = useState(initialProduct);
-  const [cardRequestedNote, setCardRequestedNote] = useState('');
-
-  useEffect(() => {
-    setActiveProduct(initialProduct);
-    setCardRequestedNote('');
-  }, [initialProduct, isModalOpen]);
-
-  const product = activeProduct || initialProduct;
   const slug = product?.slug || '';
   const category = product?.category || 'account';
 
@@ -158,8 +184,8 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       fullName: isLogged ? (rec?.fullName || user?.fullName || user?.name || '') : '',
       dob: isLogged ? (rec?.dob || user?.dob || user?.dateOfBirth || '') : '',
       gender: isLogged ? (rec?.gender || user?.gender || '') : '',
-      mobile: isLogged ? (rec?.mobile || user?.mobileNumber || user?.phone || '') : '',
-      email: isLogged ? (rec?.email || user?.email || '') : '',
+      mobile: rec?.mobile || '',
+      email: rec?.email || '',
 
       // Student & Minor specifics (Accounts)
       guardianRelationship: '',
@@ -185,7 +211,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       city: isLogged ? (rec?.address?.city || user?.address?.city || '') : '',
       state: isLogged ? (rec?.address?.state || user?.address?.state || '') : '',
       pincode: isLogged ? (rec?.address?.pin || user?.address?.postalCode || user?.address?.pin || '') : '',
-      panNumber: isLogged ? (rec?.pan || user?.pan || '') : '',
+      panNumber: rec?.pan || '',
       aadhaarNumber: '',
 
     // Employment & Income (Credit Cards / Accounts / Loans)
@@ -221,7 +247,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     initialFunding: '5000',
     branchId: '',
     ifscCode: '',
-    requestDebitCard: isSavings,
+    requestDebitCard: isSavings || Boolean(cardRequestedNote),
 
     // Loan Core (Loans only)
     loanAmount: initialAmount ? String(initialAmount) : (isHomeLoan ? '5000000' : isVehicleLoan ? '800000' : isGoldLoan ? '200000' : isLapLoan ? '3000000' : isBusinessLoan ? '1500000' : isEducationLoan ? '1000000' : isAgriLoan ? '200000' : ''),
@@ -298,11 +324,10 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     fundingAccountType: (user && accounts.length > 0) ? 'existing' : 'entry',
     fundingAccountId: accounts[0]?.accountId || '',
     fundingAccountNumber: '',
-    noFinEdgeAccountYet: false,
 
     // Fixed Deposit (FD)
     fdDepositAmount: initialAmount ? String(initialAmount) : '',
-    fdTenureBand: (isFD && initialTenure) ? initialTenure : '2 – 3 years',
+    fdTenureBand: (isFD && initialTenure) ? initialTenure.replace(/ - /g, ' – ') : product?.rateGrid?.[4]?.tenure,
     fdTenureMonths: (isFD && initialTenureMonths) ? String(initialTenureMonths) : (isFD && initialTenure === '1 – 2 years' ? '12' : ''),
     fdPayoutOption: 'Cumulative (paid at maturity)',
     fdAutoRenew: false,
@@ -310,7 +335,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
 
     // Recurring Deposit (RD)
     rdMonthlyAmount: initialAmount ? String(initialAmount) : '',
-    rdTenureBand: (isRD && initialTenure) ? initialTenure : '25 – 60 months',
+    rdTenureBand: (isRD && initialTenure) ? initialTenure.replace(/ - /g, ' – ') : product?.rateBands?.[2]?.tenure,
     rdDebitDate: '5',
     rdConsentStandingInstruction: false,
     rdConsentTerms: false,
@@ -358,22 +383,23 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
   const [branches, setBranches] = useState([]);
   const [ifscCheck, setIfscCheck] = useState(null);
   const [verifyingIfsc, setVerifyingIfsc] = useState(false);
+  const verificationVersion = useRef(0);
+  const invalidateIfsc = () => {
+    verificationVersion.current++;
+    setVerifyingIfsc(false);
+    setIfscCheck(null);
+  };
 
-  useEffect(() => {
-    if (!isModalOpen || !user?.customerId) {
-      if (!user?.customerId) setAccounts([]);
-      return undefined;
-    }
-    let alive = true;
-    accountService.getAccounts()
-      .then((res) => {
-        if (!alive) return;
-        const list = Array.isArray(res) ? res : res?.data || res?.content || [];
-        setAccounts(Array.isArray(list) ? list : []);
-      })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [isModalOpen, user?.customerId]);
+  // A slow branch lookup must not replace a selection or IFSC entered while it was loading.
+  const applyDefaultBranch = useEffectEvent((branch) => {
+    if (!branch || formData.branchId || formData.ifscCode || editedFields.current.has('ifscCode')) return;
+    setFormData((prev) => prev.branchId || prev.ifscCode ? prev : {
+      ...prev,
+      branchId: branch.id,
+      ifscCode: branch.ifscCode,
+    });
+    setIfscCheck({ valid: true, message: `Verified: ${branch.branchName} (${branch.city})` });
+  });
 
   useEffect(() => {
     if (!isModalOpen || !isAccount) return;
@@ -383,29 +409,25 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
         if (!alive) return;
         const list = Array.isArray(res) ? res : res?.data || res?.content || [];
         setBranches(list);
-        if (list.length > 0 && !formData.branchId) {
-          setFormData((prev) => ({
-            ...prev,
-            branchId: prev.branchId || list[0].id,
-            ifscCode: prev.ifscCode || list[0].ifscCode,
-          }));
-          setIfscCheck({ valid: true, message: `Verified: ${list[0].branchName} (${list[0].city})` });
-        }
+        applyDefaultBranch(list[0]);
       })
       .catch(() => {});
     return () => { alive = false; };
   }, [isModalOpen, isAccount]);
 
   const handleVerifyAccountIfsc = async () => {
+    if (verifyingIfsc) return;
     const clean = (formData.ifscCode || '').trim().toUpperCase();
     if (!clean) {
       setIfscCheck({ valid: false, message: 'Enter an IFSC code to verify.' });
       return;
     }
+    const version = ++verificationVersion.current;
     setVerifyingIfsc(true);
     setIfscCheck(null);
     try {
       const res = await accountService.verifyIfsc(clean);
+      if (version !== verificationVersion.current) return;
       if (res?.valid && res?.finEdgeBranch && res?.active) {
         setFormData((prev) => ({ ...prev, branchId: res.branchId || '', ifscCode: res.ifscCode || clean }));
         setIfscCheck({ valid: true, message: res.message || `Verified: ${res.branchName}` });
@@ -415,11 +437,19 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
         setIfscCheck({ valid: false, message: res?.message || 'Enter a valid, active FinEdge branch IFSC code.' });
       }
     } catch (err) {
+      if (version !== verificationVersion.current) return;
       setIfscCheck({ valid: false, message: err?.detail || err?.message || 'Could not verify IFSC code.' });
     } finally {
-      setVerifyingIfsc(false);
+      if (version === verificationVersion.current) setVerifyingIfsc(false);
     }
   };
+
+  const handleClose = () => {
+    setSubmittedApp(null);
+    setErrors({});
+    onClose();
+  };
+  const closeOnEscape = useEffectEvent(handleClose);
 
   // Focus management and Esc key handling
   useEffect(() => {
@@ -431,12 +461,12 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
 
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        handleClose();
+        closeOnEscape();
       }
     };
     document.addEventListener('keydown', onKey);
 
-    setTimeout(() => {
+    const focusTimer = setTimeout(() => {
       if (firstInputRef.current) {
         firstInputRef.current.focus();
       } else {
@@ -447,6 +477,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     }, 50);
 
     return () => {
+      clearTimeout(focusTimer);
       const nextCount = Math.max(0, Number(document.body.dataset.scrollLockCount || 1) - 1);
       if (nextCount === 0) {
         document.body.style.overflow = '';
@@ -461,51 +492,20 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     };
   }, [isModalOpen]);
 
-  // Complete session prefill from customer record (Module 45 Fix 3.2)
+  // AuthProvider owns the profile request. It may finish after the form opens.
   useEffect(() => {
-    if (!isModalOpen) return;
-    const hasSession = Boolean(user);
-    if (!hasSession) {
-      setCustomerRecord(null);
-    }
-    if (hasSession) {
-      customerService.getProfile().then(res => {
-        if (res?.customer) {
-          const c = res.customer;
-          setCustomerRecord(c);
-          setFormData(prev => ({
-            ...prev,
-            fullName: prev.fullName || c.fullName || '',
-            dob: prev.dob || c.dob || '',
-            gender: prev.gender || c.gender || '',
-            mobile: prev.mobile || c.mobile || '',
-            email: prev.email || c.email || '',
-            addressLine: prev.addressLine || c.address?.line1 || '',
-            city: prev.city || c.address?.city || '',
-            state: prev.state || c.address?.state || '',
-            pincode: prev.pincode || c.address?.pin || '',
-            panNumber: prev.panNumber || c.pan || '',
-            nameOnCard: prev.nameOnCard || (c.fullName ? c.fullName.slice(0, 21) : '')
-          }));
-        }
-      }).catch(() => {});
-    }
-  }, [isModalOpen, user]);
-
-  // Reset form when modal opens or product changes
-  useEffect(() => {
-    if (isModalOpen) {
-      setSubmittedApp(null);
-      setErrors({});
-      setFormData(getInitialFormData());
-    }
-  }, [isModalOpen, product?.slug]);
+    if (!customerRecord) return;
+    const edited = new Set(editedFields.current);
+    setFormData(prev => fillMissingProfileFields(prev, customerRecord, edited));
+  }, [customerRecord]);
 
   if (!isModalOpen) return null;
 
   const handleChange = (field, value) => {
+    editedFields.current.add(field);
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
+      if (field === 'ifscCode') next.branchId = '';
       // Keep Name on Card in sync with Full Name if not manually diverged
       if (field === 'fullName' && (!prev.nameOnCard || prev.nameOnCard === prev.fullName)) {
         next.nameOnCard = value.slice(0, 21);
@@ -1136,7 +1136,9 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
 
     // Nominee validation (Accounts only)
     if (!formData.nomineeName.trim()) errs.nomineeName = 'Nominee full name is required';
-    if (!formData.nomineeDob) errs.nomineeDob = 'Nominee date of birth is required';
+    if (!formData.nomineeDob || formData.nomineeDob >= new Date().toISOString().slice(0, 10)) {
+      errs.nomineeDob = 'Enter a nominee date of birth in the past';
+    }
     if (!formData.nomineeRelationship) errs.nomineeRelationship = 'Please select nominee relationship';
 
     // Branch / IFSC & Initial Funding validation (Accounts only)
@@ -1144,7 +1146,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     if (formData.initialFunding === '' || isNaN(fundingVal) || fundingVal < 0) {
       errs.initialFunding = 'Enter a valid initial funding amount';
     }
-    if (!formData.branchId && !formData.ifscCode.trim()) {
+    if (!formData.branchId || !ifscCheck?.valid || verifyingIfsc) {
       errs.ifscCode = 'Please select a branch or verify a FinEdge IFSC code';
     }
 
@@ -1161,6 +1163,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting.current || submittedApp || verifyingIfsc) return;
     if (!isAccount && !user) {
       onClose();
       const cat = isCard ? 'cards' : isLoan ? 'loans' : 'investments';
@@ -1176,127 +1179,12 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       return;
     }
 
+    submitting.current = true;
     setLoading(true);
     try {
       if (isInvestment) {
-        const isSenior = isFD && formData.dob && calculateAge(formData.dob) >= 60;
-        const fdBand = isFD ? (product?.rateGrid || []).find((r) => r.tenure === formData.fdTenureBand) || product?.rateGrid?.[4] : null;
-        const fdRate = fdBand ? (isSenior ? fdBand.senior : fdBand.general) : 6.95;
-
-        const rdBand = isRD ? (product?.rateBands || []).find((r) => r.tenure === formData.rdTenureBand) || product?.rateBands?.[2] : null;
-        const rdRate = rdBand ? (rdBand.rate ?? rdBand.general ?? 6.55) : 6.55;
-
-        let investmentDetails = {};
-        if (isFD) {
-          const numAmt = Number(formData.fdDepositAmount) || 0;
-          const tenureMonths = fdBand?.tenure === '7 – 45 days' ? 1
-            : fdBand?.tenure === '46 – 179 days' ? 4
-            : fdBand?.tenure === '180 – 364 days' ? 9
-            : fdBand?.tenure === '1 – 2 years' ? (formData.fdTenureMonths ? Number(formData.fdTenureMonths) : 12)
-            : fdBand?.tenure === '2 – 3 years' ? 36
-            : fdBand?.tenure === '3 – 5 years' ? 48
-            : 60;
-          const fdCalc = calculateFD({ principal: numAmt, annualRatePct: fdRate, tenureMonths });
-          const matDate = new Date();
-          matDate.setMonth(matDate.getMonth() + tenureMonths);
-          investmentDetails = {
-            depositAmount: numAmt,
-            principal: numAmt,
-            tenureMonths,
-            tenureBand: formData.fdTenureBand,
-            appliedRate: fdRate,
-            isSeniorCitizen: isSenior,
-            payoutOption: formData.fdPayoutOption || 'Cumulative (paid at maturity)',
-            autoRenew: Boolean(formData.fdAutoRenew),
-            maturityValue: fdCalc.maturityValue,
-            interestEarned: fdCalc.interestEarned,
-            maturityAmount: fdCalc.maturityValue,
-            maturityDate: matDate.toISOString(),
-          };
-        } else if (isRD) {
-          const numAmt = Number(formData.rdMonthlyAmount) || 0;
-          const tenureMonths = rdBand?.tenure === '6 – 12 months' ? 12
-            : rdBand?.tenure === '13 – 24 months' ? 24
-            : rdBand?.tenure === '25 – 60 months' ? 60
-            : 120;
-          const rdCalc = calculateRD({ monthlyDeposit: numAmt, annualRatePct: rdRate, tenureMonths });
-          investmentDetails = {
-            monthlyDeposit: numAmt,
-            tenureBand: formData.rdTenureBand,
-            appliedRate: rdRate,
-            debitDate: Number(formData.rdDebitDate) || 5,
-            totalDeposited: rdCalc.totalDeposited,
-            maturityValue: rdCalc.maturityValue,
-            interestEarned: rdCalc.interestEarned,
-          };
-        } else if (isSIP) {
-          const numAmt = Number(formData.sipMonthlyAmount) || 0;
-          const numYears = Number(formData.sipDurationYears) || 10;
-          const selectedCat = (product?.fundCategories || []).find((c) => c.name === formData.sipFundCategory) || product?.fundCategories?.[0];
-          investmentDetails = {
-            fundCategory: formData.sipFundCategory,
-            riskLevel: selectedCat?.riskLevel || 'Moderate to High',
-            monthlyInvestment: numAmt,
-            sipDate: Number(formData.sipDate) || 5,
-            durationYears: numYears,
-            stepUp: formData.sipStepUp || 'None',
-          };
-        } else if (isSSY) {
-          const numAmt = Number(formData.ssyAnnualDeposit) || 0;
-          const ssyCalc = calculateSSY({ annualDeposit: numAmt, annualRatePct: product?.rate || 8.05 });
-          investmentDetails = {
-            guardianName: formData.ssyGuardianName,
-            guardianRelationship: formData.ssyGuardianRelationship,
-            guardianDob: formData.ssyGuardianDob,
-            childName: formData.ssyChildName,
-            childDob: formData.ssyChildDob,
-            annualDeposit: numAmt,
-            statutoryRate: `${product?.rate || 8.05}% p.a. (Illustrative)`,
-            maturityValue: ssyCalc.maturityValue,
-            totalDeposited: ssyCalc.totalDeposited,
-          };
-        }
-
-        const isExpress = Boolean(user);
-        const investmentPayload = {
-          category: 'investment',
-          kind: isFD ? 'FD' : isRD ? 'RD' : isSIP ? 'SIP' : 'SSY',
-          productSlug: slug,
-          productName: product?.name || 'FinEdge Investment',
-          applicant: {
-            fullName: isSSY ? formData.ssyGuardianName : (isExpress ? (customerRecord?.fullName || user?.fullName || user?.name) : formData.fullName.trim()),
-            dob: isSSY ? formData.ssyGuardianDob : (isExpress ? (customerRecord?.dob || user?.dob || user?.dateOfBirth) : formData.dob),
-            mobileNumber: isExpress ? (customerRecord?.mobile || user?.mobileNumber || user?.phone) : formData.mobile.trim(),
-            email: isExpress ? (customerRecord?.email || user?.email) : formData.email.trim(),
-            panNumber: isExpress ? (customerRecord?.pan || user?.pan || '') : formData.panNumber.trim().toUpperCase(),
-          },
-          fundingAccount: {
-            type: formData.noFinEdgeAccountYet ? 'NO_ACCOUNT_YET' : (isExpress ? 'FINEDGE_ACCOUNT' : 'ACCOUNT_NUMBER'),
-            accountId: isExpress ? (formData.fundingAccountId || accounts[0]?.accountId) : '',
-            accountNumber: !isExpress ? formData.fundingAccountNumber.trim() : '',
-            noFinEdgeAccountYet: Boolean(formData.noFinEdgeAccountYet),
-          },
-          investmentDetails,
-          nominee: (!isSSY && (formData.nomineeName?.trim() || formData.nomineeRelationship)) ? {
-            fullName: formData.nomineeName.trim(),
-            relationship: formData.nomineeRelationship,
-            dateOfBirth: formData.nomineeDob,
-          } : undefined,
-          consents: {
-            fdConsentTerms: formData.fdConsentTerms,
-            rdConsentStandingInstruction: formData.rdConsentStandingInstruction,
-            rdConsentTerms: formData.rdConsentTerms,
-            sipDeclRisk: formData.sipDeclRisk,
-            sipDeclKycPan: formData.sipDeclKycPan,
-            sipConsentMandate: formData.sipConsentMandate,
-            sipDeclFatca: formData.sipDeclFatca,
-            ssyDeclSingleAccount: formData.ssyDeclSingleAccount,
-            ssyDeclMaxTwo: formData.ssyDeclMaxTwo,
-            ssyDeclDuration: formData.ssyDeclDuration,
-            optInMarketing: formData.optInMarketing,
-          }
-        };
-
+        const kind = isFD ? 'FD' : isRD ? 'RD' : isSIP ? 'SIP' : 'SSY';
+        const investmentPayload = { category: 'investment', ...investmentRequest(kind, formData) };
         traceForm('InvestmentApplication', investmentPayload);
         const res = await submitApplication(investmentPayload);
         setSubmittedApp(res.data || res);
@@ -1306,14 +1194,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       if (isDebitCard) {
         if (formData.debitLinkType === 'new') {
           const targetAccount = getProductBySlug(formData.newAccountProductId);
-          setActiveProduct(targetAccount);
-          setCardRequestedNote(`${product.name} requested with this account.`);
-          setFormData((prev) => ({
-            ...prev,
-            requestDebitCard: true,
-            consentDebitTerms: false
-          }));
-          setLoading(false);
+          openAccountForCard(targetAccount);
           return;
         }
 
@@ -1340,6 +1221,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
       if (isLoan) {
         const loanPayload = {
           category: 'loan',
+          productCode: product?.productCode,
           productSlug: slug,
           productName: product?.name || 'FinEdge Loan',
           applicantName: formData.fullName.trim(),
@@ -1365,7 +1247,10 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
           rate: product?.rateMin || 8.35,
           emi: computedEmi,
           purpose: formData.loanPurpose,
-          accountId: formData.noFinEdgeAccountYet ? 'PENDING_SANCTION' : (formData.loanDisbursalType === 'account' ? formData.loanDisbursalAccountId : formData.loanDisbursalAccountNumber.trim() || 'ACC-OPERATIVE'),
+          disbursementAccountId: !formData.noFinEdgeAccountYet && formData.loanDisbursalType === 'account'
+            ? formData.loanDisbursalAccountId : undefined,
+          disbursementAccountNumber: !formData.noFinEdgeAccountYet && formData.loanDisbursalType === 'entry'
+            ? formData.loanDisbursalAccountNumber.trim() : undefined,
           noAccountYet: formData.noFinEdgeAccountYet,
           loanDetails: {
             ...(isHomeLoan && {
@@ -1582,14 +1467,9 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
     } catch (err) {
       setErrors({ form: err?.detail || err?.message || 'Network connection failed. Please try again.' });
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
-  };
-
-  const handleClose = () => {
-    setSubmittedApp(null);
-    setErrors({});
-    onClose();
   };
 
   const modalMarkup = (
@@ -1771,7 +1651,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Estimated Maturity</span>
-                        <span className="font-semibold text-emerald-700">{formatINR(submittedApp.maturityValue ?? submittedApp.maturityAmount ?? submittedApp.investmentDetails?.maturityValue ?? submittedApp.investmentDetails?.maturityAmount ?? 0)}</span>
+                        <span className="font-semibold text-emerald-700">{formatINR(submittedApp.projectedMaturityAmount ?? submittedApp.maturityValue ?? submittedApp.maturityAmount ?? submittedApp.investmentDetails?.maturityValue ?? submittedApp.investmentDetails?.maturityAmount ?? 0)}</span>
                       </div>
                     </>
                   )}
@@ -1779,15 +1659,15 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                     <>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Monthly Instalment</span>
-                        <span className="font-semibold text-midnight-950">₹{formatINRWhole(formData.rdMonthlyAmount || submittedApp.investmentDetails?.monthlyAmount || 0)}</span>
+                        <span className="font-semibold text-midnight-950">{formatINRWhole(formData.rdMonthlyAmount || submittedApp.investmentDetails?.monthlyAmount || 0)}</span>
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Tenure</span>
-                        <span className="font-semibold text-midnight-950">{formData.rdTenureMonths || submittedApp.investmentDetails?.tenureMonths} Months</span>
+                        <span className="font-semibold text-midnight-950">{submittedApp.tenureMonths ?? submittedApp.investmentDetails?.tenureMonths} Months</span>
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Estimated Maturity</span>
-                        <span className="font-semibold text-emerald-700">₹{formatINRWhole(submittedApp.investmentDetails?.maturityAmount || 0)}</span>
+                        <span className="font-semibold text-emerald-700">{formatINRWhole(submittedApp.projectedMaturityAmount ?? submittedApp.investmentDetails?.maturityAmount)}</span>
                       </div>
                     </>
                   )}
@@ -1799,7 +1679,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Monthly Contribution</span>
-                        <span className="font-semibold text-midnight-950">₹{formatINRWhole(formData.sipMonthlyAmount || submittedApp.investmentDetails?.monthlyAmount || 0)}</span>
+                        <span className="font-semibold text-midnight-950">{formatINRWhole(formData.sipMonthlyAmount || submittedApp.investmentDetails?.monthlyAmount || 0)}</span>
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Investment Horizon</span>
@@ -1815,11 +1695,11 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Annual Deposit</span>
-                        <span className="font-semibold text-midnight-950">₹{formatINRWhole(formData.ssyAnnualDeposit || submittedApp.investmentDetails?.yearlyAmount || 0)} / year</span>
+                        <span className="font-semibold text-midnight-950">{formatINRWhole(formData.ssyAnnualDeposit || submittedApp.investmentDetails?.yearlyAmount || 0)} / year</span>
                       </div>
                       <div className="flex items-center justify-between text-xs">
                         <span className="text-ink-500">Projected Maturity (21 yrs)</span>
-                        <span className="font-semibold text-emerald-700">₹{formatINRWhole(submittedApp.investmentDetails?.projectedMaturity || 0)}</span>
+                        <span className="font-semibold text-emerald-700">{formatINRWhole(submittedApp.projectedMaturityAmount ?? submittedApp.investmentDetails?.projectedMaturity)}</span>
                       </div>
                     </>
                   )}
@@ -1870,7 +1750,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-ink-500">Requested Amount</span>
-                    <span className="font-semibold text-midnight-950">₹{formatINRWhole(formData.loanAmount)}</span>
+                    <span className="font-semibold text-midnight-950">{formatINRWhole(formData.loanAmount)}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-ink-500">Tenure</span>
@@ -1912,7 +1792,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
               <div className="rounded-xl border border-ink-100 bg-porcelain-50 p-4 space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-ink-500">Application Reference</span>
-                  <span className="font-mono font-bold text-midnight-900 confirm-ref-settle">{submittedApp.accountApplicationId || submittedApp.cardApplicationId || submittedApp.applicationId || submittedApp.id || 'APP-SAVED'}</span>
+                  <span className="font-mono font-bold text-midnight-900 confirm-ref-settle">{submittedApp.accountApplicationId || submittedApp.loanApplicationId || submittedApp.cardApplicationId || submittedApp.applicationId || submittedApp.id || 'Reference pending'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-ink-500">Applicant Name</span>
@@ -1951,6 +1831,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                 handleChange={handleChange}
                 errors={errors}
                 user={user}
+                customerRecord={customerRecord}
                 accounts={accounts}
                 isExpressMode={Boolean(user)}
                 isFD={isFD}
@@ -2533,8 +2414,8 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                             <div className="flex flex-wrap items-baseline justify-between gap-2">
                               <span className="text-xs font-medium text-ink-700">
                                 Indicative Settlement at Maturity:{' '}
-                                <strong className="text-sm font-bold text-midnight-950">₹{formatINRWhole(computedBullet.totalPayment)}</strong>{' '}
-                                (Principal ₹{formatINRWhole(numLoanAmount)} + Simple Interest ₹{formatINRWhole(computedBullet.totalInterest)} at {loanRate}% p.a.)
+                                <strong className="text-sm font-bold text-midnight-950">{formatINRWhole(computedBullet.totalPayment)}</strong>{' '}
+                                (Principal {formatINRWhole(numLoanAmount)} + Simple Interest {formatINRWhole(computedBullet.totalInterest)} at {loanRate}% p.a.)
                               </span>
                               <span className="text-xs text-ink-500 italic">
                                 Bullet repayment: entire principal and accrued interest paid at end of {numLoanTenure} months.
@@ -2544,7 +2425,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                             <div className="flex flex-wrap items-baseline justify-between gap-2">
                               <span className="text-xs font-medium text-ink-700">
                                 Indicative Monthly EMI:{' '}
-                                <strong className="text-sm font-bold text-midnight-950">₹{formatINRWhole(computedEmi)}/month</strong>{' '}
+                                <strong className="text-sm font-bold text-midnight-950">{formatINRWhole(computedEmi)}/month</strong>{' '}
                                 at {loanRate}% p.a. (reducing balance)
                               </span>
                               <span className="text-xs text-ink-500 italic">
@@ -2563,7 +2444,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <span className="text-xs font-medium text-ink-700">
                             Indicative EMI:{' '}
-                            <strong className="text-sm font-bold text-midnight-950">₹{formatINRWhole(computedEmi)}/month</strong>{' '}
+                            <strong className="text-sm font-bold text-midnight-950">{formatINRWhole(computedEmi)}/month</strong>{' '}
                             at {loanRate}% p.a. (starting rate)
                           </span>
                           <span className="text-xs text-ink-500 italic">
@@ -2669,7 +2550,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                           } else {
                             return (
                               <span className="text-danger-600 font-medium">
-                                Loan is {ltv.toFixed(1)}% of property value — exceeds the {maxLtv}% limit (max loan: ₹{formatINRWhole(Number(formData.homePropertyValue) * (maxLtv / 100))}).
+                                Loan is {ltv.toFixed(1)}% of property value — exceeds the {maxLtv}% limit (max loan: {formatINRWhole(Number(formData.homePropertyValue) * (maxLtv / 100))}).
                               </span>
                             );
                           }
@@ -3432,7 +3313,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                           } else {
                             return (
                               <span className="text-danger-600 font-medium">
-                                Loan is {ltv.toFixed(1)}% of property market value — exceeds the {maxLtv}% limit (max loan: ₹{formatINRWhole(Number(formData.lapPropertyValue) * (maxLtv / 100))}).
+                                Loan is {ltv.toFixed(1)}% of property market value — exceeds the {maxLtv}% limit (max loan: {formatINRWhole(Number(formData.lapPropertyValue) * (maxLtv / 100))}).
                               </span>
                             );
                           }
@@ -3540,7 +3421,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                         >
                           {accounts.map((a) => (
                             <option key={a.accountId} value={a.accountId}>
-                              {a.accountType} · {a.accountNumber} (Available: ₹{formatINRWhole(a.balance)})
+                              {a.accountType} · {a.accountNumber} (Available: {formatINRWhole(a.balance)})
                             </option>
                           ))}
                         </select>
@@ -3905,7 +3786,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       placeholder="5000"
                       className="h-[42px] w-full rounded-lg border border-ink-200 bg-white px-3.5 py-2 text-sm text-ink-900 focus:border-bank-primary-border"
                     />
-                    <p className="text-[11px] text-ink-500 mt-1">Credited automatically to your account upon approval.</p>
+                    <p className="text-xs text-ink-500 mt-1">Credited automatically to your account upon approval.</p>
                     {errors.initialFunding && <p className="text-xs text-danger-600 mt-1">{errors.initialFunding}</p>}
                   </div>
 
@@ -3919,6 +3800,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                       onChange={(e) => {
                         const id = e.target.value;
                         const found = branches.find((b) => String(b.id) === String(id));
+                        invalidateIfsc();
                         setFormData((prev) => ({
                           ...prev,
                           branchId: id,
@@ -3953,7 +3835,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                         value={formData.ifscCode}
                         onChange={(e) => {
                           handleChange('ifscCode', e.target.value.toUpperCase());
-                          setIfscCheck(null);
+                          invalidateIfsc();
                         }}
                         placeholder="e.g. FEDG0001021"
                         className="h-[42px] flex-1 rounded-lg border border-ink-200 bg-white px-3.5 py-2 font-mono text-sm uppercase text-ink-900 focus:border-bank-primary-border"
@@ -4161,7 +4043,7 @@ export const ApplyModal = ({ isOpen, open, onClose, product: initialProduct, ini
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={loading || !isRequiredConsentMet}
+                  disabled={loading || verifyingIfsc || !isRequiredConsentMet}
                 >
                   {loading
                     ? 'Submitting...'

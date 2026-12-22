@@ -6,13 +6,13 @@ import {
   Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading,
   SectionHeader, Select, StatusChip, Table, Tabs, useToast,
 } from '../../../components/ui.jsx';
-import { useAuth } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import { formatDate, formatDateTime, formatINR, maskAccount, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../../lib/finance.js';
 import { FD, RD, SIP, SSY } from '../../../data/products.js';
 import { accountService } from '../../../services/accountService.js';
 import { customerService } from '../../../services/customerService.js';
-import { investmentService } from '../../../services/investmentService.js';
+import { investmentService, mapSipFundCategory } from '../../../services/investmentService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
 
 const SIP_CATEGORY_OPTIONS = [
@@ -23,15 +23,6 @@ const SIP_CATEGORY_OPTIONS = [
   { value: 'LIQUID_OVERNIGHT_DEBT', label: 'Liquid / Overnight Debt' },
 ];
 
-function mapSipFundCategory(rawName) {
-  const s = String(rawName || '').toUpperCase();
-  if (s.includes('LARGE')) return 'LARGE_CAP_EQUITY';
-  if (s.includes('FLEXI') || s.includes('MULTI')) return 'FLEXI_CAP_EQUITY';
-  if (s.includes('HYBRID') || s.includes('BALANCED')) return 'HYBRID';
-  if (s.includes('ELSS') || s.includes('TAX')) return 'ELSS';
-  if (s.includes('LIQUID') || s.includes('DEBT') || s.includes('OVERNIGHT')) return 'LIQUID_OVERNIGHT_DEBT';
-  return 'LARGE_CAP_EQUITY';
-}
 
 const KIND_META = {
   FD: { label: 'Fixed Deposits', icon: Landmark },
@@ -50,7 +41,7 @@ function kindOf(h) {
   return String(h.productType || h.type || '').toUpperCase();
 }
 function monthlyOf(h) {
-  return h.monthlyAmount ?? h.monthlyAmount ?? null;
+  return h.monthlyAmount ?? h.monthlyDeposit ?? h.monthlyInvestment ?? null;
 }
 
 function AccountOptions({ accounts }) {
@@ -61,12 +52,11 @@ function AccountOptions({ accounts }) {
   ));
 }
 
-function useFirstAccount(accounts, accountId, setAccountId) {
-  useEffect(() => {
-    if (!accountId && accounts.length > 0) {
-      setAccountId(accounts[0].accountId || accounts[0].id || '');
-    }
-  }, [accounts, accountId, setAccountId]);
+function useFundingAccount(accounts) {
+  const [selection, setSelection] = useState(null);
+  // Never switch a deliberate selection to another account on refresh.
+  const selected = selection === null ? accounts[0] : accounts.find(a => (a.accountId || a.id) === selection);
+  return [selected?.accountId || selected?.id || '', setSelection];
 }
 
 function PreviewBox({ rows, note }) {
@@ -87,21 +77,14 @@ function PreviewBox({ rows, note }) {
 
 /* ------------------------------ FD form ------------------------------ */
 
-function FdForm({ customerId, accounts, profile, onBooked }) {
+function FdForm({ accounts, profile, onBooked }) {
   const { toast } = useToast();
-  const [contributeTarget, setContributeTarget] = useState(null);
-  const [contributeSource, setContributeSource] = useState('RAZORPAY');
-  const [contributeAccountId, setContributeAccountId] = useState('');
-  const [contributeAmount, setContributeAmount] = useState('5000');
-  const [contributeBusy, setContributeBusy] = useState(false);
-  const [contributeError, setContributeError] = useState('');
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useFundingAccount(accounts);
   const [amount, setAmount] = useState('100000');
   const [gridIdx, setGridIdx] = useState(4);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  useFirstAccount(accounts, accountId, setAccountId);
 
   // Senior rate is derived from customer DOB in profile
   const dob = profile?.dateOfBirth || profile?.dob || profile?.customer?.dob;
@@ -217,21 +200,14 @@ function FdForm({ customerId, accounts, profile, onBooked }) {
 
 /* ------------------------------ RD form ------------------------------ */
 
-function RdForm({ customerId, accounts, onBooked }) {
+function RdForm({ accounts, onBooked }) {
   const { toast } = useToast();
-  const [contributeTarget, setContributeTarget] = useState(null);
-  const [contributeSource, setContributeSource] = useState('RAZORPAY');
-  const [contributeAccountId, setContributeAccountId] = useState('');
-  const [contributeAmount, setContributeAmount] = useState('5000');
-  const [contributeBusy, setContributeBusy] = useState(false);
-  const [contributeError, setContributeError] = useState('');
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useFundingAccount(accounts);
   const [monthly, setMonthly] = useState('5000');
   const [bandIdx, setBandIdx] = useState(1);
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  useFirstAccount(accounts, accountId, setAccountId);
 
   const band = RD.rateBands[bandIdx] || RD.rateBands[0];
   const rate = band.rate;
@@ -321,15 +297,9 @@ function RdForm({ customerId, accounts, onBooked }) {
 
 /* ------------------------------ SIP form ------------------------------ */
 
-function SipForm({ customerId, accounts, onBooked }) {
+function SipForm({ accounts, onBooked }) {
   const { toast } = useToast();
-  const [contributeTarget, setContributeTarget] = useState(null);
-  const [contributeSource, setContributeSource] = useState('RAZORPAY');
-  const [contributeAccountId, setContributeAccountId] = useState('');
-  const [contributeAmount, setContributeAmount] = useState('5000');
-  const [contributeBusy, setContributeBusy] = useState(false);
-  const [contributeError, setContributeError] = useState('');
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useFundingAccount(accounts);
   const [monthly, setMonthly] = useState('5000');
   const [fundName, setFundName] = useState(SIP.fundCategories[0]?.name || '');
   const [assumed, setAssumed] = useState('12');
@@ -338,7 +308,6 @@ function SipForm({ customerId, accounts, onBooked }) {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  useFirstAccount(accounts, accountId, setAccountId);
 
   const m = Number(monthly) || 0;
   const rate = Number(assumed) || 0;
@@ -446,31 +415,19 @@ function SipForm({ customerId, accounts, onBooked }) {
 
 /* ------------------------------ SSY form ------------------------------ */
 
-function SsyForm({ customerId, accounts, profile, onBooked }) {
+function SsyForm({ accounts, profile, onBooked }) {
   const { toast } = useToast();
-  const [contributeTarget, setContributeTarget] = useState(null);
-  const [contributeSource, setContributeSource] = useState('RAZORPAY');
-  const [contributeAccountId, setContributeAccountId] = useState('');
-  const [contributeAmount, setContributeAmount] = useState('5000');
-  const [contributeBusy, setContributeBusy] = useState(false);
-  const [contributeError, setContributeError] = useState('');
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] = useFundingAccount(accounts);
   const [amount, setAmount] = useState('25000');
   const [childName, setChildName] = useState('');
   const [childDob, setChildDob] = useState('');
-  const [guardianName, setGuardianName] = useState(profile?.fullName || profile?.customer?.fullName || '');
+  const [editedGuardianName, setGuardianName] = useState(null);
+  const guardianName = editedGuardianName ?? profile?.fullName ?? profile?.customer?.fullName ?? '';
   const [guardianRelationship, setGuardianRelationship] = useState('Father');
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  useFirstAccount(accounts, accountId, setAccountId);
 
-  useEffect(() => {
-    const fullName = profile?.fullName || profile?.customer?.fullName;
-    if (fullName && !guardianName) {
-      setGuardianName(fullName);
-    }
-  }, [profile?.fullName, profile?.customer?.fullName]);
 
   const amt = Number(amount) || 0;
   const rate = SSY.rate;
@@ -598,25 +555,21 @@ export default function InvestmentsPage() {
     if (applyParam.includes('ssy') || applyParam.includes('sukanya')) return 'SSY';
     return 'FD';
   };
-  const [tab, setTab] = useState(getInitialTab);
-
-  useEffect(() => {
-    if (applyParam) {
-      setTab(getInitialTab());
-    }
-  }, [applyParam]);
-  const [refresh, setRefresh] = useState(0);
+  const [selection, selectTab] = useState(null);
+  const tab = selection?.source === applyParam ? selection.tab : getInitialTab();
+  const setTab = tab => selectTab({ source: applyParam, tab });
+  const { read } = usePanelReads(customerId, 'investments accounts kyc');
+  const [bookingVersion, resetBooking] = React.useReducer(n => n + 1, 0);
 
   useEffect(() => {
     if (!customerId) return undefined;
     let live = true;
     traceData('PortalInvestments');
-    setLoading(true);
     const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
     Promise.all([
-      investmentService.listMyInvestments().then(toArr),
-      accountService.getAccounts().then(toArr),
-      customerService.getProfile().catch(() => null)
+      read('investments', () => investmentService.listMyInvestments().then(toArr)),
+      read('accounts', () => accountService.getAccounts().then(toArr)),
+      read('kyc', () => customerService.getProfile()).catch(() => null)
     ])
       .then(([h, a, p]) => {
         if (!live) return;
@@ -628,7 +581,7 @@ export default function InvestmentsPage() {
       .catch((err) => { if (live) setError(err?.message || 'We could not load your investments.'); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId, refresh]);
+  }, [customerId, read]);
 
   const grouped = useMemo(() => {
     const map = { FD: [], RD: [], SIP: [], SSY: [] };
@@ -686,7 +639,6 @@ export default function InvestmentsPage() {
       else if (action === 'resume') await investmentService.resumeSip(invId);
       else if (action === 'cancel') await investmentService.cancelSip(invId);
       toast({ title: `SIP ${action}d`, body: `SIP ${invId} updated.` });
-      setRefresh((r) => r + 1);
     } catch (err) {
       toast({ variant: 'error', title: 'Action failed', body: err?.detail || err?.message || 'Unable to update SIP.' });
     }
@@ -748,7 +700,6 @@ export default function InvestmentsPage() {
       });
       toast({ title: 'Auto-renewal updated', body: `Maturity instructions saved for ${invId}.` });
       setAutoRenewTarget(null);
-      setRefresh((r) => r + 1);
     } catch (err) {
       toast({ variant: 'error', title: 'Update failed', body: err?.detail || err?.message || 'Could not update auto-renewal.' });
     } finally {
@@ -769,7 +720,6 @@ export default function InvestmentsPage() {
       });
       toast({ title: 'SIP modified', body: `Updated SIP ${invId} parameters.` });
       setSipModifyTarget(null);
-      setRefresh((r) => r + 1);
     } catch (err) {
       toast({ variant: 'error', title: 'Modification failed', body: err?.detail || err?.message || 'Could not modify SIP.' });
     } finally {
@@ -792,7 +742,6 @@ export default function InvestmentsPage() {
       });
       toast({ title: 'Withdrawal processed', body: `Request (${statusLabel(withdrawType)}) submitted for ${invId}.` });
       setWithdrawTarget(null);
-      setRefresh((r) => r + 1);
     } catch (err) {
       setWithdrawError(err?.detail || err?.message || 'Unable to process withdrawal request.');
     } finally {
@@ -996,10 +945,10 @@ export default function InvestmentsPage() {
                 You need an active FinEdge account to fund an investment. Your accounts will appear here once opened.
               </p>
             )}
-            {tab === 'FD' && <FdForm customerId={customerId} accounts={accounts} profile={profile} onBooked={() => setRefresh((r) => r + 1)} />}
-            {tab === 'RD' && <RdForm customerId={customerId} accounts={accounts} onBooked={() => setRefresh((r) => r + 1)} />}
-            {tab === 'SIP' && <SipForm customerId={customerId} accounts={accounts} onBooked={() => setRefresh((r) => r + 1)} />}
-            {tab === 'SSY' && <SsyForm customerId={customerId} accounts={accounts} profile={profile} onBooked={() => setRefresh((r) => r + 1)} />}
+            {tab === 'FD' && <FdForm key={bookingVersion} onBooked={resetBooking} accounts={accounts} profile={profile} />}
+            {tab === 'RD' && <RdForm key={bookingVersion} onBooked={resetBooking} accounts={accounts} />}
+            {tab === 'SIP' && <SipForm key={bookingVersion} onBooked={resetBooking} accounts={accounts} />}
+            {tab === 'SSY' && <SsyForm key={bookingVersion} onBooked={resetBooking} accounts={accounts} profile={profile} />}
           </div>
         </Card>
       </section>
@@ -1043,7 +992,6 @@ export default function InvestmentsPage() {
                     toast({ variant: 'success', title: 'Payment verified', description: `Razorpay payment ${verified.paymentId} verified.` });
                   }
                   setContributeTarget(null);
-                  setRefresh((r) => r + 1);
                 } catch (err) {
                   setContributeError(err.message || 'Contribution failed.');
                 } finally {

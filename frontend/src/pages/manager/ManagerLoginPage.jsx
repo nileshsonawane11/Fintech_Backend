@@ -122,13 +122,13 @@ export const ManagerLoginPage = () => {
   return (
     <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-porcelain-100 px-4 py-10 sm:px-6">
       <div className="w-full max-w-5xl">
-        <div className="grid overflow-hidden rounded-2xl border border-ink-200/80 bg-white shadow-card lg:grid-cols-[1.02fr_1fr]">
+        <div className="animate-fade-up grid overflow-hidden rounded-2xl border border-ink-200/80 bg-white shadow-raised lg:grid-cols-[1.02fr_1fr]">
           {/* Left Staff Operations Abstract Panel */}
           <div className="relative hidden lg:flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#981a1d] via-[#4a0d10] to-[#111111] p-10 text-white">
             {/* Abstract Geometric & Curved Vector Artwork */}
             <svg
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full"
+              className="brand-glow-breathe pointer-events-none absolute inset-0 h-full w-full"
               viewBox="0 0 480 600"
               preserveAspectRatio="xMidYMid slice"
               fill="none"

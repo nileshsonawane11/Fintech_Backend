@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle, CheckCircle2, ChevronDown, CreditCard, FileText, Landmark, Receipt, Search, TrendingUp,
@@ -6,7 +6,7 @@ import {
 import {
   Button, Card, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader, Select, StatusChip, Stepper, useToast,
 } from '../../../components/ui.jsx';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import {
   formatDate, formatDateTime, formatINR, maskAccount, productDisplayName, statusLabel, titleizeSlug,
 } from '../../../lib/format.js';
@@ -59,7 +59,7 @@ function DetailItem({ label, value }) {
   if (value === null || value === undefined || value === '' || value === '—') return null;
   return (
     <div className="rounded-lg bg-porcelain-50 px-3 py-2">
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-ink-500">{label}</dt>
+      <dt className="text-xs font-medium uppercase tracking-wide text-ink-500">{label}</dt>
       <dd className="tnum mt-0.5 text-xs font-semibold text-ink-900 break-words">{value}</dd>
     </div>
   );
@@ -93,13 +93,11 @@ function formatInvestmentTenure(app, d) {
   return null;
 }
 
-const APPLICATION_DOMAINS = ['accounts', 'cards', 'loans', 'investments'];
-
 export default function ApplicationsPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick(APPLICATION_DOMAINS, { crossTabOnly: true });
   const { toast } = useToast();
   const customerId = user?.customerId;
+  const { read } = usePanelReads(customerId, 'accountApps cardApps loans investments');
 
   const [loans, setLoans] = useState([]);
   const [cards, setCards] = useState([]);
@@ -109,7 +107,6 @@ export default function ApplicationsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [partialWarning, setPartialWarning] = useState('');
-  const [refresh, setRefresh] = useState(0);
 
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [statusGroup, setStatusGroup] = useState('ALL');
@@ -130,69 +127,77 @@ export default function ApplicationsPage() {
     if (!customerId) return undefined;
     let live = true;
     setLoading(true);
-    setError('');
-    setPartialWarning('');
-    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-    const failedLabels = [];
-    let settledCount = 0;
-
-    const finishOne = () => {
+    Promise.allSettled([
+      read('loans', () => loanService.listMyLoanApplications()),
+      read('cardApps', () => cardService.getCardApplications()),
+      read('investments', () => investmentService.listMyApplications()),
+      read('accountApps', () => accountService.getApplications({})),
+    ]).then(([loanRes, cardRes, invRes, accRes]) => {
       if (!live) return;
-      settledCount += 1;
-      setLoading(false);
-      if (settledCount === 5) {
-        if (failedLabels.length === 4) {
-          setError('We could not load your applications. Please try again.');
-          setPartialWarning('');
-        } else if (failedLabels.length > 0) {
-          setError('');
-          setPartialWarning(`Some application feeds could not be loaded right now (${failedLabels.join(', ')}).`);
-        }
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      const failedLabels = [];
+
+      if (loanRes.status === 'fulfilled') {
+        setLoans(newestFirst(toArr(loanRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt));
+      } else {
+        failedLabels.push('loans');
       }
-    };
 
-    loanService.listMyLoanApplications()
-      .then((v) => { if (live) setLoans(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt)); })
-      .catch(() => { failedLabels.push('loans'); })
-      .finally(finishOne);
+      if (cardRes.status === 'fulfilled') {
+        setCards(newestFirst(toArr(cardRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt));
+      } else {
+        failedLabels.push('cards');
+      }
 
-    cardService.getCardApplications()
-      .then((v) => { if (live) setCards(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt)); })
-      .catch(() => { failedLabels.push('cards'); })
-      .finally(finishOne);
+      if (invRes.status === 'fulfilled') {
+        setInvestments(newestFirst(toArr(invRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt));
+      } else {
+        failedLabels.push('investments');
+      }
 
-    investmentService.listMyApplications()
-      .then((v) => { if (live) setInvestments(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt)); })
-      .catch(() => { failedLabels.push('investments'); })
-      .finally(finishOne);
-
-    accountService.getApplications({})
-      .then((v) => {
-        if (!live) return;
-        const mine = toArr(v).filter((a) => !a.customerId || a.customerId === customerId);
+      if (accRes.status === 'fulfilled') {
+        const mine = toArr(accRes.value).filter((a) => !a.customerId || a.customerId === customerId);
         setAccounts(newestFirst(mine, (a) => a.submittedAt || a.appliedAt || a.createdAt));
-      })
-      .catch(() => { failedLabels.push('accounts'); })
-      .finally(finishOne);
+      } else {
+        failedLabels.push('accounts');
+      }
 
-    accountService.getAccounts()
-      .then((v) => { if (live) setCustomerAccounts(toArr(v)); })
-      .catch(() => {})
-      .finally(finishOne);
-
+      if (failedLabels.length === 4) {
+        setError('We could not load your applications. Please try again.');
+        setPartialWarning('');
+      } else if (failedLabels.length > 0) {
+        setError('');
+        setPartialWarning(`Some application feeds could not be loaded right now (${failedLabels.join(', ')}).`);
+      } else {
+        setError('');
+        setPartialWarning('');
+      }
+    }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [customerId, dbTick, refresh]);
+  }, [customerId, read]);
 
+  const offerRequest = useRef(0);
   async function openAcceptOfferModal(app) {
+    const request = ++offerRequest.current;
     const appId = app.loanApplicationId || app.id;
     setOfferModalApp(app);
     setOfferDetails(null);
     setOfferError('');
     setOfferAcceptedTerms(false);
-    setOfferDisbursementAcc(app.disbursementAccountId || customerAccounts[0]?.accountId || customerAccounts[0]?.id || '');
+    setCustomerAccounts([]);
+    setOfferDisbursementAcc('');
     setOfferLoading(true);
     try {
-      const details = await loanService.getSanctionedOffer(appId);
+      const [offer, accounts] = await Promise.allSettled([
+        loanService.getSanctionedOffer(appId), accountService.getAccounts(),
+      ]);
+      if (request !== offerRequest.current) return;
+      const list = accounts.value?.data ?? accounts.value?.content ?? accounts.value;
+      if (Array.isArray(list)) setCustomerAccounts(list);
+      else setOfferError('Could not load disbursement accounts. Please reopen to try again.');
+      setOfferDisbursementAcc(app.disbursementAccountId || list?.[0]?.accountId || list?.[0]?.id || '');
+      if (offer.status === 'rejected') throw offer.reason;
+      const details = offer.value;
       setOfferDetails(details);
       if (details?.disbursementAccountId) {
         setOfferDisbursementAcc(details.disbursementAccountId);
@@ -213,7 +218,7 @@ export default function ApplicationsPage() {
         setOfferError(err?.detail || err?.message || 'Could not load sanctioned offer details.');
       }
     } finally {
-      setOfferLoading(false);
+      if (request === offerRequest.current) setOfferLoading(false);
     }
   }
 
@@ -240,7 +245,6 @@ export default function ApplicationsPage() {
       });
       setOfferModalApp(null);
       setOfferDetails(null);
-      setRefresh((r) => r + 1);
     } catch (err) {
       setOfferError(err?.detail || err?.message || 'Could not accept the loan offer.');
     } finally {
@@ -254,7 +258,6 @@ export default function ApplicationsPage() {
     try {
       await loanService.cancelApplication(appId, 'Cancelled by customer from Applications tracker');
       toast({ title: 'Application cancelled', body: `Loan application ${appId} has been cancelled.` });
-      setRefresh((r) => r + 1);
     } catch (err) {
       toast({ variant: 'error', title: 'Cancellation failed', body: err?.detail || err?.message || 'Could not cancel application.' });
     } finally {
@@ -437,7 +440,7 @@ export default function ApplicationsPage() {
                           <p className="text-sm font-semibold text-ink-900">
                             {productDisplayName(app) || titleizeSlug(app.productCode) || 'Loan application'}
                           </p>
-                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">
+                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-xs font-medium text-ink-600">
                             {appId}
                           </span>
                         </div>
@@ -570,7 +573,7 @@ export default function ApplicationsPage() {
                           <p className="text-sm font-semibold text-ink-900">
                             {app.productName || app.cardName || app.variant || productDisplayName(app) || 'Card application'}
                           </p>
-                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">
+                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-xs font-medium text-ink-600">
                             {appId}
                           </span>
                         </div>
@@ -627,7 +630,7 @@ export default function ApplicationsPage() {
                           <p className="text-sm font-semibold text-ink-900">
                             {app.productName || titleizeSlug(app.productCode) || app.accountType || 'Account application'}
                           </p>
-                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">
+                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-xs font-medium text-ink-600">
                             {appId}
                           </span>
                         </div>
@@ -696,11 +699,11 @@ export default function ApplicationsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <p className="text-sm font-semibold text-ink-900">{displayTitle}</p>
                           {prodType && (
-                            <span className="rounded-full border border-midnight-200 bg-midnight-50 px-2 py-0.5 text-[11px] font-semibold text-midnight-700">
+                            <span className="rounded-full border border-midnight-200 bg-midnight-50 px-2 py-0.5 text-xs font-semibold text-midnight-700">
                               {prodType}
                             </span>
                           )}
-                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-[11px] font-medium text-ink-600">
+                          <span className="tnum rounded-full border border-ink-200 bg-porcelain-100 px-2 py-0.5 text-xs font-medium text-ink-600">
                             {appId}
                           </span>
                         </div>

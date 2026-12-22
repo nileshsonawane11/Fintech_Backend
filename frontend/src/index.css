@@ -121,6 +121,7 @@ html {
   font-size: 16px;
   color: var(--color-ink-900);
   background: var(--color-porcelain-100);
+  scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -1089,5 +1090,98 @@ input[type="range"].idfc-slider::-moz-range-progress {
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+/* =========================================================================
+   PROFESSIONAL BANKING MOTION & SURFACE EFFECTS
+   ========================================================================= */
+
+/* Diagonal sheen sweep for primary CTAs on hover */
+.btn-sheen {
+  position: relative;
+  overflow: hidden;
+}
+.btn-sheen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.22) 50%,
+    transparent 100%
+  );
+  transform: translateX(-160%) skewX(-18deg);
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.btn-sheen:hover::after {
+  transform: translateX(280%) skewX(-18deg);
+}
+
+/* Elevated interactive card hover */
+.card-elevate {
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.card-elevate:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px -8px rgba(17, 17, 17, 0.1), 0 4px 10px -4px rgba(152, 26, 29, 0.06);
+  border-color: rgba(152, 26, 29, 0.22);
+}
+
+/* Ambient breathing glow for dark-crimson brand panels */
+@keyframes brand-glow-breathe {
+  0%, 100% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+.brand-glow-breathe {
+  animation: brand-glow-breathe 8s ease-in-out infinite;
+  transform-origin: center;
+}
+
+/* Subtle live pulse dot for active status badges */
+@keyframes status-ring-pulse {
+  0% {
+    box-shadow: 0 0 0 0 currentColor;
+  }
+  70% {
+    box-shadow: 0 0 0 4px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.status-dot-live {
+  animation: status-ring-pulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Soft crimson focus halo for form inputs */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+select:focus,
+textarea:focus {
+  box-shadow: 0 0 0 3px rgba(152, 26, 29, 0.1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-sheen::after {
+    display: none !important;
+  }
+  .card-elevate:hover {
+    transform: none !important;
+  }
+  .brand-glow-breathe,
+  .status-dot-live {
+    animation: none !important;
+  }
 }
 

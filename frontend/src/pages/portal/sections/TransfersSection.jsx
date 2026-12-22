@@ -1,22 +1,18 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import { ConfirmationCheckmark } from '../../../components/common/ConfirmationCheckmark.jsx';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, BadgeIndianRupee, CheckCircle2, Landmark, Users } from 'lucide-react';
+import { ArrowLeft, ArrowRight, BadgeIndianRupee, Landmark, Users } from 'lucide-react';
 import { Badge, Button, Card, Field, FormError, Input, PageLoading, SectionHeader, Select, Stepper, Tabs } from '../../../components/ui.jsx';
 import { formatDateTime, formatINR, maskAccount } from '../../../lib/format.js';
-import { RAILS, accountService } from '../../../services/accountService.js';
-import { useAuth } from '../../../context/AuthContext.jsx';
+import { generateUUID } from '../../../services/api.js';
+import { RAILS, accountService, transferReceipt } from '../../../services/accountService.js';
+import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
 
 export default function TransfersPage() {
   const { user } = useAuth();
   const location = useLocation();
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
 
   const [accounts, setAccounts] = useState(null);
   const [beneficiaries, setBeneficiaries] = useState(null);
@@ -27,7 +23,8 @@ export default function TransfersPage() {
   const [destTab, setDestTab] = useState('BENEFICIARY'); // BENEFICIARY | OWN
   const [beneficiaryId, setBeneficiaryId] = useState('');
   const [ownAccountId, setOwnAccountId] = useState('');
-  const [railId, setRailId] = useState('INTERNAL');
+  const [externalRail, setExternalRail] = useState('IMPS');
+  const review = React.useRef(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [errors, setErrors] = useState({});
@@ -35,40 +32,34 @@ export default function TransfersPage() {
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState(null);
 
-  const customerId = user?.customerId;
-
-  const loadData = useCallback(() => {
+  const { read } = usePanelReads(user?.customerId, 'accounts beneficiaries');
+  const preselected = location.state?.beneficiaryId || new URLSearchParams(location.search).get('beneficiary') || new URLSearchParams(location.search).get('beneficiaryId');
+  useEffect(() => {
+    let active = true;
     traceData('PortalTransfers');
-    if (!customerId) return;
+    if (!user?.customerId) return;
     const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-    Promise.all([accountService.getAccounts().then(toArr), accountService.getBeneficiaries().then(toArr)])
+    Promise.all([
+      read('accounts', () => accountService.getAccounts().then(toArr)),
+      read('beneficiaries', () => accountService.getBeneficiaries().then(toArr)),
+    ])
       .then(([accs, bens]) => {
-        if (!mountedRef.current) return;
+        if (!active) return;
+        setLoadError('');
         setAccounts(accs);
         setBeneficiaries(bens);
         setFromAccountId((prev) => prev || accs[0]?.accountId || accs[0]?.id || '');
+
+        if (preselected && bens.some(b => (b.beneficiaryId || b.id) === preselected)) {
+          setBeneficiaryId(prev => prev || preselected);
+        }
       })
-      .catch((e) => {
-        if (mountedRef.current) setLoadError(e.message || 'We could not load your accounts.');
-      });
-  }, [customerId]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  useEffect(() => {
-    if (!beneficiaries) return;
-    const queryParams = new URLSearchParams(location.search);
-    const preselectBeneId = location.state?.beneficiaryId || queryParams.get('beneficiary') || queryParams.get('beneficiaryId');
-    if (preselectBeneId && beneficiaries.some((b) => b.id === preselectBeneId)) {
-      setDestTab('BENEFICIARY');
-      setBeneficiaryId(preselectBeneId);
-    }
-  }, [beneficiaries, location.search, location.state?.beneficiaryId]);
+      .catch((e) => { if (active) setLoadError(e.message || 'We could not load your accounts.'); });
+    return () => { active = false; };
+  }, [user?.customerId, preselected, read]);
 
   const fromAccount = useMemo(() => (accounts || []).find((a) => a.accountId === fromAccountId) || null, [accounts, fromAccountId]);
-  const beneficiary = useMemo(() => (beneficiaries || []).find((b) => b.id === beneficiaryId) || null, [beneficiaries, beneficiaryId]);
+  const beneficiary = useMemo(() => (beneficiaries || []).find((b) => (b.beneficiaryId || b.id) === beneficiaryId) || null, [beneficiaries, beneficiaryId]);
   const ownAccount = useMemo(() => (accounts || []).find((a) => a.accountId === ownAccountId) || null, [accounts, ownAccountId]);
   const ownOptions = useMemo(() => (accounts || []).filter((a) => a.accountId !== fromAccountId), [accounts, fromAccountId]);
 
@@ -81,19 +72,7 @@ export default function TransfersPage() {
     return ifsc.startsWith('FEDG') || bank.includes('finedge');
   }, [destTab, beneficiary]);
 
-  // Auto-switch rail when destination changes
-  useEffect(() => {
-    if (isFinEdgeDest) {
-      if (railId !== 'INTERNAL') {
-        setRailId('INTERNAL');
-      }
-    } else {
-      if (railId === 'INTERNAL') {
-        setRailId('IMPS');
-      }
-    }
-  }, [isFinEdgeDest, railId]);
-
+  const railId = isFinEdgeDest ? 'INTERNAL' : externalRail;
   const rail = useMemo(() => RAILS.find((r) => r.id === railId) || RAILS[0], [railId]);
 
   const amountNum = Number(amount);
@@ -104,6 +83,9 @@ export default function TransfersPage() {
     const next = {};
     if (!fromAccount) next.fromAccountId = 'Choose the account to pay from.';
     if (destTab === 'BENEFICIARY' && !beneficiary) next.beneficiaryId = 'Choose a beneficiary.';
+    else if (destTab === 'BENEFICIARY' && (!beneficiary.verified || beneficiary.status !== 'ACTIVE' || !beneficiary.beneficiaryAccountId)) {
+      next.beneficiaryId = 'Choose a verified, active beneficiary.';
+    }
     if (destTab === 'OWN') {
       if (!ownAccount) next.ownAccountId = 'Choose one of your other accounts.';
       else if (ownAccount.accountId === fromAccountId) next.ownAccountId = 'Choose a different account from the source.';
@@ -118,19 +100,38 @@ export default function TransfersPage() {
 
     if (!amountValid) next.amount = 'Enter an amount greater than zero.';
     else if (fromAccount) {
-      if (amountNum > rail.limit) next.amount = `This exceeds the ${rail.id} limit of ${formatINR(rail.limit)} per transfer.`;
+      if (!/^\d+(?:\.\d{1,2})?$/.test(amount)) next.amount = 'Enter an amount with at most two decimal places.';
+      else if (amountNum < rail.min) next.amount = 'Minimum transfer amount is ' + formatINR(rail.min) + '.';
+      else if (rail.max && amountNum > rail.max) next.amount = 'Maximum transfer amount is ' + formatINR(rail.max) + '.';
+      else if (fromAccount.balance == null || !Number.isFinite(Number(fromAccount.balance))) next.amount = 'Balance unavailable. Refresh your account before transferring.';
       else if (totalDebit > Number(fromAccount.balance)) next.amount = `Insufficient balance — amount plus charges (${formatINR(totalDebit)}) is more than your available balance of ${formatINR(fromAccount.balance)}.`;
     }
     setErrors(next);
     return Object.keys(next).length === 0;
   };
 
+  const reviewDetails = () => JSON.stringify([
+    user?.customerId, fromAccountId, destTab, railId, amountNum, note.trim(),
+    ...(destTab === 'OWN' ? [ownAccountId] : [beneficiaryId, beneficiary?.beneficiaryAccountId, beneficiary?.name]),
+  ]);
+
   const goReview = () => {
     setFormError('');
-    if (validate()) setStep('review');
+    if (!validate()) return;
+    const details = reviewDetails();
+    if (details !== review.current?.details) review.current = { details, key: generateUUID() };
+    setStep('review');
   };
 
+  const transferPending = React.useRef(false);
   const confirmTransfer = async () => {
+    if (transferPending.current || step !== 'review' || !review.current) return;
+    if (!validate() || reviewDetails() !== review.current.details) {
+      setStep('fill');
+      setFormError('The transfer details changed. Review your accounts and recipient again.');
+      return;
+    }
+    const idempotencyKey = review.current.key;
     traceForm('FundTransfer', {
       customerId: user.customerId,
       fromAccountId,
@@ -141,6 +142,7 @@ export default function TransfersPage() {
       note: note.trim() || undefined,
     });
     setFormError('');
+    transferPending.current = true;
     setSubmitting(true);
     try {
       const resolvedToName = destTab === 'OWN' && ownAccount
@@ -150,6 +152,7 @@ export default function TransfersPage() {
       let result;
       if (destTab === 'OWN') {
         result = await accountService.initiateInternalTransfer({
+          idempotencyKey,
           sourceAccountId: fromAccountId,
           destinationAccountId: ownAccountId,
           amount: amountNum,
@@ -157,6 +160,7 @@ export default function TransfersPage() {
         });
       } else if (railId === 'UPI') {
         result = await accountService.initiateUpiTransfer({
+          idempotencyKey,
           debitAccountId: fromAccountId,
           beneficiaryId,
           amount: amountNum,
@@ -164,6 +168,7 @@ export default function TransfersPage() {
         });
       } else {
         result = await accountService.initiateTransfer({
+          idempotencyKey,
           sourceAccountId: fromAccountId,
           destinationAccountId: beneficiary.beneficiaryAccountId,
           amount: amountNum,
@@ -171,11 +176,16 @@ export default function TransfersPage() {
           transferMode: railId,
         });
       }
-      setReceipt(result);
+      setReceipt(transferReceipt(result, { rail, fromAccount, toName: resolvedToName }));
+      review.current = null;
       setStep('receipt');
     } catch (e) {
-      setFormError(e.message || 'The transfer could not be completed. Please review the details and try again.');
+      setFormError(railId === 'UPI' && e.status === 404
+        ? 'UPI transfers are unavailable on this server.'
+        : e.code === 'NETWORK_ERROR' ? 'Transfer status unknown. Check your transaction history before retrying.'
+        : e.detail || e.message || 'Check your transaction history before retrying.');
     } finally {
+      transferPending.current = false;
       setSubmitting(false);
     }
   };
@@ -187,7 +197,6 @@ export default function TransfersPage() {
     setFormError('');
     setReceipt(null);
     setStep('fill');
-    loadData();
   };
 
   if ((!accounts || !beneficiaries) && !loadError) return <PageLoading />;
@@ -204,10 +213,11 @@ export default function TransfersPage() {
       <SectionHeader titleAs="h1"
         eyebrow="Payments"
         title="Transfer money"
-        description="Move money to a beneficiary or between your own FinEdge accounts. External rails (UPI, IMPS, NEFT) are simulations in this prototype — no real money leaves FinEdge."
+        description="Move money to a beneficiary or between your own FinEdge accounts. External rails (IMPS, NEFT, RTGS) are simulated with FinEdge ledger entries. UPI availability depends on the payment service."
       />
 
       <FormError message={loadError} />
+      {step === 'fill' && <FormError message={formError} />}
 
       <div className="mb-6 px-1">
         <Stepper horizontalOnMobile steps={[
@@ -220,11 +230,13 @@ export default function TransfersPage() {
       {step === 'receipt' && receipt ? (
         <Card className="animate-scale-in px-5 py-6">
           <div className="flex items-start gap-3">
-            <ConfirmationCheckmark size={44} className="shrink-0" />
+            {receipt.confirmed && <ConfirmationCheckmark size={44} className="shrink-0" />}
             <div>
-              <h2 className="font-sans text-xl font-semibold text-midnight-950">Transfer completed</h2>
+              <h2 className="font-sans text-xl font-semibold text-midnight-950">{receipt.title}</h2>
               <p className="mt-1 text-sm text-ink-600">
-                {formatINR(receipt.amount)} has been sent to {(receipt.toName || '').replace('FinEdge Enterprise Current Account', 'Trade Current') || '—'}.
+                {receipt.confirmed
+                  ? formatINR(receipt.amount) + ' has been sent to ' + (receipt.toName || 'the selected account') + '.'
+                  : 'Check the transaction history before initiating another transfer.'}
               </p>
             </div>
           </div>
@@ -259,15 +271,15 @@ export default function TransfersPage() {
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="text-ink-500">Total debited</dt>
-              <dd className="tnum font-medium text-ink-900">{formatINR(receipt.totalDebit)}</dd>
+              <dd className="tnum font-medium text-ink-900">{receipt.confirmed ? formatINR(receipt.totalDebit) : 'Not confirmed'}</dd>
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="text-ink-500">Balance after transfer</dt>
-              <dd className="tnum font-semibold text-midnight-900">{formatINR(receipt.balanceAfter)}</dd>
+              <dd className="tnum font-semibold text-midnight-900">{receipt.balanceAfter != null ? formatINR(receipt.balanceAfter) : 'View account for balance'}</dd>
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
               <dt className="text-ink-500">Date &amp; time</dt>
-              <dd className="font-medium text-ink-900">{formatDateTime(receipt.at)}</dd>
+              <dd className="font-medium text-ink-900">{receipt.at ? formatDateTime(receipt.at) : '-'}</dd>
             </div>
           </dl>
 
@@ -432,7 +444,7 @@ export default function TransfersPage() {
                       role="radio"
                       aria-checked={selected}
                       disabled={!isEligible}
-                      onClick={() => { if (isEligible) setRailId(r.id); }}
+                      onClick={() => { if (isEligible && r.id !== 'INTERNAL') setExternalRail(r.id); }}
                       className={`rounded-lg border px-3.5 py-3 text-left transition-colors ${
                         !isEligible
                           ? 'border-ink-100 bg-porcelain-100 opacity-60 cursor-not-allowed'
@@ -446,7 +458,7 @@ export default function TransfersPage() {
                         {r.simulated && <Badge tone="warning">Simulation</Badge>}
                       </span>
                       <span className="tnum mt-1 block text-[13px] text-ink-500">
-                        {r.fee ? `Charge ${formatINR(r.fee)}` : 'No charge'} · Limit {formatINR(r.limit)} per transfer
+                        {r.fee ? `Charge ${formatINR(r.fee)}` : 'No charge'} {r.max && ' / Limit ' + formatINR(r.max) + ' per transfer'}
                       </span>
                       {!isEligible && (
                         <span className="mt-1 block text-xs text-ink-500 font-medium">
