@@ -10,13 +10,13 @@ import { statusLabel } from '../lib/format.js';
 /* ---------------- Button ---------------- */
 
 const BTN_VARIANTS = {
-  primary: 'bg-bank-primary text-white shadow-xs hover:bg-bank-primary-hover active:bg-bank-primary-hover focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
-  porcelain: 'bg-porcelain-50 text-ink-900 border border-ink-200 shadow-xs hover:bg-porcelain-200 focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
-  brass: 'bg-porcelain-50 text-ink-900 border border-ink-200 shadow-xs hover:bg-porcelain-200 focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
-  secondary: 'bg-white text-bank-primary border border-bank-primary hover:bg-bank-primary-light active:bg-bank-primary-muted focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
+  primary: 'btn-sheen bg-bank-primary text-white shadow-xs hover:bg-bank-primary-hover hover:shadow-md hover:-translate-y-px active:bg-bank-primary-hover focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
+  porcelain: 'bg-porcelain-50 text-ink-900 border border-ink-200 shadow-xs hover:bg-porcelain-200 hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
+  brass: 'bg-porcelain-50 text-ink-900 border border-ink-200 shadow-xs hover:bg-porcelain-200 hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
+  secondary: 'bg-white text-bank-primary border border-bank-primary hover:bg-bank-primary-light hover:shadow-xs hover:-translate-y-px active:bg-bank-primary-muted focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
   outline: 'bg-transparent text-bank-primary border border-bank-primary hover:bg-bank-primary-light/60 active:bg-bank-primary-muted focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
   outlineWhite: 'bg-transparent text-white border border-white hover:bg-white/10 active:bg-white/20 focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2',
-  white: 'bg-white text-ink-950 shadow-xs hover:bg-porcelain-100 active:bg-porcelain-200 focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
+  white: 'bg-white text-ink-950 shadow-xs hover:bg-porcelain-100 hover:shadow-md hover:-translate-y-px active:bg-porcelain-200 focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
   danger: 'bg-white text-danger-600 border border-danger-600/40 hover:bg-danger-50 focus-visible:ring-2 focus-visible:ring-danger-600 focus-visible:ring-offset-2',
   ghost: 'text-bank-primary hover:bg-bank-primary-light focus-visible:ring-2 focus-visible:ring-bank-primary focus-visible:ring-offset-2',
 };
@@ -122,9 +122,9 @@ export function FormError({ message }) {
 
 /* ---------------- Surfaces ---------------- */
 
-export function Card({ className = '', children, ...props }) {
+export function Card({ interactive = false, className = '', children, ...props }) {
   return (
-    <div className={`rounded-2xl border border-ink-200/80 bg-white shadow-xs hover:shadow-card transition-shadow ${className}`} {...props}>
+    <div className={`rounded-2xl border border-ink-200/80 bg-white shadow-xs transition-[box-shadow,border-color,transform] duration-200 ease-out hover:border-ink-300/80 hover:shadow-card ${interactive ? 'card-elevate cursor-pointer' : ''} ${className}`} {...props}>
       {children}
     </div>
   );
@@ -184,8 +184,8 @@ const TONE_CLS = {
 export function StatusChip({ status, className = '' }) {
   const tone = statusTone(status);
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold ${TONE_CLS[tone]} ${className}`}>
-      <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors ${TONE_CLS[tone]} ${className}`}>
+      <span className={`h-1.5 w-1.5 rounded-full bg-current ${tone === 'success' ? 'status-dot-live' : ''}`} aria-hidden />
       {statusLabel(status)}
     </span>
   );
