@@ -123,13 +123,14 @@ export default function SupportPage() {
     return () => { live = false; };
   }, [customerId, refresh, dbTick]);
 
-  // Load transactions across ALL customer accounts grouped by account
+  // Lazy-load transactions across customer accounts ONLY when the new-ticket form is opened
   useEffect(() => {
-    if (!customerId) return undefined;
+    if (!customerId || !showForm || accountGroups.length > 0) return undefined;
     let live = true;
     accountService.getAccounts()
       .then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then(async (accounts) => {
+        if (!live) return;
         const groups = await Promise.all(
           (accounts || []).map(async (acc) => {
             try {
@@ -148,7 +149,7 @@ export default function SupportPage() {
       })
       .catch(() => { /* transaction reference is optional */ });
     return () => { live = false; };
-  }, [customerId]);
+  }, [customerId, showForm, accountGroups.length]);
 
   const summary = useMemo(() => {
     let open = 0;

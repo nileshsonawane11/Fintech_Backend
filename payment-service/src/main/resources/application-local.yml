@@ -1,0 +1,41 @@
+spring:
+  datasource:
+    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5432/fintech_payment}
+    username: ${PAYMENT_DB_USERNAME:postgres}
+    password: ${PAYMENT_DB_PASSWORD:root}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:${EUREKA_URL:http://localhost:8761/eureka/}}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+
+payment:
+  jwt:
+    public-key-location: ${JWT_PUBLIC_KEY_PATH:${PAYMENT_JWT_PUBLIC_KEY:classpath:keys/public.pem}}
+    issuer: ${JWT_ISSUER:identity-service}
+
+app:
+  services:
+    internal-secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
+
+razorpay:
+  environment: ${RAZORPAY_ENVIRONMENT:test}
+  key-id: ${RAZORPAY_KEY_ID:rzp_test_S4sX5okSKuRRvq}
+  key-secret: ${RAZORPAY_KEY_SECRET:ESSc6xxF6BAGZ21PFNWso9Dn}
+  webhook:
+    secret: ${RAZORPAY_WEBHOOK_SECRET:}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true

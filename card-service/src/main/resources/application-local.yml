@@ -1,0 +1,38 @@
+spring:
+  datasource:
+    url: ${CARD_DB_URL:jdbc:postgresql://localhost:5432/fintech_card}
+    username: ${CARD_DB_USERNAME:postgres}
+    password: ${CARD_DB_PASSWORD:root}
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
+          issuer-uri: ${JWT_ISSUER:identity-service}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:${EUREKA_URL:http://localhost:8761/eureka/}}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    display-request-duration: true
+    enabled: true

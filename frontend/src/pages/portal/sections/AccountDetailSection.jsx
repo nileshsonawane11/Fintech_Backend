@@ -70,9 +70,7 @@ export default function AccountDetailPage({ accountId }) {
     return () => { alive = false; };
   }, [id, user?.customerId]);
 
-  useEffect(() => {
-    loadAccountAndCards();
-  }, [loadAccountAndCards]);
+  useEffect(() => loadAccountAndCards(), [loadAccountAndCards]);
 
   const loadTransactions = useCallback(() => {
     let alive = true;

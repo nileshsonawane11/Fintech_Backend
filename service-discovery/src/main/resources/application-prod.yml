@@ -1,0 +1,21 @@
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+eureka:
+  instance:
+    hostname: ${EUREKA_HOSTNAME:service-discovery}
+    prefer-ip-address: false
+  client:
+    service-url:
+      defaultZone: http://${EUREKA_HOSTNAME:service-discovery}:${server.port:8761}/eureka/
+  server:
+    enable-self-preservation: true
+    eviction-interval-timer-in-ms: 10000
+
+logging:
+  level:
+    com.netflix.eureka: WARN
+    com.netflix.discovery: WARN

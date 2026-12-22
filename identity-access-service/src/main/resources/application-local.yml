@@ -1,0 +1,39 @@
+spring:
+  datasource:
+    url: ${IDENTITY_DB_URL:${DB_URL:jdbc:postgresql://localhost:5432/fintech_identity}}
+    username: ${IDENTITY_DB_USERNAME:${DB_USERNAME:postgres}}
+    password: ${IDENTITY_DB_PASSWORD:${DB_PASSWORD:root}}
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:${EUREKA_URL:http://localhost:8761/eureka/}}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+
+identity:
+  jwt:
+    issuer: ${JWT_ISSUER:identity-service}
+    private-key-path: ${JWT_PRIVATE_KEY_PATH:classpath:keys/private.pem}
+    public-key-path: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
+  otp:
+    development-log-code: ${OTP_LOG_CODE:true}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+
+logging:
+  level:
+    org.springframework.security: INFO
+    org.hibernate.SQL: INFO

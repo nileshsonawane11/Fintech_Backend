@@ -1,19 +1,17 @@
 server:
-  port: 8084
+  port: ${SERVER_PORT:8084}
+  shutdown: graceful
 
 spring:
   application:
     name: CUSTOMER-SERVICE
+  profiles:
+    default: local
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
   datasource:
-    url: ${CUSTOMER_DB_URL:jdbc:postgresql://localhost:5432/fintech_customer}
-    username: ${CUSTOMER_DB_USERNAME:postgres}
-    password: ${CUSTOMER_DB_PASSWORD:root}
     driver-class-name: org.postgresql.Driver
-    hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
-      connection-timeout: 5000
 
   jpa:
     hibernate:
@@ -30,12 +28,11 @@ spring:
     create-schemas: true
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
       group-id: customer-service-group
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.JsonDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
 
   security:
     filter:
@@ -47,31 +44,6 @@ app:
     topics:
       customer-registered: identity.customer-events.v1
       notification-events: ${KAFKA_TOPIC_NOTIFICATION_EVENTS:notification.events.v1}
-
-eureka:
-  client:
-    service-url:
-      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
-    register-with-eureka: true
-    fetch-registry: true
-  instance:
-    prefer-ip-address: true
-    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
-
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,info,mappings
-  endpoint:
-    health:
-      show-details: never
-
-security:
-  jwt:
-    public-key-location: classpath:keys/public.pem
-
-  data-encryption-key: "A6zUYKLUu7Q98OeKx77T7AxCZ+yxJKR40JgJNyEaZg4="
 
 storage:
   local:
@@ -85,18 +57,13 @@ storage:
     upload-url-minutes: 5
     max-file-size-bytes: 10485760
 
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-
-logging:
-  level:
-    org.hibernate.SQL: WARN
-    org.hibernate.orm.jdbc.bind: WARN
-    org.springframework.orm.jpa: WARN
-    org.springframework.transaction: WARN
-    com.fintech.customer: INFO
-    org.springframework.kafka: INFO
-    org.apache.kafka.clients.consumer: WARN
-    org.apache.kafka.clients.NetworkClient: ERROR
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true

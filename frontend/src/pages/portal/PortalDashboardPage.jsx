@@ -77,9 +77,11 @@ const SECTION_TITLES = {
   'support': 'Help & Support',
 };
 
+const PORTAL_NOTIF_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'transfers', 'support'];
+
 export const PortalDashboardPage = () => {
   const { user, logout } = useAuth();
-  const notificationsTick = useDbTick('notifications');
+  const notificationsTick = useDbTick(PORTAL_NOTIF_DOMAINS);
   const navigate = useNavigate();
   useServerMode();
   const location = useLocation();

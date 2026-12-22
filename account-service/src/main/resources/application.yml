@@ -1,14 +1,16 @@
 server:
-  port: ${ACCOUNT_SERVICE_PORT:8082}
+  port: ${SERVER_PORT:${ACCOUNT_SERVICE_PORT:8082}}
+  shutdown: graceful
 
 spring:
   application:
     name: ACCOUNT-SERVICE
+  profiles:
+    default: local
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
   datasource:
-    url: ${ACCOUNT_DB_URL:jdbc:postgresql://localhost:5432/fintech_account}
-    username: ${ACCOUNT_DB_USERNAME:postgres}
-    password: ${ACCOUNT_DB_PASSWORD:root}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -28,7 +30,6 @@ spring:
     create-schemas: true
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -39,24 +40,6 @@ spring:
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-
-eureka:
-  client:
-    service-url:
-      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
-    register-with-eureka: true
-    fetch-registry: true
-  instance:
-    prefer-ip-address: true
-    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
-    instance-id: ${spring.application.name}:${server.port}
-
-security:
-  jwt:
-    public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
-    issuer: ${JWT_ISSUER:identity-service}
-  internal:
-    secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
 
 app:
   kafka:
@@ -75,18 +58,9 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info
   endpoint:
     health:
-      show-details: when-authorized
-
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-
-logging:
-  level:
-    com.fintech.account: DEBUG
-    org.springframework.security: INFO
-    org.hibernate.SQL: INFO
+      show-details: never
+      probes:
+        enabled: true

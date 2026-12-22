@@ -1,0 +1,37 @@
+# Git & IDE
+.git
+.gitignore
+.idea
+.vscode
+*.iml
+*.ipr
+*.iws
+.DS_Store
+
+# Build artifacts
+**/target/
+**/build/
+frontend/dist/
+frontend/node_modules/
+node_modules/
+
+# Logs & dumps
+*.log
+hs_err_pid*.log
+replay_pid*.log
+
+# Local environment & secrets
+.env
+.env.*
+!.env.example
+keys/
+*.pem
+*.key
+*.crt
+
+# Local data & docs
+data/
+customer-service/data/
+investment-service/data/
+docs/
+.agents/

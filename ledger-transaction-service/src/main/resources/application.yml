@@ -1,14 +1,16 @@
 server:
-  port: ${LEDGER_SERVICE_PORT:8083}
+  port: ${SERVER_PORT:${LEDGER_SERVICE_PORT:8083}}
+  shutdown: graceful
 
 spring:
   application:
     name: LEDGER-TRANSACTION-SERVICE
+  profiles:
+    default: local
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
   datasource:
-    url: ${LEDGER_DB_URL:jdbc:postgresql://localhost:5432/fintech_ledger}
-    username: ${LEDGER_DB_USERNAME:postgres}
-    password: ${LEDGER_DB_PASSWORD:root}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -28,10 +30,9 @@ spring:
     create-schemas: true
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
-      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.StringSerializer
       acks: all
       retries: 3
     consumer:
@@ -39,24 +40,6 @@ spring:
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-
-eureka:
-  client:
-    service-url:
-      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
-    register-with-eureka: true
-    fetch-registry: true
-  instance:
-    prefer-ip-address: true
-    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
-    instance-id: ${spring.application.name}:${server.port}
-
-security:
-  jwt:
-    public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
-    issuer: ${JWT_ISSUER:identity-service}
-  internal:
-    secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
 
 app:
   kafka:
@@ -71,28 +54,18 @@ app:
       account-holds: ${ACCOUNT_TOPIC_HOLD:account.hold-events.v1}
   services:
     account-service:
-      service-id: ACCOUNT-SERVICE
+      service-id: ${ACCOUNT_SERVICE_ID:ACCOUNT-SERVICE}
       mock-enabled: false
     customer-service:
-      service-id: CUSTOMER-SERVICE
+      service-id: ${CUSTOMER_SERVICE_ID:CUSTOMER-SERVICE}
 
 management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info
   endpoint:
     health:
-      show-details: when-authorized
-
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-
-logging:
-  level:
-    com.fintech.ledger: DEBUG
-    org.springframework.security: INFO
-    org.hibernate.SQL: INFO
-    org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping: TRACE
+      show-details: never
+      probes:
+        enabled: true

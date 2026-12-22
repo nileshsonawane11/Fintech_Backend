@@ -1,5 +1,5 @@
 import { traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity, ArrowRight, Building2, CreditCard, FileText, History, Inbox,
@@ -60,6 +60,14 @@ export default function ManagerDashboard() {
   const { managerUser } = useAuth();
   const dbTick = useDbTick(MANAGER_DASHBOARD_DOMAINS, { crossTabOnly: true });
   const navigate = useNavigate();
+  const managerUserRef = useRef(managerUser);
+  managerUserRef.current = managerUser;
+  const staffKey = managerUser?.staffId || managerUser?.id || managerUser?.role || null;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const [summary, setSummary] = useState(null);
   const [liveEvents, setLiveEvents] = useState({ events: [], pendingCount: 0 });
@@ -78,29 +86,46 @@ export default function ManagerDashboard() {
   const [refreshing, setRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
-  const can = useCallback((section) => hasSectionAccess(section, managerUser), [managerUser]);
+  const can = useCallback((section) => hasSectionAccess(section, managerUserRef.current), []);
 
   const loadDashboard = useCallback(async ({ silent = false } = {}) => {
+    if (!staffKey) { setLoading(false); return; }
     if (!silent) setLoading(true);
     else setRefreshing(true);
     traceData('ManagerDashboard');
     const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
     try {
-      const [s, evData, kycRows, accRows, loanRows, cardRows, invRows, ticketRows, d] = await Promise.all([
-        managerService.getReportsSummary(),
-        managerService.getLiveEvents({ managerUser, limit: 16 }),
+      const currentMgr = managerUserRef.current;
+
+      // Load decisions & live events independently so they don't block the dashboard tiles
+      managerService.getMyDecisions(10).then(toArr).then((d) => {
+        if (mountedRef.current) setDecisions(d);
+      }).catch(() => {});
+
+      managerService.getLiveEvents({ managerUser: currentMgr, limit: 16 }).then((evData) => {
+        if (mountedRef.current) setLiveEvents(evData || { events: [], pendingCount: 0 });
+      }).catch(() => {});
+
+      // Render summary tiles as soon as getReportsSummary resolves
+      const summaryP = managerService.getReportsSummary().then((s) => {
+        if (mountedRef.current) {
+          setSummary(s);
+          setLoading(false);
+        }
+        return s;
+      });
+
+      const [, kycRows, accRows, loanRows, cardRows, invRows, ticketRows] = await Promise.all([
+        summaryP,
         can('kyc') ? managerService.getKycApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
         can('accounts') ? managerService.getAccountApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
         can('loans') ? managerService.getLoanApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
         can('cards') ? managerService.getCardApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
         can('investments') ? managerService.getInvestmentApplications().then(toArr).catch(() => []) : Promise.resolve([]),
         can('tickets') ? managerService.listAllTickets().then(toArr).catch(() => []) : Promise.resolve([]),
-        managerService.getMyDecisions(10).then(toArr).catch(() => []),
       ]);
+      if (!mountedRef.current) return;
 
-      setSummary(s);
-      setLiveEvents(evData || { events: [], pendingCount: 0 });
-      setDecisions(d);
       setPreviews({
         kyc: kycRows.filter((r) => ['PENDING', 'UNDER_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
         accounts: accRows.filter((r) => ['UNDER_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'PENDING_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
@@ -112,18 +137,20 @@ export default function ManagerDashboard() {
       setLastSyncedAt(new Date().toISOString());
       setError('');
     } catch (e) {
-      setError(e?.message || 'Could not load operations dashboard.');
+      if (mountedRef.current) setError(e?.message || 'Could not load operations dashboard.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [managerUser, can]);
+  }, [staffKey, can]);
 
   useEffect(() => {
     const isInitial = summary === null;
     loadDashboard({ silent: !isInitial });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dbTick, managerUser?.role]);
+  }, [dbTick, loadDashboard]);
 
   if (loading && !summary) return <PageLoading />;
 

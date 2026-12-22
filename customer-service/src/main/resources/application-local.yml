@@ -1,0 +1,42 @@
+spring:
+  datasource:
+    url: ${CUSTOMER_DB_URL:jdbc:postgresql://localhost:5432/fintech_customer}
+    username: ${CUSTOMER_DB_USERNAME:postgres}
+    password: ${CUSTOMER_DB_PASSWORD:root}
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 5000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+
+security:
+  jwt:
+    public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
+  data-encryption-key: ${CUSTOMER_DATA_ENCRYPTION_KEY:A6zUYKLUu7Q98OeKx77T7AxCZ+yxJKR40JgJNyEaZg4=}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+
+logging:
+  level:
+    org.hibernate.SQL: WARN
+    org.hibernate.orm.jdbc.bind: WARN
+    org.springframework.orm.jpa: WARN
+    org.springframework.transaction: WARN
+    com.fintech.customer: INFO
+    org.springframework.kafka: INFO
+    org.apache.kafka.clients.consumer: WARN
+    org.apache.kafka.clients.NetworkClient: ERROR
