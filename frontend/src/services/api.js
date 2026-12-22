@@ -8,7 +8,7 @@ export { FACTORY_SITE_CONTENT, FACTORY_SETTINGS } from '../data/factoryContent.j
 // Implements RFC 9457 problem details, OAuth 2.0 / JWT bearer authorization,
 // Idempotency-Key headers, and Correlation-IDs.
 
-export const BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
+export const BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://localhost:8080';
 
 // Register reachability probe so useServerMode detects server reachability on mount
 registerReachabilityProbe(async () => {

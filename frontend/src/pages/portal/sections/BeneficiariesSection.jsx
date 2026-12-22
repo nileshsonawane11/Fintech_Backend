@@ -28,19 +28,22 @@ export default function BeneficiariesPage() {
 
   const load = useCallback(() => {
     traceData('PortalBeneficiaries');
-    if (!user?.customerId) return;
+    if (!user?.customerId) return undefined;
+    let alive = true;
     Promise.all([
       accountService.getBeneficiaries().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
       accountService.getAccounts().then((res) => Array.isArray(res) ? res : res?.data || res?.content || []).catch(() => []),
     ])
       .then(([bens, accs]) => {
+        if (!alive) return;
         setBeneficiaries(bens || []);
         setAccounts(accs || []);
       })
-      .catch((e) => setLoadError(e.message || 'We could not load your beneficiaries.'));
+      .catch((e) => { if (alive) setLoadError(e.message || 'We could not load your beneficiaries.'); });
+    return () => { alive = false; };
   }, [user?.customerId]);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
 
   const set = (key) => (e) => {
     const value = key === 'ifsc' ? e.target.value.toUpperCase() : e.target.value;

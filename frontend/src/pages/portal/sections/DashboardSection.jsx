@@ -208,10 +208,15 @@ function TextLink({ to, children }) {
 
 const DASHBOARD_DOMAINS = ['accounts', 'cards', 'loans', 'investments', 'kyc', 'notifications', 'support', 'transfers', 'beneficiaries'];
 
-export default function DashboardPage() {
+function DashboardPage() {
   const { user } = useAuth();
   const dbTick = useDbTick(DASHBOARD_DOMAINS, { crossTabOnly: true });
   const customerId = user?.customerId;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -310,65 +315,74 @@ export default function DashboardPage() {
   const load = useCallback(async () => {
     traceData('PortalDashboard');
     if (!customerId) { setLoading(false); return; }
-    if (accounts.length === 0 && kycStatus === null) setLoading(true);
     setLoadError('');
-    try {
-      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const [
-        accs, profile, rawAccApps, unreadN, hlds, crds, myLoans, bens,
-        kycInfo, rawLoanApps, rawCardApps, rawInvApps, myTickets,
-      ] = await Promise.all([
-        accountService.getAccounts().then(toArr),
-        customerService.getProfile().catch(() => null),
-        accountService.getApplications({}).then(toArr).catch(() => []),
-        notificationService.getUnreadCount().catch(() => 0),
-        investmentService.listMyInvestments().then(toArr).catch(() => []),
-        cardService.getCards().then(toArr).catch(() => []),
-        loanService.listMyLoans().then(toArr).catch(() => []),
-        accountService.getBeneficiaries().then(toArr).catch(() => []),
-        customerService.getKycStatus().catch(() => null),
-        loanService.listMyLoanApplications().then(toArr).catch(() => []),
-        cardService.getCardApplications().then(toArr).catch(() => []),
-        investmentService.listMyApplications().then(toArr).catch(() => []),
-        notificationService.listMyTickets().then(toArr).catch(() => []),
-      ]);
+    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+
+    // Fire all independent requests immediately in parallel
+    const accountsP = accountService.getAccounts().then(toArr);
+    const profileP = customerService.getProfile().catch(() => null);
+    const kycP = customerService.getKycStatus().catch(() => null);
+
+    // Secondary widgets resolve independently without blocking initial render
+    notificationService.getUnreadCount().then((n) => { if (mountedRef.current) setUnread(n || 0); }).catch(() => {});
+    investmentService.listMyInvestments().then(toArr).then((h) => { if (mountedRef.current) setHoldings(h || []); }).catch(() => {});
+    cardService.getCards().then(toArr).then((c) => { if (mountedRef.current) setCards(c || []); }).catch(() => {});
+    loanService.listMyLoans().then(toArr).then((l) => { if (mountedRef.current) setLoans(l || []); }).catch(() => {});
+    accountService.getBeneficiaries().then(toArr).then((b) => { if (mountedRef.current) setBeneficiaries(b || []); }).catch(() => {});
+    notificationService.listMyTickets().then(toArr).then((t) => {
+      if (mountedRef.current) {
+        setOpenTicketsCount(t.filter((x) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(x.status || 'OPEN').toUpperCase())).length);
+      }
+    }).catch(() => {});
+
+    Promise.all([
+      accountService.getApplications({}).then(toArr).catch(() => []),
+      loanService.listMyLoanApplications().then(toArr).catch(() => []),
+      cardService.getCardApplications().then(toArr).catch(() => []),
+      investmentService.listMyApplications().then(toArr).catch(() => []),
+    ]).then(([rawAccApps, rawLoanApps, rawCardApps, rawInvApps]) => {
+      if (!mountedRef.current) return;
       const apps = [
         ...rawAccApps.map((a) => ({ ...a, _category: 'Account', initialFundingAmount: a.initialFundingAmount ?? a.initialFunding ?? 0 })),
         ...rawLoanApps.map((l) => ({ ...l, _category: 'Loan', productName: l.productName || l.productCode || 'Loan Application', initialFundingAmount: l.requestedAmount ?? l.amount ?? 0 })),
         ...rawCardApps.map((c) => ({ ...c, _category: 'Card', productName: c.productName || c.cardName || c.cardType || 'Card Application', initialFundingAmount: c.requestedLimit ?? 0 })),
         ...rawInvApps.map((i) => ({ ...i, _category: 'Investment', productName: i.productName || i.productCode || 'Investment Application', initialFundingAmount: i.principalAmount ?? i.monthlyAmount ?? i.annualAmount ?? 0 })),
       ].sort((a, b) => new Date(b.submittedAt || b.appliedAt || b.createdAt || 0) - new Date(a.submittedAt || a.appliedAt || a.createdAt || 0));
+      setApplications(apps.filter((a) => ACTIVE_APP_STATUSES.includes(String(a.status || '').toUpperCase())));
+    }).catch(() => {});
 
+    Promise.all([profileP, kycP]).then(([profile, kycInfo]) => {
+      if (!mountedRef.current) return;
+      let status = kycInfo?.status || profile?.kycStatus || profile?.customer?.kycStatus || profile?.kycCase?.status || 'NOT_SUBMITTED';
+      if (status === 'APPROVED') status = 'VERIFIED';
+      setKycStatus(status);
+    }).catch(() => {});
+
+    try {
+      const accs = await accountsP;
+      if (!mountedRef.current) return;
       setAccounts(accs || []);
-      setHoldings(hlds || []);
-      setCards(crds || []);
-      setLoans(myLoans || []);
-      setBeneficiaries(bens || []);
-      setOpenTicketsCount(myTickets.filter((t) => ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(String(t.status || 'OPEN').toUpperCase())).length);
+      setLoading(false);
 
+      // Stream transactions immediately once accounts arrive, without blocking dashboard render
       const perAccount = await Promise.all(
         (accs || []).map(async (a) => {
           const txns = toArr(await accountService.getTransactions(a.id || a.accountId));
           return txns.map((t) => ({ ...t, account: a }));
         }),
       );
+      if (!mountedRef.current) return;
       const allTxns = perAccount.flat().sort((a, b) => String(b.valueDate || b.date || b.createdAt || '').localeCompare(String(a.valueDate || a.date || a.createdAt || '')));
       setRecentTxns(allTxns.slice(0, 12));
 
       const now = new Date();
       const currentYearMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-      const inMonth = allTxns.filter(t => String(t.valueDate || t.createdAt || '').slice(0, 7) === currentYearMonth);
-      setMonthTxns(inMonth);
-
-      let status = kycInfo?.status || profile?.kycStatus || profile?.customer?.kycStatus || profile?.kycCase?.status || 'NOT_SUBMITTED';
-      if (status === 'APPROVED') status = 'VERIFIED';
-      setKycStatus(status);
-      setApplications((apps || []).filter((a) => ACTIVE_APP_STATUSES.includes(String(a.status || '').toUpperCase())));
-      setUnread(unreadN || 0);
+      setMonthTxns(allTxns.filter(t => String(t.valueDate || t.createdAt || '').slice(0, 7) === currentYearMonth));
     } catch (err) {
-      setLoadError(err.message || 'We could not load your dashboard. Please try again.');
-    } finally {
-      setLoading(false);
+      if (mountedRef.current) {
+        setLoadError(err.message || 'We could not load your dashboard. Please try again.');
+        setLoading(false);
+      }
     }
   }, [customerId]);
 
@@ -1006,3 +1020,5 @@ export default function DashboardPage() {
     </div>
   );
 }
+
+export default React.memo(DashboardPage);

@@ -1,0 +1,163 @@
+name: FinBank Production Build & Deploy
+
+on:
+  push:
+    branches:
+      - main
+      - production
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # Required for AWS OIDC authentication (no static AWS keys)
+  contents: read
+  packages: write
+
+env:
+  AWS_REGION: ap-south-1
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      services: ${{ steps.filter.outputs.changes }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      java_changed: ${{ steps.java-check.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            service-discovery:
+              - 'service-discovery/**'
+            api-gateway:
+              - 'api-gateway/**'
+              - 'pom.xml'
+            identity-access-service:
+              - 'identity-access-service/**'
+              - 'pom.xml'
+            account-service:
+              - 'account-service/**'
+              - 'pom.xml'
+            ledger-transaction-service:
+              - 'ledger-transaction-service/**'
+              - 'pom.xml'
+            customer-service:
+              - 'customer-service/**'
+              - 'pom.xml'
+            payment-service:
+              - 'payment-service/**'
+              - 'pom.xml'
+            card-service:
+              - 'card-service/**'
+              - 'pom.xml'
+            loan-service:
+              - 'loan-service/**'
+              - 'pom.xml'
+            investment-service:
+              - 'investment-service/**'
+              - 'pom.xml'
+            notification-service:
+              - 'notification-service/**'
+              - 'pom.xml'
+            frontend:
+              - 'frontend/**'
+      - id: java-check
+        run: |
+          if [[ '${{ steps.filter.outputs.changes }}' != '[]' && '${{ steps.filter.outputs.changes }}' != '["frontend"]' ]]; then
+            echo "any=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "any=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  test-and-build-images:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.services != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service: ${{ fromJson(needs.detect-changes.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21 (for backend services)
+        if: matrix.service != 'frontend'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Run Maven tests
+        if: matrix.service != 'frontend'
+        run: mvn -B -f "${{ matrix.service }}/pom.xml" test
+
+      - name: Set up Node.js 22 (for frontend)
+        if: matrix.service == 'frontend'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Lint and build frontend
+        if: matrix.service == 'frontend'
+        run: |
+          cd frontend
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm run build
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image tagged with commit SHA
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/finbank-${{ matrix.service }}:${{ env.IMAGE_TAG }}
+            ghcr.io/${{ github.repository_owner }}/finbank-${{ matrix.service }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-ec2-ssm:
+    needs: [detect-changes, test-and-build-images]
+    if: always() && needs.test-and-build-images.result == 'success'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure AWS credentials via OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy updated services on EC2 via AWS SSM
+        run: |
+          CHANGED_SERVICES=$(echo '${{ needs.detect-changes.outputs.services }}' | jq -r '.[]' | tr '\n' ' ')
+          aws ssm send-command \
+            --document-name "AWS-RunShellScript" \
+            --targets "Key=InstanceIds,Values=${{ secrets.EC2_INSTANCE_ID }}" \
+            --parameters commands="[
+              \"set -euo pipefail\",
+              \"cd /home/ubuntu/finbank\",
+              \"git fetch origin && git checkout ${{ github.sha }}\",
+              \"docker compose -f docker-compose.yml -f docker-compose.prod.yml build $CHANGED_SERVICES\",
+              \"docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps $CHANGED_SERVICES\",
+              \"sleep 20\",
+              \"curl -fsS http://localhost/actuator/health\",
+              \"docker compose -f docker-compose.yml -f docker-compose.prod.yml ps\"
+            ]" \
+            --output text

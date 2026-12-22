@@ -1,7 +1,7 @@
 // Customer & KYC Service
 import { apiRequest, getAccessToken, generateUUID } from './api.js';
 
-const BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8080';
+const BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://localhost:8080';
 
 const ALLOWED_DOCUMENT_TYPES = new Set([
   'PAN',

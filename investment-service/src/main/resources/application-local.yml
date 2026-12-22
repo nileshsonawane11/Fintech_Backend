@@ -1,0 +1,48 @@
+spring:
+  datasource:
+    url: ${INVESTMENT_DB_URL:jdbc:postgresql://localhost:5432/fintech_investment}
+    username: ${INVESTMENT_DB_USERNAME:${DB_USERNAME:postgres}}
+    password: ${INVESTMENT_DB_PASSWORD:${DB_PASSWORD:root}}
+    hikari:
+      pool-name: investment-hikari-pool
+      maximum-pool-size: 20
+      minimum-idle: 5
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1200000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+security:
+  jwt:
+    public-key-location: ${JWT_PUBLIC_KEY_PATH:${JWT_PUBLIC_KEY_LOCATION:classpath:keys/public.pem}}
+    issuer: ${JWT_ISSUER:identity-service}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:${EUREKA_URL:http://localhost:8761/eureka/}}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+    instance-id: ${spring.application.name}:${server.port}
+
+app:
+  services:
+    internal-secret-token: ${INTERNAL_SERVICE_TOKEN:${INTERNAL_SERVICE_SECRET:finbank-internal-secret-token}}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /swagger-ui.html
+    enabled: true
+
+logging:
+  level:
+    com.fintech.investment: INFO
+    org.springframework.security: WARN
+    org.hibernate.SQL: WARN

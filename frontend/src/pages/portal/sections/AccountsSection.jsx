@@ -28,16 +28,17 @@ export default function AccountsPage() {
   const [accounts, setAccounts] = useState(null);
   const [cards, setCards] = useState([]);
   const [error, setError] = useState('');
-  const [applyModalOpen, setApplyModalOpen] = useState(() => searchParams.get('apply') === '1' || searchParams.get('action') === 'apply');
+  const applyFlag = searchParams.get('apply') === '1' || searchParams.get('action') === 'apply';
+  const [applyModalOpen, setApplyModalOpen] = useState(applyFlag);
 
   useEffect(() => {
-    if (searchParams.get('apply') === '1' || searchParams.get('action') === 'apply') {
+    if (applyFlag) {
       setApplyModalOpen(true);
     }
-  }, [searchParams]);
+  }, [applyFlag]);
 
   const loadData = useCallback(() => {
-    if (!user?.customerId) return;
+    if (!user?.customerId) return undefined;
     traceData('PortalAccounts');
     let alive = true;
     accountService.getAccounts()
@@ -51,9 +52,7 @@ export default function AccountsPage() {
     return () => { alive = false; };
   }, [user?.customerId]);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  useEffect(() => loadData(), [loadData]);
 
   if (!accounts && !error) return <PageLoading />;
 

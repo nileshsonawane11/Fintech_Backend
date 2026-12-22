@@ -130,57 +130,56 @@ export default function ApplicationsPage() {
     if (!customerId) return undefined;
     let live = true;
     setLoading(true);
-    Promise.allSettled([
-      loanService.listMyLoanApplications(),
-      cardService.getCardApplications(),
-      investmentService.listMyApplications(),
-      accountService.getApplications({}),
-      accountService.getAccounts(),
-    ]).then(([loanRes, cardRes, invRes, accRes, custAccRes]) => {
+    setError('');
+    setPartialWarning('');
+    const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+    const failedLabels = [];
+    let settledCount = 0;
+
+    const finishOne = () => {
       if (!live) return;
-      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const failedLabels = [];
-
-      if (loanRes.status === 'fulfilled') {
-        setLoans(newestFirst(toArr(loanRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt));
-      } else {
-        failedLabels.push('loans');
+      settledCount += 1;
+      setLoading(false);
+      if (settledCount === 5) {
+        if (failedLabels.length === 4) {
+          setError('We could not load your applications. Please try again.');
+          setPartialWarning('');
+        } else if (failedLabels.length > 0) {
+          setError('');
+          setPartialWarning(`Some application feeds could not be loaded right now (${failedLabels.join(', ')}).`);
+        }
       }
+    };
 
-      if (cardRes.status === 'fulfilled') {
-        setCards(newestFirst(toArr(cardRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt));
-      } else {
-        failedLabels.push('cards');
-      }
+    loanService.listMyLoanApplications()
+      .then((v) => { if (live) setLoans(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt)); })
+      .catch(() => { failedLabels.push('loans'); })
+      .finally(finishOne);
 
-      if (invRes.status === 'fulfilled') {
-        setInvestments(newestFirst(toArr(invRes.value), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt));
-      } else {
-        failedLabels.push('investments');
-      }
+    cardService.getCardApplications()
+      .then((v) => { if (live) setCards(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt)); })
+      .catch(() => { failedLabels.push('cards'); })
+      .finally(finishOne);
 
-      if (accRes.status === 'fulfilled') {
-        const mine = toArr(accRes.value).filter((a) => !a.customerId || a.customerId === customerId);
+    investmentService.listMyApplications()
+      .then((v) => { if (live) setInvestments(newestFirst(toArr(v), (a) => a.submittedAt || a.appliedAt || a.createdAt || a.updatedAt)); })
+      .catch(() => { failedLabels.push('investments'); })
+      .finally(finishOne);
+
+    accountService.getApplications({})
+      .then((v) => {
+        if (!live) return;
+        const mine = toArr(v).filter((a) => !a.customerId || a.customerId === customerId);
         setAccounts(newestFirst(mine, (a) => a.submittedAt || a.appliedAt || a.createdAt));
-      } else {
-        failedLabels.push('accounts');
-      }
+      })
+      .catch(() => { failedLabels.push('accounts'); })
+      .finally(finishOne);
 
-      if (custAccRes.status === 'fulfilled') {
-        setCustomerAccounts(toArr(custAccRes.value));
-      }
+    accountService.getAccounts()
+      .then((v) => { if (live) setCustomerAccounts(toArr(v)); })
+      .catch(() => {})
+      .finally(finishOne);
 
-      if (failedLabels.length === 4) {
-        setError('We could not load your applications. Please try again.');
-        setPartialWarning('');
-      } else if (failedLabels.length > 0) {
-        setError('');
-        setPartialWarning(`Some application feeds could not be loaded right now (${failedLabels.join(', ')}).`);
-      } else {
-        setError('');
-        setPartialWarning('');
-      }
-    }).finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
   }, [customerId, dbTick, refresh]);
 

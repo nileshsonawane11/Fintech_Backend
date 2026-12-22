@@ -1,9 +1,14 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
 
 spring:
   application:
     name: API-GATEWAY
+  profiles:
+    default: local
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
   cloud:
     gateway:
@@ -87,7 +92,7 @@ spring:
               predicates:
                 - Path=/api/v1/auth/**,
                   /api/v1/consents/**,
-                  /api/v1/admin/**,
+                  /api/v1/admin/**
 
             # Customer and KYC Service
             - id: customer-service
@@ -137,68 +142,16 @@ spring:
               predicates:
                 - Path=/api/v1/notifications/**,/api/v1/support/**
 
-eureka:
-  client:
-    service-url:
-      defaultZone: http://localhost:8761/eureka/
-    register-with-eureka: true
-    fetch-registry: true
-
-  instance:
-    prefer-ip-address: true
-    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
-
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-  swagger-ui:
-    path: /swagger-ui.html
-    enabled: true
-    operations-sorter: method
-    tags-sorter: alpha
-    display-request-duration: true
-    urls-primary-name: Identity Service
-    urls:
-      - name: Identity Service
-        url: /identity/v3/api-docs
-      - name: Customer Service
-        url: /customer/v3/api-docs
-      - name: Ledger and Transaction Service
-        url: /ledger/v3/api-docs
-      - name: Account Service
-        url: /account/v3/api-docs
-      - name: Payment Service
-        url: /payment/v3/api-docs
-      - name: Card Service
-        url: /card/v3/api-docs
-      - name: Loan Service
-        url: /loan/v3/api-docs
-      - name: Investment Service
-        url: /investment/v3/api-docs
-      - name: Notification and Support Service
-        url: /notification/v3/api-docs
-
 management:
   endpoints:
     web:
       exposure:
         include: health,info
-
   endpoint:
     health:
       show-details: never
-
-logging:
-  level:
-    org.springframework.cloud.gateway: INFO
-    com.netflix.discovery: INFO
-    org.springframework.security: WARN
-    org.springframework.security.oauth2: WARN
-
-jwt:
-  public-key-path: ${JWT_PUBLIC_KEY_PATH:classpath:/keys/public.pem}
-  issuer: ${JWT_ISSUER:identity-service}
+      probes:
+        enabled: true
 
 resilience4j:
   circuitbreaker:
