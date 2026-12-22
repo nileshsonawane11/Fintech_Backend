@@ -276,8 +276,10 @@ public class AuthService {
             throw invalidCredentials();
         }
 
-        customer.resetFailedLogins();
-        customerRepository.save(customer);
+        if (customer.getFailedLoginAttempts() > 0 || customer.getLockedUntil() != null) {
+            customer.resetFailedLogins();
+            customerRepository.save(customer);
+        }
 
 //        OtpChallenge challenge = otpService.create(
 //                customer,

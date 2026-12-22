@@ -23,13 +23,18 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+        named = "ACCOUNT_TEST_DB_URL", matches = "jdbc:postgresql://[^/]+/[A-Za-z0-9_]+_test")
 @SpringBootTest(properties = {
-        "spring.datasource.url=jdbc:postgresql://localhost:5432/fintech_account",
-        "spring.datasource.username=postgres",
-        "spring.datasource.password=root",
+        "spring.datasource.url=${ACCOUNT_TEST_DB_URL}",
+        "spring.datasource.username=${TEST_DB_USER}",
+        "spring.datasource.password=${TEST_DB_PASSWORD}",
         "spring.datasource.driver-class-name=org.postgresql.Driver",
-        "spring.jpa.hibernate.ddl-auto=none",
-        "spring.flyway.enabled=false"
+        "spring.jpa.hibernate.ddl-auto=validate",
+        "spring.flyway.enabled=true",
+        "eureka.client.enabled=false",
+        "spring.kafka.admin.auto-create=false",
+        "spring.kafka.listener.auto-startup=false"
 })
 @Transactional
 class AccountApplicationPostgresIntegrationTest {

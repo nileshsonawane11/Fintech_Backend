@@ -54,6 +54,9 @@ public class Card {
     @Column(name = "block_type", length = 20)
     private String blockType;
 
+    @Column(name = "pin_hash", length = 128)
+    private String pinHash;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
@@ -109,6 +112,9 @@ public class Card {
 
     public String getBlockType() { return blockType; }
     public void setBlockType(String blockType) { this.blockType = blockType; }
+
+    public String getPinHash() { return pinHash; }
+    public void setPinHash(String pinHash) { this.pinHash = pinHash; }
 
     public LocalDateTime getCreatedAt() { return createdAt; }
     public void setCreatedAt(LocalDateTime createdAt) { this.createdAt = createdAt; }

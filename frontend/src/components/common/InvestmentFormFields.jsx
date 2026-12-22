@@ -1,13 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import {
-  ScrollText, Landmark, TrendingUp, Sprout, ShieldCheck,
-  AlertTriangle, Check, Info, Calendar, Percent, Shield
-} from 'lucide-react';
+import React from 'react';
+import { depositTerm } from '../../services/investmentService.js';
+import { ShieldCheck, Info } from 'lucide-react';
 import { calculateFD, calculateRD, calculateSIP, calculateSSY } from '../../lib/finance.js';
-import { FD, RD, SIP, SSY, RATE_DISCLAIMER } from '../../data/products.js';
 import { formatINR, formatINRWhole } from '../../lib/format.js';
-import { Badge } from '../ui.jsx';
-import { customerService } from '../../services/customerService.js';
 
 function calculateAge(dobString) {
   if (!dobString) return 0;
@@ -23,7 +18,7 @@ function calculateAge(dobString) {
 
 function maskPan(pan) {
   if (!pan || typeof pan !== 'string' || pan.length < 10) return 'PAN on file';
-  return `${pan.slice(0, 5)}••••${pan.slice(-1)}`;
+  return `${pan.slice(0, 5)}****${pan.slice(-1)}`;
 }
 
 export const InvestmentFormFields = ({
@@ -32,6 +27,7 @@ export const InvestmentFormFields = ({
   handleChange,
   errors,
   user,
+  customerRecord,
   accounts = [],
   isExpressMode,
   isFD,
@@ -39,16 +35,6 @@ export const InvestmentFormFields = ({
   isSIP,
   isSSY,
 }) => {
-  const [customerRecord, setCustomerRecord] = useState(null);
-
-  useEffect(() => {
-    if (user && isExpressMode) {
-      customerService.getProfile().then(res => {
-        if (res?.customer) setCustomerRecord(res.customer);
-      }).catch(() => {});
-    }
-  }, [isExpressMode, user]);
-
   const applicantAge = formData.dob ? calculateAge(formData.dob) : null;
   const isSenior = isFD && applicantAge !== null && applicantAge >= 60;
 
@@ -58,13 +44,7 @@ export const InvestmentFormFields = ({
     : null;
   const fdRate = fdBand ? (isSenior ? fdBand.senior : fdBand.general) : 6.95;
   const fdNumAmount = Number(formData.fdDepositAmount) || 0;
-  const fdTenureMonths = fdBand?.tenure === '7 – 45 days' ? 1
-    : fdBand?.tenure === '46 – 179 days' ? 4
-    : fdBand?.tenure === '180 – 364 days' ? 9
-    : fdBand?.tenure === '1 – 2 years' ? (formData.fdTenureMonths ? Number(formData.fdTenureMonths) : 12)
-    : fdBand?.tenure === '2 – 3 years' ? 36
-    : fdBand?.tenure === '3 – 5 years' ? 48
-    : 60;
+  const fdTenureMonths = depositTerm('FD', formData.fdTenureBand, formData.fdTenureMonths);
 
   let fdResult = null;
   if (fdNumAmount > 0) {
@@ -85,10 +65,7 @@ export const InvestmentFormFields = ({
     : null;
   const rdRate = rdBand ? (rdBand.rate ?? rdBand.general ?? 6.55) : 6.55;
   const rdNumAmount = Number(formData.rdMonthlyAmount) || 0;
-  const rdTenureMonths = rdBand?.tenure === '6 – 12 months' ? 12
-    : rdBand?.tenure === '13 – 24 months' ? 24
-    : rdBand?.tenure === '25 – 60 months' ? 60
-    : 120;
+  const rdTenureMonths = depositTerm('RD', formData.rdTenureBand);
 
   let rdResult = null;
   if (rdNumAmount > 0) {

@@ -13,7 +13,8 @@ const LOAN_SLUG_TO_CODE = {
 };
 
 function resolveLoanProductCode(raw) {
-  const s = String(raw || 'HOME_LOAN').trim();
+  const s = String(raw || '').trim();
+  if (!s) throw new Error('Select a loan product.');
   const mapped = LOAN_SLUG_TO_CODE[s.toLowerCase()];
   if (mapped) return mapped;
   return s.toUpperCase().replace(/-/g, '_');
@@ -62,39 +63,48 @@ export const loanService = {
     tenureMonths,
     purpose,
     employmentType,
-    monthlyIncome = 50000,
+    monthlyIncome,
     accountId,
-    employerName = 'Enterprise',
+    employerName,
     incomeDetails,
     disbursementAccountId,
+    disbursementAccountNumber,
     existingMonthlyEMIs = 0,
-    creditBureauConsent = true
+    creditBureauConsent
   }) {
-    const normalizedPurpose = String(purpose);
-    const empType = String(employmentType)
+    const normalizedPurpose = String(purpose || '').trim();
+    if (creditBureauConsent !== true) throw new Error('Credit bureau authorization is required.');
+    const employment = String(employmentType || '')
       .trim()
       .toUpperCase()
       .replace(/[\s-]+/g, '_');
+    const empType = employment === 'AGRICULTURIST' ? 'OTHER' : employment || undefined;
+    const income = monthlyIncome == null || monthlyIncome === '' ? undefined : Number(monthlyIncome);
+    if (!Number.isFinite(Number(requestedAmount)) || Number(requestedAmount) <= 0 ||
+        !Number.isInteger(Number(tenureMonths)) || Number(tenureMonths) < 1) {
+      throw new Error('Enter a valid loan amount and tenure.');
+    }
+    if (income !== undefined && (!Number.isFinite(income) || income < 0)) throw new Error('Enter a valid monthly income.');
 
     return apiRequest('/api/v1/loans/applications', {
       method: 'POST',
       body: JSON.stringify({
         productCode: resolveLoanProductCode(productCode),
-        ...(disbursementAccountId ? { disbursementAccountId } : {}),
-        monthlyIncome: Number(monthlyIncome) || 50000,
+        monthlyIncome: income,
         existingMonthlyEMIs: Number(existingMonthlyEMIs) || 0,
-        employerOrBusinessName: employerName || 'Self / Enterprise',
+        employerOrBusinessName: employerName,
         employmentType: empType,
         requestedAmount: Number(requestedAmount),
-        tenureMonths: Number(tenureMonths) || 36,
+        tenureMonths: Number(tenureMonths),
         purpose: normalizedPurpose,
         loanPurpose: normalizedPurpose,
-        disbursementAccountId: accountId,
+        disbursementAccountId: disbursementAccountId || accountId || undefined,
+        disbursementAccountNumber: disbursementAccountNumber || undefined,
         creditBureauConsent: Boolean(creditBureauConsent),
         incomeDetails: incomeDetails || {
           employmentType: empType,
-          monthlyIncome: Number(monthlyIncome) || 50000,
-          employerName: employerName || 'Self / Enterprise'
+          monthlyIncome: income,
+          employerName
         }
       })
     });

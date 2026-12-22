@@ -62,19 +62,16 @@ it('Header mobile drawer positions primary login CTA button above fold on 667px 
   assert(topDrawerSection.includes('Staff Console'), 'Staff Console link missing from mobile drawer top container');
 });
 
-it('Homepage exposes all 7 sections in order without dropped blocks', () => {
-  const heroIdx = homeContent.indexOf('aria-label="Welcome to FinEdge Bank"');
-  const dirIdx = homeContent.indexOf('aria-label="Explore products"');
-  const ratesIdx = homeContent.indexOf('aria-label="Rates at a glance"');
-  const offersIdx = homeContent.indexOf('aria-label="Current seasonal offers"');
-  const whyIdx = homeContent.indexOf('aria-label="Why FinEdge"');
-  const faqIdx = homeContent.indexOf('aria-label="Frequently asked questions"');
-  const ctaIdx = homeContent.indexOf('aria-label="Open an account"');
-
-  assert(heroIdx !== -1 && dirIdx !== -1 && ratesIdx !== -1 && offersIdx !== -1 && whyIdx !== -1 && faqIdx !== -1 && ctaIdx !== -1,
-    'One or more of the 7 homepage sections is missing');
-  assert(heroIdx < dirIdx && dirIdx < ratesIdx && ratesIdx < offersIdx && offersIdx < whyIdx && whyIdx < faqIdx && faqIdx < ctaIdx,
-    'Homepage sections are not in canonical reading order');
+it('Homepage sections have accessible names in visual reading order', () => {
+  // JSX event handlers can contain "=>" before the aria-label.
+  const labels = [...homeContent.matchAll(/<section\b[^<]*?aria-label="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(labels, [
+    'FinEdge Highlight Carousel', 'Explore products', 'Why FinEdge Features',
+    'Financial Calculators', 'Digital Banking',
+  ]);
+  assert.equal((homeContent.match(/<section\b/g) || []).length, labels.length);
+  assert(homeContent.includes('aria-label="Previous hero slide"'));
+  assert(homeContent.includes('aria-label="Next hero slide"'));
 });
 
 it('CardsPage & AccountsPage comparison tables contain sticky first column', () => {

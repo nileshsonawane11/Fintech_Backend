@@ -12,7 +12,6 @@ import {
   EmptyState,
   PageLoading,
   Modal,
-  Checkbox,
   useToast,
 } from '../../../components/ui.jsx';
 import {
@@ -21,15 +20,9 @@ import {
 } from '../../../services/managerService.js';
 import {
   KeyRound,
-  ShieldCheck,
-  ShieldAlert,
   Plus,
   Trash2,
-  CheckCircle2,
-  AlertTriangle,
   RotateCcw,
-  Sliders,
-  Layers,
   ChevronRight,
 } from 'lucide-react';
 
@@ -253,7 +246,7 @@ export default function ManagerRolesPermissionsSection() {
                     onClick={() => setSelectedRoleId(r.id)}
                     className={`group relative flex items-start justify-between p-3.5 rounded-xl border transition-all cursor-pointer ${
                       isSelected
-                        ? 'bg-bank-primary border-bank-primary text-white shadow-xs'
+                        ? 'bg-gradient-to-br from-[#981a1d] via-[#4a0d10] to-[#111111] border-transparent text-white shadow-md'
                         : 'bg-white border-ink-100 hover:border-bank-primary-border text-ink-900'
                     }`}
                   >
@@ -266,7 +259,7 @@ export default function ManagerRolesPermissionsSection() {
                           <span
                             className={`inline-flex items-center px-1.5 py-0.2 rounded text-xs font-semibold uppercase tracking-wider ${
                               isSelected
-                                ? 'bg-bank-primary/20 text-bank-primary border border-bank-primary-border'
+                                ? 'bg-white/15 text-white border border-white/25'
                                 : 'bg-porcelain-100 text-ink-600 border border-ink-200'
                             }`}
                           >
@@ -287,7 +280,7 @@ export default function ManagerRolesPermissionsSection() {
                       <p className={`text-xs mt-0.5 line-clamp-1 ${isSelected ? 'text-white/80' : 'text-ink-500'}`}>
                         {r.description || r.id}
                       </p>
-                      <p className={`text-xs font-mono mt-1 ${isSelected ? 'text-bank-primary' : 'text-ink-600'}`}>
+                      <p className={`text-xs font-mono mt-1 ${isSelected ? 'text-white/90' : 'text-ink-600'}`}>
                         {(r.permissions || []).length} / {permissionCatalog.length} permissions
                       </p>
                     </div>
@@ -308,7 +301,7 @@ export default function ManagerRolesPermissionsSection() {
                           <Trash2 className="h-4 w-4" />
                         </button>
                       )}
-                      <ChevronRight className={`h-4 w-4 ${isSelected ? 'text-bank-primary' : 'text-ink-300'}`} />
+                      <ChevronRight className={`h-4 w-4 ${isSelected ? 'text-white' : 'text-ink-300'}`} />
                     </div>
                   </div>
                 );
@@ -391,7 +384,7 @@ export default function ManagerRolesPermissionsSection() {
                             return (
                               <label
                                 key={p.code}
-                                className={`flex items-start gap-2.5 p-2 rounded-lg border transition-colors cursor-pointer ${
+                                className={`min-w-0 flex items-start gap-2.5 p-2.5 rounded-lg border transition-colors cursor-pointer ${
                                   isChecked
                                     ? 'bg-bank-primary-light/50 border-bank-primary-border'
                                     : 'bg-white border-ink-100 hover:border-ink-200'

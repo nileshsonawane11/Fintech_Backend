@@ -22,7 +22,7 @@ const BTN_VARIANTS = {
 };
 
 export function Button({ as: Component = 'button', variant = 'primary', size = 'md', loading = false, disabled, className = '', children, ...props }) {
-  const sizes = { sm: 'min-h-[40px] px-5 text-xs', md: 'min-h-[44px] px-6 text-sm', lg: 'min-h-12 px-8 text-sm' };
+  const sizes = { sm: 'min-h-[44px] px-5 text-xs', md: 'min-h-[44px] px-6 text-sm', lg: 'min-h-12 px-8 text-sm' };
   return (
     <Component
       className={`btn-press inline-flex select-none items-center justify-center gap-2 rounded-full font-semibold transition-[color,background-color,border-color,transform] duration-150 ease-out active:translate-y-px disabled:pointer-events-none disabled:opacity-50 ${sizes[size]} ${BTN_VARIANTS[variant] || BTN_VARIANTS.primary} ${className}`}
@@ -132,18 +132,18 @@ export function Card({ className = '', children, ...props }) {
 
 export function SectionHeader({ eyebrow, title, description, action, titleAs: TitleTag = 'h2', reveal = false }) {
   const content = (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-ink-100 pb-4">
       <div>
         {eyebrow && (
-          <p className={`${reveal ? 'reveal-eyebrow-line ' : ''}mb-1 text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary`}>
+          <p className={`${reveal ? 'reveal-eyebrow-line ' : ''}mb-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-bank-primary/85`}>
             {eyebrow}
           </p>
         )}
-        <TitleTag className={`${reveal ? 'reveal-title ' : ''}font-sans text-2xl font-semibold text-ink-900 sm:text-3xl`}>
+        <TitleTag className={`${reveal ? 'reveal-title ' : ''}font-sans text-xl font-semibold tracking-tight text-ink-900 sm:text-2xl`}>
           {title}
         </TitleTag>
         {description && (
-          <p className={`${reveal ? 'reveal-description ' : ''}mt-1.5 max-w-2xl text-sm leading-relaxed text-ink-600`}>
+          <p className={`${reveal ? 'reveal-description ' : ''}mt-1 max-w-2xl text-[13px] leading-relaxed text-ink-500`}>
             {description}
           </p>
         )}
@@ -162,7 +162,7 @@ export function SectionHeader({ eyebrow, title, description, action, titleAs: Ti
 
 const STATUS_TONES = {
   success: ['APPROVED', 'ACTIVE', 'VERIFIED', 'SUCCESS', 'ISSUED', 'DISBURSED', 'RESOLVED', 'COMPLETED', 'OPEN_ACCOUNT'],
-  warning: ['PENDING', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'INFO_REQUIRED', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'SUBMITTED', 'PENDING_AUTHORIZATION'],
+  warning: ['PENDING', 'PENDING_ACTIVATION', 'INACTIVE', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'INFO_REQUIRED', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER', 'SUBMITTED', 'PENDING_AUTHORIZATION'],
   danger: ['REJECTED', 'DECLINED', 'FAILED', 'BLOCKED', 'DENIED'],
   info: ['OPEN', 'NOT_STARTED'],
 };
@@ -202,16 +202,23 @@ export function Badge({ tone = 'neutral', children, className = '' }) {
 /* ---------------- Empty states ---------------- */
 
 export function EmptyState({ icon: Icon, title, body, action, variant = 'empty' }) {
+  const isError = variant === 'error';
   return (
-    <div className={`rounded-xl border border-dashed px-6 py-10 text-center ${variant === 'error' ? 'border-danger-600/40 bg-danger-50/50' : 'border-ink-200 bg-porcelain-50'}`}>
-      {Icon && (
-        <div className={`mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full ${variant === 'error' ? 'bg-danger-50 text-danger-600' : 'bg-bank-primary-light text-bank-primary'}`}>
-          <Icon className="h-5 w-5" aria-hidden />
+    <div className={`rounded-lg border px-5 py-7 ${isError ? 'border-danger-600/30 bg-danger-50/40' : 'border-ink-200/80 bg-white'}`}>
+      <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3.5">
+          {Icon && (
+            <div className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border ${isError ? 'border-danger-600/20 bg-danger-50 text-danger-600' : 'border-ink-200 bg-porcelain-50 text-ink-600'}`}>
+              <Icon className="h-4 w-4" aria-hidden />
+            </div>
+          )}
+          <div>
+            <p className="text-sm font-semibold text-ink-900">{title}</p>
+            {body && <p className="mt-0.5 max-w-lg text-[13px] leading-relaxed text-ink-500">{body}</p>}
+          </div>
         </div>
-      )}
-      <p className="text-sm font-semibold text-ink-800">{title}</p>
-      {body && <p className="mx-auto mt-1 max-w-sm text-[13px] leading-relaxed text-ink-500">{body}</p>}
-      {action && <div className="mt-4">{action}</div>}
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
     </div>
   );
 }
@@ -223,12 +230,12 @@ export function Table({ columns, rows, rowKey, onRowClick, empty, minWidthClass 
   return (
     <>
       {/* Desktop / Tablet Contained Table */}
-      <div className="hidden sm:block overflow-x-auto rounded-xl border border-ink-200/80 bg-white shadow-xs">
+      <div className="hidden sm:block overflow-x-auto rounded-lg border border-ink-200/80 bg-white">
         <table className={`w-full ${minWidthClass} border-collapse text-left text-sm`}>
           <thead>
-            <tr className="border-b border-ink-200 bg-porcelain-100">
+            <tr className="border-b border-ink-200 bg-porcelain-50/80">
               {columns.map((c) => (
-                <th key={c.key} className={`px-4 py-3 text-xs font-semibold uppercase tracking-wider text-ink-600 ${c.align === 'right' ? 'text-right' : ''} ${c.className || ''}`}>
+                <th key={c.key} className={`px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-ink-500 ${c.align === 'right' ? 'text-right' : ''} ${c.className || ''}`}>
                   {c.label}
                 </th>
               ))}
@@ -239,10 +246,10 @@ export function Table({ columns, rows, rowKey, onRowClick, empty, minWidthClass 
               <tr
                 key={idx}
                 onClick={onRowClick ? () => onRowClick(row) : undefined}
-                className={`border-b border-ink-100 last:border-0 ${onRowClick ? 'cursor-pointer hover:bg-porcelain-50/80 transition-colors' : 'hover:bg-porcelain-50/50 transition-colors'}`}
+                className={`border-b border-ink-100 last:border-0 ${onRowClick ? 'cursor-pointer hover:bg-bank-primary/[0.025] transition-colors' : 'hover:bg-porcelain-50/50 transition-colors'}`}
               >
                 {columns.map((c) => (
-                  <td key={c.key} className={`px-4 py-3.5 align-top text-ink-800 ${c.align === 'right' ? 'text-right tnum' : ''} ${c.className || ''}`}>
+                  <td key={c.key} className={`px-4 py-3 align-top text-ink-800 ${c.align === 'right' ? 'text-right tnum' : ''} ${c.className || ''}`}>
                     {c.render ? c.render(row) : row[c.key]}
                   </td>
                 ))}
@@ -310,7 +317,7 @@ export function Tabs({ tabs, active, onChange }) {
         >
           {t.label}
           {typeof t.count === 'number' && (
-            <span className={`ml-2 rounded-full px-1.5 py-0.5 text-xs font-semibold ${active === t.id ? 'bg-bank-primary-light text-bank-primary' : 'bg-ink-100 text-ink-600'}`}>
+            <span className={`ml-2 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tnum ${active === t.id ? 'bg-bank-primary-light text-bank-primary' : 'bg-ink-100 text-ink-600'}`}>
               {t.count}
             </span>
           )}
@@ -387,6 +394,22 @@ export function Stepper({ steps, horizontalOnMobile = false }) {
 
 /* ---------------- Modal ---------------- */
 
+export function lockBodyScroll() {
+  const count = Number(document.body.dataset.scrollLockCount || 0) + 1;
+  document.body.dataset.scrollLockCount = String(count);
+  document.body.style.overflow = 'hidden';
+}
+
+export function unlockBodyScroll() {
+  const nextCount = Math.max(0, Number(document.body.dataset.scrollLockCount || 1) - 1);
+  if (nextCount === 0) {
+    document.body.style.overflow = '';
+    delete document.body.dataset.scrollLockCount;
+  } else {
+    document.body.dataset.scrollLockCount = String(nextCount);
+  }
+}
+
 export function Modal({ open, isOpen, onClose, title, children, footer, wide = false, maxW }) {
   const isActualOpen = Boolean(open ?? isOpen);
   const ref = useRef(null);
@@ -397,9 +420,7 @@ export function Modal({ open, isOpen, onClose, title, children, footer, wide = f
   useEffect(() => {
     if (!isActualOpen) return undefined;
     openerRef.current = document.activeElement;
-    const count = Number(document.body.dataset.scrollLockCount || 0) + 1;
-    document.body.dataset.scrollLockCount = String(count);
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const onKey = (e) => { if (e.key === 'Escape') onCloseRef.current?.(); };
     document.addEventListener('keydown', onKey);
     const el = ref.current;
@@ -409,13 +430,7 @@ export function Modal({ open, isOpen, onClose, title, children, footer, wide = f
       if (focusables?.length) focusables[0].focus();
     }
     return () => {
-      const nextCount = Math.max(0, Number(document.body.dataset.scrollLockCount || 1) - 1);
-      if (nextCount === 0) {
-        document.body.style.overflow = '';
-        delete document.body.dataset.scrollLockCount;
-      } else {
-        document.body.dataset.scrollLockCount = String(nextCount);
-      }
+      unlockBodyScroll();
       document.removeEventListener('keydown', onKey);
       if (openerRef.current && typeof openerRef.current.focus === 'function') {
         openerRef.current.focus();
@@ -461,22 +476,31 @@ export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([]);
   const push = useCallback((toast) => {
     const id = ++toastSeq;
-    setToasts((t) => [...t, { id, tone: 'success', ...toast }]);
-    if (toast.tone !== 'error') {
-      setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
+    const item = { id, tone: 'success', ...toast };
+    setToasts((t) => {
+      const filtered = t.filter(
+        (x) => !(x.tone === item.tone && x.title === item.title && x.body === item.body),
+      );
+      return [...filtered, item];
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('finedge:toast', {
+        detail: { ...item, at: new Date().toISOString() },
+      }));
     }
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
   }, []);
   const dismiss = useCallback((id) => setToasts((t) => t.filter((x) => x.id !== id)), []);
   const icons = { success: CheckCircle2, error: XCircle, info: Info };
   const toneCls = {
-    success: 'border-success-600/30 text-success-600',
-    error: 'border-danger-600/30 text-danger-600',
-    info: 'border-midnight-300 text-midnight-700',
+    success: 'border-success-600/30 border-l-4 border-l-success-600 text-success-600',
+    error: 'border-danger-600/30 border-l-4 border-l-danger-600 text-danger-600',
+    info: 'border-midnight-300 border-l-4 border-l-bank-primary text-midnight-700',
   };
   return (
     <ToastCtx.Provider value={{ toast: push, addToast: (msg, tone = 'info') => push(typeof msg === 'string' ? { body: msg, tone: tone === 'danger' ? 'error' : tone } : { ...msg, tone: msg.tone === 'danger' ? 'error' : (msg.tone || tone) }) }}>
       {children}
-      <div className="pointer-events-none fixed right-4 top-4 z-[60] flex w-[min(92vw,360px)] flex-col gap-2" aria-live="polite">
+      <div className="pointer-events-none fixed right-4 top-16 z-[70] flex w-[min(92vw,380px)] flex-col gap-2" aria-live="polite">
         {toasts.map((t) => {
           const Icon = icons[t.tone] || Info;
           return (

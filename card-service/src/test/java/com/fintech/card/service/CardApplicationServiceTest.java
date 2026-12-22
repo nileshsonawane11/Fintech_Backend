@@ -311,10 +311,10 @@ class CardApplicationServiceTest {
 
         when(idempotencyKeyRepository.findByIdempotencyKey("idem-001")).thenReturn(Optional.empty());
         when(accountServiceClient.getAccountVerification(accountId)).thenReturn(otherCustomerAccount);
-        when(customerServiceClient.getAddressVerification(addressId)).thenReturn(createValidAddress());
 
         assertThrows(AccountOwnershipMismatchException.class, () ->
                 cardApplicationService.applyForCard(customerId, "idem-001", request));
+        verifyNoInteractions(customerServiceClient);
     }
 
     @Test

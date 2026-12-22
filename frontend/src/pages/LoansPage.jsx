@@ -1,3 +1,4 @@
+import { useLoanCatalogue } from '../lib/useLoanCatalogue.js';
 import Reveal from '../components/Reveal.jsx';
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -29,6 +30,7 @@ function tenureLabel(minMonths, maxMonths) {
 }
 
 export default function LoansPage() {
+  const catalogue = useLoanCatalogue();
   const { user } = useAuth();
   const navigate = useNavigate();
   const handleApply = (loan) => {
@@ -70,6 +72,7 @@ export default function LoansPage() {
       <section className="py-14 bg-white">
         <div className="idfc-container mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {catalogue !== 'ready' && <p role="status">{catalogue === 'loading' ? 'Loading loans...' : 'Loan products are currently unavailable. Please try again later.'}</p>}
             {LOANS.map((loan, idx) => {
               const Icon = LOAN_ICONS[loan.slug] || Landmark;
               return (
@@ -82,11 +85,11 @@ export default function LoansPage() {
                     {/* Top Content */}
                     <div className="relative z-10">
                       <div className="flex items-center justify-between gap-2 mb-3">
-                        <span className="text-[11px] font-bold uppercase tracking-wider text-blue-200/80 bg-white/10 px-2.5 py-0.5 rounded-full">
+                        <span className="text-xs font-bold uppercase tracking-wider text-blue-200/80 bg-white/10 px-2.5 py-0.5 rounded-full">
                           Retail Loan
                         </span>
                         {loan.maxLtvPct && (
-                          <span className="text-[11px] font-semibold text-blue-200/90">
+                          <span className="text-xs font-semibold text-blue-200/90">
                             Up to {loan.maxLtvPct}% LTV
                           </span>
                         )}

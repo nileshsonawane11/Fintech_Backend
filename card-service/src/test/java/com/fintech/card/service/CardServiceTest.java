@@ -46,6 +46,7 @@ class CardServiceTest {
         Card card = new Card();
         card.setId("uuid-1");
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setCardType("CREDIT");
         card.setCardNumber("4532123456781234");
@@ -87,6 +88,7 @@ class CardServiceTest {
     void testBlockCard_Success() {
         Card card = new Card();
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setStatus("ACTIVE");
 
@@ -109,6 +111,7 @@ class CardServiceTest {
     void testBlockCard_AlreadyBlocked_ThrowsConflict() {
         Card card = new Card();
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setStatus("BLOCKED");
 
@@ -126,6 +129,7 @@ class CardServiceTest {
     void testUpdateControls_WithFrontendNestedControlsAndLimits() {
         Card card = new Card();
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setStatus("ACTIVE");
 
@@ -155,6 +159,7 @@ class CardServiceTest {
     void testPayCard_Success() {
         Card card = new Card();
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setStatus("ACTIVE");
 
@@ -176,6 +181,7 @@ class CardServiceTest {
     void testGetCardById_MatchesByIdentitySubject() {
         Card card = new Card();
         card.setCardId("CARD-3001");
+        card.setMaskedCardNumber("************1234");
         card.setCustomerId("CUS-100234");
         card.setIdentitySubject("auth0|vikram");
         card.setStatus("ACTIVE");

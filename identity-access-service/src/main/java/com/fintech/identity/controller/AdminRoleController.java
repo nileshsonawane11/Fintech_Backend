@@ -55,6 +55,30 @@ public class AdminRoleController {
                 .toList();
     }
 
+    public record RoleWithPermissions(UUID id, String name, String description,
+                                      java.time.Instant createdAt, List<String> permissions) {}
+
+    @GetMapping("/with-permissions")
+    @Transactional(readOnly = true)
+    public List<RoleWithPermissions> getRolesWithPermissions() {
+        List<RoleEntity> roles = roleRepository.findAll();
+        if (roles.isEmpty()) return List.of();
+
+        List<RolePermission> links = rolePermissionRepository.findByIdRoleIdIn(
+                roles.stream().map(RoleEntity::getId).toList());
+        Set<UUID> ids = links.stream().map(RolePermission::getPermissionId).collect(Collectors.toSet());
+        Map<UUID, String> codes = permissionRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(PermissionEntity::getId, PermissionEntity::getCode));
+        Map<UUID, List<String>> byRole = new HashMap<>();
+        for (RolePermission link : links) {
+            String code = Objects.requireNonNull(codes.get(link.getPermissionId()), "Missing permission");
+            byRole.computeIfAbsent(link.getRoleId(), ignored -> new ArrayList<>()).add(code);
+        }
+        return roles.stream().map(role -> new RoleWithPermissions(
+                role.getId(), role.getName(), role.getDescription(), role.getCreatedAt(),
+                byRole.getOrDefault(role.getId(), List.of()))).toList();
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('ROLE_MANAGE')")

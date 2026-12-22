@@ -161,7 +161,7 @@ public class AccountServiceClientImpl implements AccountServiceClient {
     }
 
     @Override
-    public void validateCustomerOwnership(String accountId, String identitySubject) {
+    public AccountDetailsDto getOwnedAccount(String accountId, String identitySubject) {
         if (identitySubject == null || identitySubject.isBlank()) {
             throw LedgerException.unauthorized("Authentication required: missing identity subject");
         }
@@ -169,11 +169,10 @@ public class AccountServiceClientImpl implements AccountServiceClient {
         AccountDetailsDto account = getAccount(accountId);
 
         // Ownership validation MUST strictly compare JWT identity_subject with Account's identitySubject
-        if (account.identitySubject() != null && !account.identitySubject().equalsIgnoreCase(identitySubject)) {
-            log.warn("Customer ownership mismatch: account={}, accountIdentitySubject={}, jwtIdentitySubject={}",
-                    accountId, account.identitySubject(), identitySubject);
-            throw LedgerException.accountOwnershipMismatch("Access denied: You do not own account " + accountId);
+        if (account == null || !identitySubject.equals(account.identitySubject())) {
+            throw LedgerException.accountOwnershipMismatch("Access denied: You do not own this account");
         }
+        return account;
     }
 
     @Override

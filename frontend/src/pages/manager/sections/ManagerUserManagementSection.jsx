@@ -5,7 +5,6 @@ import { useAuth } from '../../../context/AuthContext.jsx';
 import {
   SectionHeader,
   Card,
-  Badge,
   Button,
   Input,
   Select,
@@ -15,6 +14,8 @@ import {
   Modal,
   Table,
   StatusChip,
+  lockBodyScroll,
+  unlockBodyScroll,
   useToast,
 } from '../../../components/ui.jsx';
 
@@ -25,22 +26,10 @@ import {
 } from '../../../services/managerService.js';
 import {
   Users,
-  ShieldCheck,
-  ShieldAlert,
-  KeyRound,
-  Lock,
   Search,
   Plus,
-  CheckCircle2,
   X,
   AlertTriangle,
-  ArrowRight,
-  ChevronRight,
-  ChevronDown,
-  Check,
-  Mail,
-  Phone,
-  Briefcase,
   Sliders,
 } from 'lucide-react';
 
@@ -149,8 +138,7 @@ export default function ManagerUserManagementSection() {
 
   useEffect(() => {
     if (!selectedUser) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const onKey = (e) => {
       if (e.key === 'Escape' && !overrideModalOpen && !roleModalOpen && !statusModalOpen) {
         closeDrawer();
@@ -158,7 +146,7 @@ export default function ManagerUserManagementSection() {
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockBodyScroll();
       document.removeEventListener('keydown', onKey);
     };
   }, [selectedUser, overrideModalOpen, roleModalOpen, statusModalOpen]);

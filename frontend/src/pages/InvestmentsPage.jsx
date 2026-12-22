@@ -115,7 +115,7 @@ export default function InvestmentsPage() {
                   {/* Top Content */}
                   <div className="relative z-10">
                     <div className="flex items-center justify-between gap-2 mb-3">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-purple-200/90 bg-white/10 px-2.5 py-0.5 rounded-full">
+                      <span className="text-xs font-bold uppercase tracking-wider text-purple-200/90 bg-white/10 px-2.5 py-0.5 rounded-full">
                         {badge}
                       </span>
                       <span className="text-xs text-purple-200/70">{tenure}</span>
@@ -138,7 +138,7 @@ export default function InvestmentsPage() {
                     </div>
 
                     {prod.slug === 'systematic-investment-plan' && (
-                      <div className="mt-3 flex items-start gap-1.5 text-[11px] text-amber-200/90 bg-amber-500/10 p-2 rounded-lg border border-amber-400/20">
+                      <div className="mt-3 flex items-start gap-1.5 text-xs text-amber-200/90 bg-amber-500/10 p-2 rounded-lg border border-amber-400/20">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
                         <span>Market-linked investments are subject to market risks. Past returns do not assure future performance.</span>
                       </div>

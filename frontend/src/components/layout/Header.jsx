@@ -1,8 +1,8 @@
+import { useLoanCatalogue } from '../../lib/useLoanCatalogue.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ChevronDown,
-  Landmark,
   Menu,
   X,
   ArrowRight,
@@ -292,7 +292,7 @@ export function Logo({ light = false, isScrolled = false, isHero = false }) {
         <span className={`block font-sans text-xl font-extrabold leading-none tracking-tight transition-colors ${showWhiteText ? 'text-white' : 'text-gray-950'}`}>
           FinEdge
         </span>
-        <span className="text-[10px] uppercase font-bold tracking-[0.2em] text-[#981a1d] block mt-0.5 leading-none">
+        <span className="text-xs uppercase font-bold tracking-[0.2em] text-[#981a1d] block mt-0.5 leading-none">
           BANK
         </span>
       </div>
@@ -301,6 +301,7 @@ export function Logo({ light = false, isScrolled = false, isHero = false }) {
 }
 
 export const Header = () => {
+  useLoanCatalogue();
   const [openMenu, setOpenMenu] = useState(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobileAccordion, setMobileAccordion] = useState(null);
@@ -1151,7 +1152,7 @@ export const Header = () => {
             window.location.href = '/#product-tabs';
           }
         }}
-        className="fixed right-0 top-1/2 -translate-y-1/2 z-40 bg-[#c59a3f] hover:bg-[#b88c32] text-black font-extrabold text-[11px] uppercase tracking-wider py-4 px-2.5 rounded-l-2xl shadow-2xl border-l border-t border-b border-amber-600/30 hidden sm:flex flex-col items-center gap-1.5 cursor-pointer transition-all hover:-translate-x-1 select-none"
+        className="fixed right-0 top-1/2 -translate-y-1/2 z-40 bg-[#c59a3f] hover:bg-[#b88c32] text-black font-extrabold text-xs uppercase tracking-wider py-4 px-2.5 rounded-l-2xl shadow-2xl border-l border-t border-b border-amber-600/30 hidden sm:flex flex-col items-center gap-1.5 cursor-pointer transition-all hover:-translate-x-1 select-none"
         title="Apply Now"
         role="button"
         tabIndex={0}
@@ -1183,7 +1184,7 @@ export const Header = () => {
           aria-label="Scroll back to top"
         >
           <span className="text-xs font-bold leading-none">↑</span>
-          <span className="text-[9px] font-bold tracking-wider leading-none mt-0.5">TOP</span>
+          <span className="text-xs font-bold tracking-wider leading-none mt-0.5">TOP</span>
         </button>
       )}
 

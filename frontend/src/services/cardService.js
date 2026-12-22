@@ -22,7 +22,8 @@ export const cardService = {
   },
 
   // Apply for Card (Section 7.1)
-  async applyForCard({ cardType, cardName, productSlug, linkedAccountId, requestedLimit, deliveryAddressId = 'ADDR-1001', ...rest }) {
+  async applyForCard({ cardType, cardName, productSlug, linkedAccountId, requestedLimit, deliveryAddressId, ...rest }) {
+    if (!deliveryAddressId) throw new Error('A delivery address is required.');
     return apiRequest('/api/v1/cards/applications', {
       method: 'POST',
       body: JSON.stringify({
@@ -49,6 +50,20 @@ export const cardService = {
   async unblockCard(cardId) {
     return apiRequest(`/api/v1/cards/${cardId}/unblock`, {
       method: 'POST'
+    });
+  },
+
+  async activateCard(cardId, { pin } = {}) {
+    return apiRequest(`/api/v1/cards/${cardId}/activate`, {
+      method: 'POST',
+      body: JSON.stringify({ pin })
+    });
+  },
+
+  async changePin(cardId, { oldPin, newPin } = {}) {
+    return apiRequest(`/api/v1/cards/${cardId}/pin`, {
+      method: 'POST',
+      body: JSON.stringify({ oldPin, newPin })
     });
   },
 

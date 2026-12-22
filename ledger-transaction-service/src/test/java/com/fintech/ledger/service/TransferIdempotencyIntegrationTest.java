@@ -62,6 +62,9 @@ class TransferIdempotencyIntegrationTest {
     private static final String CUSTOMER_SUBJECT = "cust-subject-1";
 
     @Autowired
+    private BalanceService balanceService;
+
+    @Autowired
     private TransferService transferService;
 
     @Autowired
@@ -114,6 +117,21 @@ class TransferIdempotencyIntegrationTest {
         when(accountServiceClient.getAccount(DST_ACCOUNT)).thenReturn(dstDto);
         when(accountServiceClient.getActiveHoldAmount(SRC_ACCOUNT)).thenReturn(BigDecimal.ZERO);
         doNothing().when(accountServiceClient).validateCustomerOwnership(eq(SRC_ACCOUNT), eq(CUSTOMER_SUBJECT));
+    }
+
+    @Test
+    void bulkBalancesAgreeWithPostedEntriesWhenASnapshotIsMissing() {
+        var request = new TransferRequest(
+                SRC_ACCOUNT, DST_ACCOUNT, new BigDecimal("2500.00"), "INR", "Invoice", "REF-BULK");
+        transferService.initiateTransfer(request, CUSTOMER_SUBJECT, "idem-bulk-" + UUID.randomUUID(), "corr-bulk");
+        var ids = List.of(SRC_ACCOUNT, DST_ACCOUNT, "ACC-EMPTY");
+        var balances = balanceService.customerLedgerBalances(ids);
+        assertEquals(0, new BigDecimal("47500").compareTo(balances.get(SRC_ACCOUNT)));
+        assertEquals(0, BigDecimal.ZERO.compareTo(balances.get("ACC-EMPTY")));
+        snapshotRepository.delete(snapshotRepository.findByAccountId(DST_ACCOUNT).orElseThrow());
+        var fallback = balanceService.customerLedgerBalances(ids);
+        assertEquals(0, new BigDecimal("2500").compareTo(fallback.get(DST_ACCOUNT)));
+        assertEquals(0, balances.get(SRC_ACCOUNT).compareTo(fallback.get(SRC_ACCOUNT)));
     }
 
     @Test

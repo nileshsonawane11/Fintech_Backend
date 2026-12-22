@@ -1,15 +1,10 @@
 import React, { useState } from 'react';
-import { 
-  Building2, 
-  Key, 
-  PlusCircle, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Lock, 
-  UserPlus, 
-  ShieldCheck, 
-  X
+import {
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  UserPlus,
+  X,
 } from 'lucide-react';
 
 export const ManagerStaffRbac = ({

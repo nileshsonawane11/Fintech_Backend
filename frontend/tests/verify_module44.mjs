@@ -176,7 +176,7 @@ const uiJsxPath = path.join(rootDir, 'src/components/ui.jsx');
 const uiJsxContent = fs.readFileSync(uiJsxPath, 'utf8');
 
 it('ApplyModal disables submit button during in-flight request (loading)', () => {
-  assert(applyModalContent.includes('disabled={loading || !isRequiredConsentMet}'),
+  assert(applyModalContent.includes('disabled={loading || verifyingIfsc || !isRequiredConsentMet}'),
     'ApplyModal submit button must be disabled when loading is true');
 });
 
@@ -226,7 +226,7 @@ for (const sec of managerSections) {
 console.log('\n--- Part 5: Staff Role Matrix (Module 39 Enforcement) ---');
 
 await itAsync('All five staff roles have accurate section access according to the Module 39 matrix', async () => {
-  const { hasSectionAccess } = await import('../src/services/managerBridge.js');
+  const { hasSectionAccess } = await import('../src/services/managerService.js');
 
   const roles = [
     { role: 'BANK_MANAGER', allowed: ['dashboard', 'kyc', 'accounts', 'loans', 'investments', 'cards', 'tickets', 'customers', 'audit', 'reports', 'staff'], denied: [] },

@@ -53,17 +53,18 @@ public class KycOperationsService {
             return Collections.emptyList();
         }
 
-        // 2. Fetch documents.
-        List<KycDocument> documents =
-                kycDocumentRepository.findAll();
-
-        // 3. Collect customer profile IDs.
+        // 2. Collect customer profile IDs.
         List<UUID> customerIds = kycCases.stream()
                 .map(KycCase::getCustomerProfile)
                 .filter(Objects::nonNull)
                 .map(CustomerProfile::getId)
                 .distinct()
                 .toList();
+
+        // 3. Fetch only documents belonging to the matched customer profiles.
+        List<KycDocument> documents = customerIds.isEmpty()
+                ? Collections.emptyList()
+                : kycDocumentRepository.findByCustomerProfile_IdIn(customerIds);
 
         // 4. Fetch address projections without entity getters.
         Map<UUID, List<CustomerAddressRepository.AddressDetails>>

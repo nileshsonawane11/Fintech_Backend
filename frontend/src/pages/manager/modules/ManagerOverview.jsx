@@ -1,17 +1,12 @@
 import React from 'react';
-import { 
-  Building2, 
-  Users, 
-  ShieldCheck, 
-  FileText, 
-  CreditCard, 
-  History, 
-  Clock, 
-  AlertTriangle, 
-  CheckCircle2, 
+import {
+  Building2,
+  Users,
+  ShieldCheck,
+  FileText,
+  CreditCard,
+  History,
   ArrowRight,
-  TrendingUp,
-  Activity
 } from 'lucide-react';
 
 export const ManagerOverview = ({

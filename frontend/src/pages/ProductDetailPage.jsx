@@ -1,49 +1,28 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useLoanCatalogue } from '../lib/useLoanCatalogue.js';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import {
-  ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
   FileText,
-  HelpCircle,
-  Info,
   ShieldCheck,
   Sparkles,
   SearchX,
-  SlidersHorizontal,
   Wallet,
   Landmark,
-  CreditCard,
-  Building2,
   PiggyBank,
   TrendingUp,
-  Percent,
-  Award,
-  AlertTriangle,
-  Lock,
 } from 'lucide-react';
-import { Button, Card, EmptyState, Table } from '../components/ui.jsx';
+import { Button, EmptyState } from '../components/ui.jsx';
 import { ApplyModal } from '../components/common/ApplyModal.jsx';
 import { CardVisual } from '../components/common/CardVisual.jsx';
 import { TiltCard } from '../components/TiltCard.jsx';
-import {
-  RATE_DISCLAIMER,
-  SAVINGS_SLABS,
-  getProductBySlug,
-  getProductsByCategory,
-  ALL_PRODUCTS,
-} from '../data/products.js';
+import { RATE_DISCLAIMER, SAVINGS_SLABS, getProductBySlug, getProductsByCategory } from '../data/products.js';
 import { formatINR, formatINRWhole, shortProductName } from '../lib/format.js';
-import {
-  calculateEMI,
-  calculateFD,
-  calculateRD,
-  calculateSIP,
-  calculateSSY,
-} from '../lib/finance.js';
+import { calculateEMI, calculateFD } from '../lib/finance.js';
 
 const CATEGORY_MAP = {
   accounts: { category: 'account', base: '/accounts', label: 'Accounts', singular: 'account' },
@@ -171,7 +150,7 @@ function IdftSliderControl({ label, value, min, max, step = 1, prefix = '₹', s
             background: `linear-gradient(to right, #981a1d 0%, #981a1d ${percent}%, #e5e7eb ${percent}%, #e5e7eb 100%)`,
           }}
         />
-        <div className="flex justify-between text-[11px] font-medium text-neutral-400 mt-1">
+        <div className="flex justify-between text-xs font-medium text-neutral-400 mt-1">
           <span>{prefix}{indianNumber.format(min)}{suffix}</span>
           <span>{prefix}{indianNumber.format(max)}{suffix}</span>
         </div>
@@ -386,7 +365,7 @@ function HeroProductCalculator({ product, onApplyWithFigures, isLogged }) {
 
       {/* Result Panel in Bold Red */}
       <div className="mt-5 rounded-xl bg-neutral-50 p-4 border border-neutral-200">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
+        <p className="text-xs font-bold uppercase tracking-wider text-neutral-500">
           {isFD ? 'Estimated Maturity Value' :
            isLoan ? 'Monthly EMI' :
            isAccount ? 'Annual Interest Earned' :
@@ -1041,7 +1020,7 @@ function RelatedProductsSection({ currentSlug, category, onApply, isLogged }) {
               className="rounded-2xl border border-neutral-200 bg-white p-5 shadow-xs hover:shadow-md transition-shadow flex flex-col justify-between"
             >
               <div>
-                <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-400">
+                <span className="text-xs font-bold uppercase tracking-wider text-neutral-400">
                   {p.category}
                 </span>
                 <h3 className="font-bold text-base text-neutral-900 mt-1 line-clamp-1">
@@ -1085,7 +1064,7 @@ function RelatedProductsSection({ currentSlug, category, onApply, isLogged }) {
 ========================================================================= */
 function StickySubNav({ sections, activeSection, onApply, ctaLabel }) {
   return (
-    <div className="sticky top-[72px] z-30 bg-white/95 backdrop-blur-md border-b border-neutral-200 shadow-xs">
+    <div className="static lg:sticky lg:top-24 z-30 bg-white/95 backdrop-blur-md border-b border-neutral-200 shadow-xs">
       <div className="idfc-container mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between h-14">
         {/* Anchor Links */}
         <nav className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
@@ -1095,7 +1074,7 @@ function StickySubNav({ sections, activeSection, onApply, ctaLabel }) {
               <a
                 key={sec.id}
                 href={`#${sec.id}`}
-                className={`whitespace-nowrap px-3 py-2 text-xs sm:text-sm font-semibold transition-all border-b-2 cursor-pointer ${
+                className={`min-h-[44px] inline-flex items-center whitespace-nowrap px-3 py-2 text-xs sm:text-sm font-semibold transition-all border-b-2 cursor-pointer ${
                   isActive
                     ? 'border-[#981a1d] text-[#981a1d] font-bold'
                     : 'border-transparent text-neutral-600 hover:text-neutral-900'
@@ -1135,6 +1114,7 @@ export default function ProductDetailPage({ category, categoryHint }) {
   const [investmentApplyState, setInvestmentApplyState] = useState(null);
   const [activeSection, setActiveSection] = useState('overview');
 
+  const catalogue = useLoanCatalogue();
   const product = getProductBySlug(slug);
 
   // Gating & Apply Handler
@@ -1189,6 +1169,9 @@ export default function ProductDetailPage({ category, categoryHint }) {
     return () => window.removeEventListener('scroll', handleScroll);
   }, []);
 
+  if (!product && categoryHint === 'Loans' && catalogue !== 'ready') {
+    return <p className="p-8" role="status">{catalogue === 'loading' ? 'Loading loan details...' : 'Loan details are currently unavailable.'}</p>;
+  }
   if (!product) {
     return (
       <div className="idfc-container mx-auto px-4 py-20 text-center">

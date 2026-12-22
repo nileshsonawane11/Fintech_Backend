@@ -1,7 +1,8 @@
+import { useLoanCatalogue } from '../lib/useLoanCatalogue.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Calculator, Info } from 'lucide-react';
-import { Card, Field, Input, SectionHeader } from '../components/ui.jsx';
+import { Card } from '../components/ui.jsx';
 import { formatINR, formatINRWhole, shortProductName } from '../lib/format.js';
 import {
   calculateEMI,
@@ -31,7 +32,7 @@ const TABS = [
   { id: 'ssy', label: 'SSY' },
 ];
 
-const HOME_LOAN = LOANS.find((l) => l.slug === 'home-loan') || LOANS[0];
+
 
 const indianNumber = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
 
@@ -127,7 +128,7 @@ function SliderControl({ label, value, min, max, step = 1, decimals = 0, suffix,
       <div className="flex items-center justify-between">
         <div>
           <label className="text-xs font-bold uppercase tracking-wider text-neutral-700 block">{label}</label>
-          {hint && <span className="text-[11px] text-neutral-400 font-normal">{hint}</span>}
+          {hint && <span className="text-xs text-neutral-400 font-normal">{hint}</span>}
         </div>
         <div className="flex items-center rounded-lg border border-neutral-300 bg-white px-2.5 py-1 shadow-xs focus-within:border-[#981a1d] focus-within:ring-1 focus-within:ring-[#981a1d]">
           <input
@@ -166,7 +167,7 @@ function SliderControl({ label, value, min, max, step = 1, decimals = 0, suffix,
             background: `linear-gradient(to right, #981a1d 0%, #981a1d ${percent}%, #e5e7eb ${percent}%, #e5e7eb 100%)`,
           }}
         />
-        <div className="flex justify-between text-[11px] font-medium text-neutral-400 mt-1">
+        <div className="flex justify-between text-xs font-medium text-neutral-400 mt-1">
           <span>{decimals > 0 ? min.toFixed(decimals) : indianNumber.format(min)}{suffix ? ` ${suffix}` : ''}</span>
           <span>{decimals > 0 ? max.toFixed(decimals) : indianNumber.format(max)}{suffix ? ` ${suffix}` : ''}</span>
         </div>
@@ -288,6 +289,7 @@ function ProportionBar({ aLabel, aValue, bLabel, bValue }) {
 // ---------------------------------------------------------------------------
 
 function EmiCalculator({ onOpenApply }) {
+  const HOME_LOAN = LOANS.find((l) => l.slug === 'home-loan') || LOANS[0];
   const [selectedLoanSlug, setSelectedLoanSlug] = useState('home-loan');
   const [loanMode, setLoanMode] = useState('emi'); // 'emi' | 'bullet' (Gold loan only)
   const [amount, setAmount] = useState(2500000);
@@ -297,7 +299,7 @@ function EmiCalculator({ onOpenApply }) {
 
   const selectedLoan = useMemo(
     () => LOANS.find((l) => l.slug === selectedLoanSlug) || HOME_LOAN,
-    [selectedLoanSlug],
+    [selectedLoanSlug, HOME_LOAN],
   );
 
   const handleLoanChange = (slug) => {
@@ -1068,6 +1070,7 @@ function SsyCalculator({ onOpenApply }) {
 // ---------------------------------------------------------------------------
 
 export default function CalculatorsPage() {
+  const catalogue = useLoanCatalogue();
   const [searchParams, setSearchParams] = useSearchParams();
   const requested = searchParams.get('tab');
   const active = TAB_IDS.includes(requested) ? requested : 'emi';
@@ -1112,7 +1115,7 @@ export default function CalculatorsPage() {
               onChange={(id) => setSearchParams({ tab: id }, { replace: true })}
             />
             <div key={active} className="mt-8 animate-calc-fade-rise motion-reduce:animate-none">
-              {active === 'emi' && <EmiCalculator onOpenApply={handleOpenApply} />}
+              {active === 'emi' && (catalogue === 'ready' ? <EmiCalculator onOpenApply={handleOpenApply} /> : <p role="status">{catalogue === 'loading' ? 'Loading loan rates...' : 'Loan rates are currently unavailable.'}</p>)}
               {active === 'fd' && <FdCalculator onOpenApply={handleOpenApply} />}
               {active === 'rd' && <RdCalculator onOpenApply={handleOpenApply} />}
               {active === 'sip' && <SipCalculator onOpenApply={handleOpenApply} />}

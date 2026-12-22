@@ -1,14 +1,11 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import React, { useState, useEffect } from 'react';
 import {
-  Sliders,
   ArrowLeftRight,
   Clock,
   AlertTriangle,
   Save,
-  CheckCircle2,
-  ShieldAlert,
-  Info
+  Info,
 } from 'lucide-react';
 import {
   Button,

@@ -9,7 +9,6 @@ import {
   FormError,
   OtpInput,
   ResendOtp,
-  Modal
 } from '../../components/ui.jsx';
 import {
   Lock,
@@ -21,9 +20,6 @@ import {
   CheckCircle2,
   ArrowLeft,
   ArrowRight,
-  KeyRound,
-  ChevronDown,
-  Info
 } from 'lucide-react';
 import { traceForm } from '../../lib/trace.js';
 
@@ -55,9 +51,14 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
 
   // Part 1(a): A logged-in user visiting /portal/login is redirected to their portal dashboard
   const submittingRef = useRef(false);
+  const clearedLocation = useRef(null);
   useEffect(() => {
     if (isSessionExpired) {
-      if (logout) logout();
+      // Clear a timed-out session once, including under Strict Mode and during sign-in.
+      if (clearedLocation.current !== location.key) {
+        clearedLocation.current = location.key;
+        logout?.();
+      }
       return;
     }
     if (submittingRef.current) return;
@@ -293,35 +294,125 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
   };
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] flex-col justify-center bg-porcelain-100 px-4 py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <BrandMark />
+    <div className="flex min-h-[calc(100vh-4rem)] flex-col justify-center bg-porcelain-100 px-4 py-10 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-5xl">
+        <div className="grid overflow-hidden rounded-2xl border border-ink-200/80 bg-white shadow-card lg:grid-cols-[1.02fr_1fr]">
+          {/* Left IDFC-style Brand & Security Panel */}
+          <div className="relative hidden lg:flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#981a1d] via-[#4c0d10] to-[#111111] p-10 text-white">
+            {/* Subtle Abstract Curved Vector Backdrop */}
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              viewBox="0 0 480 620"
+              preserveAspectRatio="xMidYMid slice"
+              fill="none"
+            >
+              <defs>
+                <radialGradient id="portal-glow-top" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(80 60) rotate(48) scale(320)">
+                  <stop stopColor="#ef4444" stopOpacity="0.25" />
+                  <stop offset="1" stopColor="#ef4444" stopOpacity="0" />
+                </radialGradient>
+                <radialGradient id="portal-glow-bottom" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(420 540) rotate(135) scale(300)">
+                  <stop stopColor="#b91c1c" stopOpacity="0.3" />
+                  <stop offset="1" stopColor="#111111" stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <rect width="480" height="620" fill="url(#portal-glow-top)" />
+              <rect width="480" height="620" fill="url(#portal-glow-bottom)" />
+              <path
+                d="M-30 460 C 110 360, 230 520, 390 380 C 450 325, 480 285, 515 260"
+                stroke="white"
+                strokeOpacity="0.12"
+                strokeWidth="1.5"
+              />
+              <path
+                d="M-30 500 C 125 395, 245 555, 410 415 C 460 370, 490 330, 520 305"
+                stroke="white"
+                strokeOpacity="0.07"
+                strokeWidth="1"
+              />
+              <circle cx="410" cy="510" r="175" stroke="white" strokeOpacity="0.08" strokeWidth="1" />
+              <circle cx="410" cy="510" r="120" stroke="white" strokeOpacity="0.1" strokeWidth="1" strokeDasharray="4 6" />
+            </svg>
 
-        <Card className="mt-8 p-6 sm:p-8 shadow-card border border-ink-100 bg-white">
-          {/* FormError placed above submit button per G.1 */}
-          {successMsg && (
-            <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
-              <span>{successMsg}</span>
+            <div className="relative z-10">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/20 bg-white/15 text-white backdrop-blur-sm">
+                  <Landmark className="h-5 w-5" aria-hidden />
+                </span>
+                <div>
+                  <p className="font-sans text-lg font-bold tracking-tight text-white">FinEdge Bank</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/75">NetBanking</p>
+                </div>
+              </div>
+
+              <h2 className="mt-10 font-sans text-3xl font-bold leading-snug tracking-tight text-white">
+                Banking built for speed, clarity, and control.
+              </h2>
+              <p className="mt-3 text-sm leading-relaxed text-white/80">
+                Manage your accounts, instant fund transfers, cards, loans, and deposits from one secure digital workspace.
+              </p>
+
+              <ul className="mt-8 space-y-3.5 text-sm text-white/90">
+                <li className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
+                  <span>Instant NEFT, IMPS &amp; UPI transfers</span>
+                </li>
+                <li className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
+                  <span>Real-time card activation, PIN &amp; channel controls</span>
+                </li>
+                <li className="flex items-center gap-3">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden />
+                  <span>256-bit TLS &amp; MFA-protected customer sessions</span>
+                </li>
+              </ul>
             </div>
-          )}
 
-          <div className="mb-5 grid grid-cols-2 rounded-lg bg-porcelain-100 p-1 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => switchMode('login')}
-              className={`rounded-md py-2 transition-colors ${mode === 'login' ? 'bg-white text-midnight-950 shadow-sm' : 'text-ink-500 hover:text-ink-800'}`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => switchMode('register')}
-              className={`rounded-md py-2 transition-colors ${mode === 'register' ? 'bg-white text-midnight-950 shadow-sm' : 'text-ink-500 hover:text-ink-800'}`}
-            >
-              Register
-            </button>
+            <div className="relative z-10 flex items-center justify-between border-t border-white/15 pt-5 text-xs text-white/75">
+              <span>Never share your password, OTP, or 4-digit card PIN.</span>
+              <span className="font-mono text-[11px] text-white/60">256-BIT TLS</span>
+            </div>
           </div>
+
+          {/* Right Form Panel */}
+          <div className="flex flex-col justify-center p-7 sm:p-10">
+            <div className="mb-6 lg:hidden">
+              <BrandMark />
+            </div>
+            <div className="hidden lg:block mb-6">
+              <h1 className="font-sans text-2xl font-bold text-ink-900">
+                {mode === 'register' || mode === 'register_otp' ? 'Open NetBanking Access' : 'Sign in to NetBanking'}
+              </h1>
+              <p className="mt-1 text-xs text-ink-500">
+                {mode === 'register' || mode === 'register_otp'
+                  ? 'Register with your mobile and email to get started.'
+                  : 'Enter your registered email or Customer ID to continue.'}
+              </p>
+            </div>
+            {successMsg && (
+              <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                <span>{successMsg}</span>
+              </div>
+            )}
+
+            <div className="mb-5 grid grid-cols-2 rounded-lg bg-porcelain-100 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className={`rounded-md py-2 transition-colors ${mode === 'login' ? 'bg-white text-midnight-950 shadow-sm' : 'text-ink-500 hover:text-ink-800'}`}
+              >
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('register')}
+                className={`rounded-md py-2 transition-colors ${mode === 'register' ? 'bg-white text-midnight-950 shadow-sm' : 'text-ink-500 hover:text-ink-800'}`}
+              >
+                Register
+              </button>
+            </div>
 
           {/* Mode 1: Standard Credentials Login */}
           {mode === 'login' && (
@@ -582,19 +673,19 @@ export const PortalLoginPage = ({ initialMode: propInitialMode } = {}) => {
               </Button>
             </div>
           )}
-        </Card>
+          </div>
+        </div>
 
-        
-        <p className="mt-6 text-center text-xs text-ink-500">
-          Bank staff member?{' '}
-          <Link to="/manager/login" className="font-medium text-bank-primary underline hover:text-bank-primary-hover">
-            Staff Operations Terminal →
-          </Link>
-        </p>
-        <div className="mt-4 flex justify-center">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
           <Button as={Link} to="/" variant="secondary" size="sm">
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to Portal
+            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to Home
           </Button>
+          <div className="flex items-center gap-3">
+            <span className="hidden sm:inline text-xs text-ink-500">FinEdge Bank employee?</span>
+            <Button as={Link} to="/manager/login" variant="secondary" size="sm">
+              <ShieldCheck className="h-4 w-4" aria-hidden /> Staff &amp; Admin Login
+            </Button>
+          </div>
         </div>
       </div>
     </div>

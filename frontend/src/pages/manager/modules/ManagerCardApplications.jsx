@@ -1,17 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  CreditCard, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Clock, 
-  Building, 
-  ChevronRight,
-  ShieldCheck,
-  X
-} from 'lucide-react';
+import { Search, CheckCircle2, X } from 'lucide-react';
 
 export const ManagerCardApplications = ({
   cardAppsQueue,

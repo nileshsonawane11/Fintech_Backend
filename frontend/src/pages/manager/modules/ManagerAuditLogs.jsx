@@ -1,15 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  History, 
-  Search, 
-  Filter, 
-  Download, 
-  CheckCircle2, 
-  XCircle, 
-  ShieldCheck, 
-  Lock, 
-  AlertCircle 
-} from 'lucide-react';
+import { Search, Download, CheckCircle2, XCircle } from 'lucide-react';
 
 export const ManagerAuditLogs = ({
   auditList

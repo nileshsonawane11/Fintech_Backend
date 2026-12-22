@@ -174,6 +174,35 @@ public class CardController {
         return ResponseEntity.ok(response);
     }
 
+    @PostMapping("/{cardId}/activate")
+    @Operation(summary = "Activate Issued Card & Set PIN",
+            description = "Activates a newly issued card (PENDING_ACTIVATION / INACTIVE) after setting a 4-digit PIN.")
+    public ResponseEntity<CardResponse> activateCard(
+            @AuthenticationPrincipal Jwt jwt,
+            @Parameter(description = "Card identifier", example = "CARD-3001")
+            @PathVariable String cardId,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        String identitySubject = jwt.getSubject();
+        String pin = body != null ? body.get("pin") : null;
+        CardResponse response = cardService.activateCard(identitySubject, cardId, pin);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/{cardId}/pin")
+    @Operation(summary = "Change Card PIN",
+            description = "Verifies the current 4-digit PIN and updates it to a new 4-digit PIN.")
+    public ResponseEntity<CardResponse> changePin(
+            @AuthenticationPrincipal Jwt jwt,
+            @Parameter(description = "Card identifier", example = "CARD-3001")
+            @PathVariable String cardId,
+            @RequestBody java.util.Map<String, String> body) {
+        String identitySubject = jwt.getSubject();
+        String oldPin = body != null ? body.get("oldPin") : null;
+        String newPin = body != null ? (body.get("newPin") != null ? body.get("newPin") : body.get("pin")) : null;
+        CardResponse response = cardService.changePin(identitySubject, cardId, oldPin, newPin);
+        return ResponseEntity.ok(response);
+    }
+
     @RequestMapping(value = "/{cardId}/controls", method = {RequestMethod.PUT, RequestMethod.POST})
     @Operation(summary = "Update Card Controls & Spending Limits",
             description = "Configures channel toggles (online, ATM, contactless, international) and daily spend/withdrawal limits.")

@@ -34,6 +34,24 @@ class AccountServiceClientImplTest {
     }
 
     @Test
+    void missingOwnerCannotAuthorizeCustomerAccess() {
+        mockServer.expect(requestTo("http://ACCOUNT-SERVICE/internal/api/v1/accounts/ACC-1001"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        assertFalse(client.verifyAccountOwnership("ACC-1001", "customer"));
+        mockServer.verify();
+    }
+
+    @Test
+    void ownershipCheckReturnsAccountWithoutASecondRequest() {
+        mockServer.expect(requestTo("http://ACCOUNT-SERVICE/internal/api/v1/accounts/ACC-1001"))
+                .andRespond(withSuccess("""
+                        {"identitySubject":"customer","currency":"INR"}
+                        """, MediaType.APPLICATION_JSON));
+        assertEquals("INR", client.getOwnedAccount("ACC-1001", "customer").currency());
+        mockServer.verify();
+    }
+
+    @Test
     @DisplayName("Hold Integration: Account with no holds returns zero active holds amount")
     void getActiveHoldAmount_withNoHolds_shouldReturnZero() {
         mockServer.expect(requestTo("http://ACCOUNT-SERVICE/internal/api/v1/accounts/ACC-1001/holds?limit=100&status=ACTIVE"))

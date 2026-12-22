@@ -8,14 +8,14 @@ import { Header } from './components/layout/Header';
 import { Footer } from './components/layout/Footer';
 import { RouteErrorBoundary, RouteSuspenseFallback } from './components/common/RouteErrorBoundary';
 
-// Public Catalogues & Marketing Routes (bundled in public chunk to guarantee 0 CLS, instant cold deep-links, and $\le 220$KB initial JS)
 import { HomePage } from './pages/HomePage';
-import { AccountsPage } from './pages/AccountsPage';
-import { LoansPage } from './pages/LoansPage';
-import { CardsPage } from './pages/CardsPage';
-import { InvestmentsPage } from './pages/InvestmentsPage';
-import { CalculatorsPage } from './pages/CalculatorsPage';
-import { ProductDetailPage } from './pages/ProductDetailPage';
+
+const AccountsPage = lazy(() => import('./pages/AccountsPage').then(m => ({ default: m.AccountsPage })));
+const LoansPage = lazy(() => import('./pages/LoansPage').then(m => ({ default: m.LoansPage })));
+const CardsPage = lazy(() => import('./pages/CardsPage').then(m => ({ default: m.CardsPage })));
+const InvestmentsPage = lazy(() => import('./pages/InvestmentsPage').then(m => ({ default: m.InvestmentsPage })));
+const CalculatorsPage = lazy(() => import('./pages/CalculatorsPage').then(m => ({ default: m.CalculatorsPage })));
+const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then(m => ({ default: m.ProductDetailPage })));
 
 // Lazy-loaded Legal & Regulatory Pages
 const PrivacyPolicyPage = lazy(() => import('./pages/legal/PrivacyPolicyPage').then(m => ({ default: m.PrivacyPolicyPage })));
@@ -45,10 +45,10 @@ const ProtectedRoute = ({ children }) => {
 
 // Manager Protected Route Guard
 const ManagerProtectedRoute = ({ children }) => {
-  const { isManagerAuthenticated, managerUser } = useAuth();
+  const { managerUser } = useAuth();
   const location = useLocation();
   const token = typeof localStorage !== 'undefined' ? localStorage.getItem('finedge_manager_token') : null;
-  if (!managerUser && !token) {
+  if (!managerUser || !token) {
     return <Navigate to="/manager/login" state={{ from: location }} replace />;
   }
   return children;

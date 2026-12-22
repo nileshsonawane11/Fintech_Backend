@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useLoanCatalogue } from '../lib/useLoanCatalogue.js';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
@@ -14,33 +15,30 @@ import {
   Lock,
   Percent,
   Sparkles,
-  CheckCircle2,
   PhoneCall,
   FileText,
-  BadgePercent,
   Coins,
   Building,
-  GraduationCap,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { Button } from '../components/ui.jsx';
-import { ApplyModal } from '../components/common/ApplyModal.jsx';
 import {
   ACCOUNTS,
   LOANS,
   CREDIT_CARDS,
-  DEBIT_CARDS,
   INVESTMENTS,
-  RATE_DISCLAIMER,
   BRAND,
   getProductBySlug,
   accountRateFact,
 } from '../data/products.js';
 import { ACCOUNT_ICONS, LOAN_ICONS, INVESTMENT_ICONS } from '../data/productIcons.js';
-import { formatINR, formatINRWhole, shortProductName } from '../lib/format.js';
+import { formatINRWhole, shortProductName } from '../lib/format.js';
 import { calculateEMI, calculateFD, calculateRD, calculateSIP } from '../lib/finance.js';
 
+const ApplyModal = React.lazy(() => import('../components/common/ApplyModal.jsx'));
+
 export function HomePage() {
+  const catalogue = useLoanCatalogue();
   const { user } = useAuth();
   const navigate = useNavigate();
 
@@ -88,7 +86,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-sm ml-auto p-6 rounded-3xl bg-black/45 backdrop-blur-md border border-white/20 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-amber-300">Peak Savings Rate</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-amber-300">Peak Savings Rate</span>
             <Percent className="w-5 h-5 text-amber-400" />
           </div>
           <div className="text-4xl sm:text-5xl font-black text-amber-100 tracking-tight">7.00% <span className="text-base font-semibold text-amber-300">p.a.</span></div>
@@ -114,7 +112,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-sm ml-auto p-6 rounded-3xl bg-black/45 backdrop-blur-md border border-sky-400/25 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-sky-300">Guaranteed Return</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-sky-300">Guaranteed Return</span>
             <ShieldCheck className="w-5 h-5 text-sky-400" />
           </div>
           <div className="text-4xl sm:text-5xl font-black text-white tracking-tight">7.45% <span className="text-base font-semibold text-sky-300">p.a.</span></div>
@@ -140,7 +138,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-xs ml-auto p-5 rounded-2xl bg-black/60 backdrop-blur-md border border-white/20 shadow-2xl space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-gray-300">Aura Metal Edition</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-gray-300">Aura Metal Edition</span>
             <CreditCard className="w-5 h-5 text-gray-200" />
           </div>
           <div className="text-3xl sm:text-4xl font-black text-white tracking-tight">Zero <span className="text-sm font-semibold text-gray-300">Annual Fee</span></div>
@@ -166,7 +164,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-sm ml-auto p-6 rounded-3xl bg-black/45 backdrop-blur-md border border-amber-500/25 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-amber-300">Instant Valuation</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-amber-300">Instant Valuation</span>
             <Coins className="w-5 h-5 text-amber-400" />
           </div>
           <div className="text-4xl sm:text-5xl font-black text-amber-100 tracking-tight">8.60% <span className="text-base font-semibold text-amber-300">p.a.</span></div>
@@ -192,7 +190,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-sm ml-auto p-6 rounded-3xl bg-black/45 backdrop-blur-md border border-sky-500/25 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-sky-300">Home Financing</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-sky-300">Home Financing</span>
             <Building className="w-5 h-5 text-sky-400" />
           </div>
           <div className="text-4xl sm:text-5xl font-black text-white tracking-tight">8.35% <span className="text-base font-semibold text-sky-300">p.a.</span></div>
@@ -218,7 +216,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-xs ml-auto p-5 rounded-2xl bg-black/60 backdrop-blur-md border border-purple-400/30 shadow-2xl space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-purple-300">Sukanya Samriddhi</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-purple-300">Sukanya Samriddhi</span>
             <Sparkles className="w-4 h-4 text-purple-400" />
           </div>
           <div className="text-3xl sm:text-4xl font-black text-white tracking-tight">8.05% <span className="text-sm font-semibold text-purple-300">p.a.</span></div>
@@ -244,7 +242,7 @@ export function HomePage() {
       renderVisual: () => (
         <div className="relative w-full max-w-sm ml-auto p-6 rounded-3xl bg-black/45 backdrop-blur-md border border-red-500/25 shadow-2xl space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-widest text-red-300">Regulatory Assurance</span>
+            <span className="text-xs font-bold uppercase tracking-widest text-red-300">Regulatory Assurance</span>
             <ShieldCheck className="w-5 h-5 text-red-400" />
           </div>
           <div className="text-4xl sm:text-5xl font-black text-white tracking-tight">₹5 Lakh <span className="text-base font-semibold text-red-300">DICGC</span></div>
@@ -275,10 +273,10 @@ export function HomePage() {
   const popularProducts = useMemo(() => {
     return [
       { product: getProductBySlug('everyday-savings'), category: 'account', colorClass: 'bg-[#981a1d]' },
-      { product: getProductBySlug('home-loan'), category: 'loan', colorClass: 'bg-[#0c2340]' },
+      { product: catalogue === 'ready' && getProductBySlug('home-loan'), category: 'loan', colorClass: 'bg-[#0c2340]' },
       { product: getProductBySlug('ashva-metal-card'), category: 'card', colorClass: 'bg-[#1e293b]' },
     ].filter((p) => p.product);
-  }, []);
+  }, [catalogue]);
 
   const getCardColorByCategory = (cat) => {
     switch (cat) {
@@ -529,7 +527,7 @@ export function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center my-auto">
             {/* Copy Left (~45-50%, vertically centred, left-aligned) */}
             <div className="lg:col-span-6 space-y-5 text-left">
-              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold tracking-widest uppercase bg-white/10 text-white border border-white/20 backdrop-blur-xs">
+              <span className="inline-block px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase bg-white/10 text-white border border-white/20 backdrop-blur-xs">
                 {currentSlide.category}
               </span>
               <h1 className="text-3xl sm:text-4xl lg:text-[46px] font-bold text-white leading-[1.18] tracking-tight">
@@ -542,7 +540,7 @@ export function HomePage() {
               {/* CTA Row: ONE solid red pill CTA + ONE white "Know More" text link beside it */}
               <div className="pt-2 flex flex-wrap items-center gap-4">
                 <Button
-                  onClick={() => handleApplyClick(currentSlide.product)}
+                  onClick={() => currentSlide.product ? handleApplyClick(currentSlide.product) : navigate('/loans')}
                   variant="primary"
                   size="lg"
                   className="shadow-lg shadow-red-950/60"
@@ -550,7 +548,7 @@ export function HomePage() {
                   {currentSlide.ctaText}
                 </Button>
                 <Link
-                  to={getProductRoute(currentSlide.product)}
+                  to={currentSlide.product ? getProductRoute(currentSlide.product) : '/loans'}
                   className="text-white hover:underline text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
                 >
                   <span>Know More</span>
@@ -600,7 +598,7 @@ export function HomePage() {
       {/* ====================================================================== */}
       {/* PART C: PRODUCT TABS + COLOUR-BLOCK CARDS (Overlapping Hero) */}
       {/* ====================================================================== */}
-      <section id="product-tabs" className="relative z-20 bg-white pb-20 pt-0">
+      <section id="product-tabs" aria-label="Explore products" className="relative z-20 bg-white pb-20 pt-0">
         <div className="idfc-container -mt-14 sm:-mt-16">
           {/* Frosted Glass Tab Bar: white ~65% opacity, backdrop blur, rounded-t-2xl, centered */}
           <div className="bg-white/75 backdrop-blur-md border border-white/60 shadow-lg rounded-2xl p-1.5 mb-8">
@@ -668,10 +666,10 @@ export function HomePage() {
                   {/* Top content */}
                   <div className="relative z-10 space-y-3">
                     <div className="flex justify-between items-start">
-                      <span className="text-[10px] uppercase font-bold tracking-widest text-white/70">
+                      <span className="text-xs uppercase font-bold tracking-widest text-white/70">
                         {product.category || category}
                       </span>
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-[11px] font-semibold backdrop-blur-xs">
+                      <span className="px-2.5 py-0.5 rounded-full bg-white/15 text-white text-xs font-semibold backdrop-blur-xs">
                         {product.slug === 'fixed-deposit'
                           ? 'Up to 7.45% p.a.'
                           : product.slug === 'recurring-deposit'
@@ -790,7 +788,7 @@ export function HomePage() {
                       <div className="w-12 h-12 rounded-2xl bg-white/15 backdrop-blur-md border border-white/30 flex items-center justify-center shadow-inner">
                         <Icon className="w-6 h-6 text-white" />
                       </div>
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-white/90 bg-black/25 px-2.5 py-0.5 rounded-full border border-white/15 backdrop-blur-xs">
+                      <span className="text-xs font-bold uppercase tracking-wider text-white/90 bg-black/25 px-2.5 py-0.5 rounded-full border border-white/15 backdrop-blur-xs">
                         Pillar 0{point.id}
                       </span>
                     </div>
@@ -1263,7 +1261,7 @@ export function HomePage() {
                       <div className="bg-[#981a1d] h-full" style={{ width: '65%' }} />
                       <div className="bg-slate-400 h-full" style={{ width: '35%' }} />
                     </div>
-                    <div className="flex justify-between text-[11px] text-gray-500 mt-2 font-medium">
+                    <div className="flex justify-between text-xs text-gray-500 mt-2 font-medium">
                       <span className="flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-full bg-[#981a1d]" /> Principal / Base
                       </span>
@@ -1285,7 +1283,7 @@ export function HomePage() {
                   >
                     Open Full Financial Calculators Suite
                   </Button>
-                  <p className="text-[11px] text-gray-400 text-center leading-normal">
+                  <p className="text-xs text-gray-400 text-center leading-normal">
                     Mathematical model estimation. Final rates subject to credit assessment and terms.
                   </p>
                 </div>
@@ -1303,7 +1301,7 @@ export function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
             {/* Left Copy: H2 + subline + red text link */}
             <div className="lg:col-span-6 space-y-4 text-left">
-              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold tracking-widest uppercase bg-[#981a1d]/10 text-[#981a1d]">
+              <span className="inline-block px-3 py-1 rounded-full text-xs font-bold tracking-widest uppercase bg-[#981a1d]/10 text-[#981a1d]">
                 INSTANT ONLINE BANKING
               </span>
               <h2 className="text-3xl sm:text-[36px] font-bold text-gray-950 leading-snug">
@@ -1347,13 +1345,13 @@ export function HomePage() {
 
                   {/* Balance Widget inside phone */}
                   <div className="bg-[#981a1d] text-white rounded-2xl p-4 shadow-sm space-y-1">
-                    <span className="text-[10px] uppercase font-bold text-white/70">Total Net Balance</span>
+                    <span className="text-xs uppercase font-bold text-white/70">Total Net Balance</span>
                     <div className="text-2xl font-black font-mono">₹ 15,79,500.00</div>
-                    <span className="text-[10px] text-white/80 block">Everyday Savings •••• 1234</span>
+                    <span className="text-xs text-white/80 block">Everyday Savings •••• 1234</span>
                   </div>
 
                   {/* Quick Action Tiles */}
-                  <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-bold text-gray-700">
+                  <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold text-gray-700">
                     <div className="bg-gray-50 border border-gray-100 p-2 rounded-xl">
                       <ArrowRight className="w-4 h-4 mx-auto text-[#981a1d] mb-1" />
                       Send
@@ -1369,12 +1367,12 @@ export function HomePage() {
                   </div>
 
                   {/* Recent Activity Line */}
-                  <div className="bg-gray-50 rounded-xl p-2.5 border border-gray-100 text-[11px] space-y-1">
+                  <div className="bg-gray-50 rounded-xl p-2.5 border border-gray-100 text-xs space-y-1">
                     <div className="flex justify-between font-bold text-gray-900">
                       <span>Monthly Interest Credit</span>
                       <span className="text-emerald-600">+₹755.42</span>
                     </div>
-                    <div className="text-[10px] text-gray-400">Compounded 7.00% p.a.</div>
+                    <div className="text-xs text-gray-400">Compounded 7.00% p.a.</div>
                   </div>
                 </div>
               </div>
@@ -1418,11 +1416,13 @@ export function HomePage() {
 
       {/* Apply Modal */}
       {applyModalProduct && (
-        <ApplyModal
-          open={Boolean(applyModalProduct)}
-          product={applyModalProduct}
-          onClose={() => setApplyModalProduct(null)}
-        />
+        <React.Suspense fallback={<div role="status" className="fixed inset-0 z-[100] grid place-items-center bg-black/40 text-white">Loading application…</div>}>
+          <ApplyModal
+            open={Boolean(applyModalProduct)}
+            product={applyModalProduct}
+            onClose={() => setApplyModalProduct(null)}
+          />
+        </React.Suspense>
       )}
     </div>
   );

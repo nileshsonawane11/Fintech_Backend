@@ -64,9 +64,35 @@ class BalanceServiceTest {
     }
 
     @Test
+    void batchBalancesUseSnapshotsAndOneGroupedReadForMissingAccounts() {
+        List<String> ids = List.of("ACC-1001", "ACC-1002", "ACC-1003");
+        when(snapshotRepository.findByAccountIdIn(ids)).thenReturn(List.of(snapshot));
+        var total = mock(LedgerEntryRepository.AccountTotal.class);
+        when(total.getAccountId()).thenReturn("ACC-1002");
+        when(total.getBalance()).thenReturn(new BigDecimal("-125.50"));
+        when(entryRepository.customerBalances(List.of("ACC-1002", "ACC-1003"))).thenReturn(List.of(total));
+
+        var balances = balanceService.customerLedgerBalances(ids);
+        assertEquals(new BigDecimal("25000.00"), balances.get("ACC-1001"));
+        assertEquals(new BigDecimal("-125.50"), balances.get("ACC-1002"));
+        assertEquals(BigDecimal.ZERO, balances.get("ACC-1003"));
+        verify(snapshotRepository).findByAccountIdIn(ids);
+        verify(entryRepository).customerBalances(List.of("ACC-1002", "ACC-1003"));
+        verifyNoMoreInteractions(snapshotRepository, entryRepository);
+        verifyNoInteractions(accountServiceClient);
+    }
+
+    @Test
+    void rejectSystemAndOversizedBatchesBeforeReading() {
+        assertThrows(LedgerException.class, () -> balanceService.customerLedgerBalances(List.of("SYSTEM-CASH")));
+        assertThrows(LedgerException.class, () -> balanceService.customerLedgerBalances(Collections.nCopies(101, "ACC-1001")));
+        verifyNoInteractions(snapshotRepository, entryRepository);
+    }
+
+    @Test
     @DisplayName("Balance Test: Customer can view balance matching identitySubject with 0 holds -> Available ₹25,000")
     void getAccountBalance_withMatchingIdentitySubject_shouldSucceed() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(BigDecimal.ZERO);
         when(snapshotRepository.findByAccountId("ACC-1001")).thenReturn(Optional.of(snapshot));
 
@@ -79,14 +105,15 @@ class BalanceServiceTest {
         assertEquals(BigDecimal.ZERO, balance.holdBalance());
         assertEquals("INR", balance.currency());
 
-        verify(accountServiceClient).validateCustomerOwnership("ACC-1001", identitySubject);
+        verify(accountServiceClient, never()).getAccount(anyString());
+        verify(accountServiceClient).getOwnedAccount("ACC-1001", identitySubject);
         verify(accountServiceClient).getActiveHoldAmount("ACC-1001");
     }
 
     @Test
     @DisplayName("Balance Test: Single active hold of ₹5,000 correctly reduces available balance to ₹20,000")
     void getAccountBalance_withSingleActiveHold_shouldDeductHoldFromAvailableBalance() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(new BigDecimal("5000.00"));
         when(snapshotRepository.findByAccountId("ACC-1001")).thenReturn(Optional.of(snapshot));
 
@@ -105,7 +132,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance Test: Multiple active holds totalling ₹7,500 correctly reduce available balance to ₹17,500")
     void getAccountBalance_withMultipleActiveHolds_shouldDeductSumFromAvailableBalance() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(new BigDecimal("7500.00"));
         when(snapshotRepository.findByAccountId("ACC-1001")).thenReturn(Optional.of(snapshot));
 
@@ -124,7 +151,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance Test: When snapshot does not exist, compute transient balance without mutating database in read-only mode")
     void getAccountBalance_whenSnapshotDoesNotExist_shouldComputeTransientSnapshotWithoutSaving() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(BigDecimal.ZERO);
         when(snapshotRepository.findByAccountId("ACC-1001")).thenReturn(Optional.empty());
         when(entryRepository.sumDebitsByAccountId("ACC-1001")).thenReturn(new BigDecimal("2000.00"));
@@ -163,7 +190,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance Test: Account Service timeout while retrieving holds throws SERVICE_UNAVAILABLE")
     void getAccountBalance_whenAccountServiceTimeout_shouldThrowServiceUnavailable() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001"))
                 .thenThrow(LedgerException.serviceUnavailable("Account Service timed out while retrieving holds for account: ACC-1001"));
 
@@ -177,7 +204,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance Test: Account Service unreachable while retrieving holds throws SERVICE_UNAVAILABLE")
     void getAccountBalance_whenAccountServiceUnreachable_shouldThrowServiceUnavailable() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001"))
                 .thenThrow(LedgerException.serviceUnavailable("Account Service is currently unreachable."));
 
@@ -191,7 +218,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance Test: Account not found in Account Service throws ACCOUNT_NOT_FOUND")
     void getAccountBalance_whenAccountNotFound_shouldThrowAccountNotFound() {
-        when(accountServiceClient.getAccount("ACC-1001"))
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject))
                 .thenThrow(LedgerException.accountNotFound("Account ACC-1001 was not found in Account Service."));
 
         LedgerException ex = assertThrows(LedgerException.class, () ->
@@ -204,7 +231,7 @@ class BalanceServiceTest {
     @DisplayName("Balance Test: Ownership mismatch rejects unauthorized access with 403 Forbidden")
     void getAccountBalance_withMismatchedIdentitySubject_shouldThrowForbidden() {
         doThrow(LedgerException.forbidden("Access denied: You do not own account ACC-1001"))
-                .when(accountServiceClient).validateCustomerOwnership("ACC-1001", "other-subject");
+                .when(accountServiceClient).getOwnedAccount("ACC-1001", "other-subject");
 
         LedgerException ex = assertThrows(LedgerException.class, () ->
                 balanceService.getAccountBalance("ACC-1001", "other-subject", false));
@@ -236,7 +263,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance History: Chronological trajectory computed correctly for liability/deposit account (newest to oldest)")
     void getBalanceHistory_withEntries_shouldCalculateAccurateHistoricalTrajectoryNewestToOldest() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(new BigDecimal("1000.00"));
 
         Instant t1 = Instant.parse("2026-11-20T10:00:00Z");
@@ -316,7 +343,7 @@ class BalanceServiceTest {
     @Test
     @DisplayName("Balance History: Empty entry list returns empty response gracefully")
     void getBalanceHistory_whenNoEntries_shouldReturnEmptyPage() {
-        when(accountServiceClient.getAccount("ACC-1001")).thenReturn(accountDto);
+        when(accountServiceClient.getOwnedAccount("ACC-1001", identitySubject)).thenReturn(accountDto);
         when(accountServiceClient.getActiveHoldAmount("ACC-1001")).thenReturn(BigDecimal.ZERO);
         when(entryRepository.findByAccountIdAndDates(eq("ACC-1001"), isNull(), isNull(), any(PageRequest.class)))
                 .thenReturn(new PageImpl<>(Collections.emptyList(), PageRequest.of(0, 20), 0));

@@ -172,6 +172,7 @@ class LoanLifecycleAndOutboxTest {
         assertEquals("ACCEPTED", accepted.getStatus());
         assertEquals("OFFER_ACCEPTED", app.getStatus());
 
+        when(applicationRepository.findWithLockByLoanApplicationId("LN-APP-LIFE1")).thenReturn(Optional.of(app));
         // 4. Disburse loan -> DISBURSED + LoanAccount + Schedule persisted
         when(loanAccountRepository.save(any(LoanAccount.class))).thenAnswer(inv -> inv.getArgument(0));
         when(scheduleRepository.findByLoanAccountIdOrderByInstallmentNumberAsc(any())).thenReturn(List.of());
@@ -225,7 +226,7 @@ class LoanLifecycleAndOutboxTest {
     @Test
     void kafkaConsumerIsIdempotentAndAlertsManagerOnAccountClosed() {
         LoanKafkaConsumer consumer = new LoanKafkaConsumer(
-                inboxEventRepository, applicationRepository, notificationService,
+                inboxEventRepository, applicationRepository, notificationService, org.mockito.Mockito.mock(LoanRepaymentService.class),
                 new ObjectMapper().findAndRegisterModules()
         );
 

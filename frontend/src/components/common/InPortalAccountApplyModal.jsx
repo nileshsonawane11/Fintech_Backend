@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Field, FormError, Input, Modal, useToast } from '../ui.jsx';
 import { ACCOUNTS } from '../../data/products.js';
 import { accountService } from '../../services/accountService.js';
@@ -8,6 +8,11 @@ import { Landmark, CheckCircle2, ShieldCheck, AlertCircle } from 'lucide-react';
 
 export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
   const { user } = useAuth();
+  if (!open) return null;
+  return <AccountForm key={user?.customerId} user={user} onClose={onClose} onApplied={onApplied} />;
+}
+
+function AccountForm({ user, onClose, onApplied }) {
   const { toast } = useToast();
   const [selectedSlug, setSelectedSlug] = useState('everyday-savings');
   const [initialDeposit, setInitialDeposit] = useState('10000');
@@ -16,7 +21,11 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
   const [ifscCode, setIfscCode] = useState('');
   const [ifscCheck, setIfscCheck] = useState(null);
   const [verifyingIfsc, setVerifyingIfsc] = useState(false);
-  const [nomineeName, setNomineeName] = useState('Nominee on file');
+  const [nomineeName, setNomineeName] = useState('');
+  const [nomineeDob, setNomineeDob] = useState('');
+  const [relationship, setRelationship] = useState('');
+  const branchVersion = useRef(0);
+  const submitting = useRef(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
@@ -24,24 +33,27 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
   const selectedProduct = ACCOUNTS.find(a => a.slug === selectedSlug) || ACCOUNTS[0];
 
   useEffect(() => {
-    if (!open) return;
     let alive = true;
     accountService.getBranches()
       .then((res) => {
         if (!alive) return;
         const list = Array.isArray(res) ? res : res?.data || res?.content || [];
         setBranches(list);
-        if (list.length > 0 && !branchId) {
+        if (list.length > 0 && branchVersion.current === 0) {
           setBranchId(list[0].id);
           setIfscCode(list[0].ifscCode);
           setIfscCheck({ valid: true, message: `Verified: ${list[0].branchName} (${list[0].city})` });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (alive && branchVersion.current === 0) setIfscCheck({ valid: false, message: 'Branches could not be loaded. Enter the IFSC and verify it.' });
+      });
     return () => { alive = false; };
-  }, [open]);
+  }, []);
 
   const handleBranchSelect = (e) => {
+    branchVersion.current++;
+    setVerifyingIfsc(false);
     const id = e.target.value;
     setBranchId(id);
     const found = branches.find((b) => String(b.id) === String(id));
@@ -49,20 +61,24 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
       setIfscCode(found.ifscCode);
       setIfscCheck({ valid: true, message: `Verified: ${found.branchName} (${found.city})` });
     } else {
+      setIfscCode('');
       setIfscCheck(null);
     }
   };
 
   const handleVerifyIfsc = async () => {
+    if (verifyingIfsc) return;
     const clean = ifscCode.trim().toUpperCase();
     if (!clean) {
       setIfscCheck({ valid: false, message: 'Enter an IFSC code to verify.' });
       return;
     }
+    const version = ++branchVersion.current;
     setVerifyingIfsc(true);
     setIfscCheck(null);
     try {
       const res = await accountService.verifyIfsc(clean);
+      if (version !== branchVersion.current) return;
       if (res?.valid && res?.finEdgeBranch && res?.active) {
         setBranchId(res.branchId || '');
         setIfscCode(res.ifscCode || clean);
@@ -75,28 +91,36 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
         });
       }
     } catch (err) {
+      if (version !== branchVersion.current) return;
       setIfscCheck({ valid: false, message: err?.detail || err?.message || 'Could not verify IFSC code.' });
     } finally {
-      setVerifyingIfsc(false);
+      if (version === branchVersion.current) setVerifyingIfsc(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting.current || success) return;
     if (!user?.customerId) {
       setError('Please sign in to apply for an account.');
       return;
     }
     const depositNum = Number(initialDeposit);
-    if (isNaN(depositNum) || depositNum < 1000) {
+    if (!Number.isFinite(depositNum) || depositNum < 1000) {
       setError('Initial deposit must be at least ₹1,000.');
       return;
     }
-    if (!branchId && !ifscCode.trim()) {
+    if (!branchId || !ifscCheck?.valid || verifyingIfsc) {
       setError('Please select a branch or verify a FinEdge IFSC code.');
       return;
     }
 
+    const hasNominee = Boolean(nomineeName.trim() || nomineeDob || relationship);
+    if (hasNominee && (!nomineeName.trim() || !nomineeDob || !relationship)) {
+      setError('Complete all three nominee fields or leave all three blank.');
+      return;
+    }
+    submitting.current = true;
     setLoading(true);
     setError('');
     try {
@@ -107,7 +131,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
         initialFundingAmount: depositNum,
         branchId: branchId || undefined,
         ifscCode: ifscCode.trim().toUpperCase() || undefined,
-        nominee: { fullName: nomineeName || 'Nominee on file', relationship: 'OTHER', dateOfBirth: '1998-01-01', mobileNumber: user?.mobile || user?.mobileNumber || '9876543210' }
+        nominee: hasNominee ? { fullName: nomineeName.trim(), relationship, dateOfBirth: nomineeDob } : undefined
       });
       setSuccess(app);
       toast({
@@ -119,11 +143,13 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
     } catch (err) {
       setError(err?.detail || err?.message || 'Failed to submit account application. Please try again.');
     } finally {
+      submitting.current = false;
       setLoading(false);
     }
   };
 
   const handleClose = () => {
+    if (submitting.current) return;
     setError('');
     setSuccess(null);
     onClose();
@@ -131,7 +157,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
 
   return (
     <Modal
-      open={open}
+      open
       onClose={handleClose}
       title="Apply for an Account"
       footer={
@@ -144,7 +170,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
             <Button variant="secondary" onClick={handleClose} disabled={loading}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleSubmit} loading={loading}>
+            <Button variant="primary" type="submit" form="portal-account-application" loading={loading} disabled={verifyingIfsc}>
               Submit Application
             </Button>
           </>
@@ -164,7 +190,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
           </p>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form id="portal-account-application" onSubmit={handleSubmit} className="space-y-4">
           <FormError message={error} />
           <div>
             <label className="block text-xs font-semibold text-ink-700 mb-2">
@@ -191,7 +217,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
                       <p className="text-sm font-semibold text-ink-900">{acc.name}</p>
                       <p className="text-xs text-ink-500 line-clamp-1">{acc.tagline || acc.overview}</p>
                       {acc.amb && (
-                        <p className="mt-1 text-[11px] font-medium text-bank-primary">
+                        <p className="mt-1 text-xs font-medium text-bank-primary">
                           Min balance: {typeof acc.amb === 'object' ? (acc.amb.label || (acc.amb.amount ? formatINR(acc.amb.amount) : 'Zero balance')) : String(acc.amb)}
                         </p>
                       )}
@@ -207,7 +233,7 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
               <Input
                 type="number"
                 min="1000"
-                step="500"
+                step="0.01"
                 value={initialDeposit}
                 onChange={(e) => setInitialDeposit(e.target.value)}
                 placeholder="10000"
@@ -236,6 +262,9 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
                 type="text"
                 value={ifscCode}
                 onChange={(e) => {
+                  branchVersion.current++;
+                  setVerifyingIfsc(false);
+                  setBranchId('');
                   setIfscCode(e.target.value.toUpperCase());
                   setIfscCheck(null);
                 }}
@@ -255,14 +284,28 @@ export function InPortalAccountApplyModal({ open, onClose, onApplied }) {
             )}
           </Field>
 
-          <Field label="Nominee Full Name" hint="Registered with account documentation">
+          <Field label="Nominee Full Name" hint="Optional. Complete all three fields to add a nominee.">
             <Input
               type="text"
               value={nomineeName}
               onChange={(e) => setNomineeName(e.target.value)}
-              placeholder="Nominee on file"
+              maxLength={150}
+              placeholder="Full legal name"
             />
           </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Relationship">
+              <select value={relationship} onChange={e => setRelationship(e.target.value)}
+                className="h-11 w-full rounded-lg border border-ink-200 bg-white px-3 text-sm">
+                <option value="">Select relationship</option>
+                {['Spouse', 'Child', 'Parent', 'Sibling', 'Other'].map(label =>
+                  <option key={label} value={label.toUpperCase()}>{label}</option>)}
+              </select>
+            </Field>
+            <Field label="Nominee Date of Birth">
+              <Input type="date" value={nomineeDob} onChange={e => setNomineeDob(e.target.value)} />
+            </Field>
+          </div>
         </form>
       )}
     </Modal>

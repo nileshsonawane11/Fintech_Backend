@@ -1,3 +1,4 @@
+import { useLoanCatalogue } from '../../lib/useLoanCatalogue.js';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { Logo } from './Header';
@@ -8,7 +9,6 @@ import {
   Wallet,
   CreditCard,
   Landmark,
-  TrendingUp,
   Home,
   User,
   Car,
@@ -63,6 +63,7 @@ const getProductRoute = (prod) => {
 };
 
 export const Footer = () => {
+  useLoanCatalogue();
   const footer = typeof getContent === 'function' ? getContent('footer') : null;
 
   // Retrieve products safely

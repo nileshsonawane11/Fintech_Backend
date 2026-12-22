@@ -2,7 +2,7 @@ import Reveal from '../components/Reveal.jsx';
 import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { ArrowRight, CreditCard } from 'lucide-react';
+import { CreditCard } from 'lucide-react';
 import { Button } from '../components/ui.jsx';
 import { CREDIT_CARDS, DEBIT_CARDS, RATE_DISCLAIMER } from '../data/products.js';
 import { formatINRWhole, shortProductName } from '../lib/format.js';
@@ -33,7 +33,7 @@ function CardTile({ card, onApply, isLogged }) {
       {/* Content */}
       <div className="relative z-10">
         <div className="flex items-center justify-between gap-2 mb-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 bg-white/10 px-2.5 py-0.5 rounded-full">
+          <span className="text-xs font-bold uppercase tracking-wider text-slate-300 bg-white/10 px-2.5 py-0.5 rounded-full">
             {isCredit ? 'Credit Card' : 'Debit Card'}
           </span>
           {card.network && (
@@ -248,7 +248,7 @@ export default function CardsPage() {
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-neutral-200 bg-neutral-100/80 font-bold uppercase tracking-wider text-neutral-700">
-                      <th className="px-5 py-3.5 sticky left-0 bg-neutral-100 z-10">Card</th>
+                      <th className="px-5 py-3.5 sticky left-0 bg-porcelain-100 z-10">Card</th>
                       <th className="px-5 py-3.5">Joining Fee</th>
                       <th className="px-5 py-3.5">Annual Fee</th>
                       <th className="px-5 py-3.5">APR</th>
@@ -293,7 +293,7 @@ export default function CardsPage() {
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead>
                     <tr className="border-b border-neutral-200 bg-neutral-100/80 font-bold uppercase tracking-wider text-neutral-700">
-                      <th className="px-5 py-3.5 sticky left-0 bg-neutral-100 z-10">Card</th>
+                      <th className="px-5 py-3.5 sticky left-0 bg-porcelain-100 z-10">Card</th>
                       <th className="px-5 py-3.5">Joining Fee</th>
                       <th className="px-5 py-3.5">Annual Fee</th>
                       <th className="px-5 py-3.5">Daily ATM Limit</th>

@@ -4,8 +4,6 @@ import { useAuth } from '../../../context/AuthContext.jsx';
 
 import {
   SectionHeader,
-  Card,
-  Badge,
   Button,
   Input,
   Select,
@@ -14,25 +12,20 @@ import {
   PageLoading,
   Modal,
   Table,
-  StatusChip,
   useToast,
 } from '../../../components/ui.jsx';
 
-import { formatINR, formatINRWhole, formatDateTime } from '../../../lib/format.js';
+import { formatINR, formatINRWhole } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
 import {
   Package,
-  Layers,
   Plus,
   Edit2,
   Trash2,
   Power,
   PowerOff,
-  CheckCircle2,
   AlertTriangle,
   Search,
-  Check,
-  ChevronRight,
   TrendingUp,
   CreditCard,
   Landmark,

@@ -17,6 +17,8 @@ import java.util.UUID;
 @Repository
 public interface LedgerBalanceSnapshotRepository extends JpaRepository<LedgerBalanceSnapshot, UUID> {
 
+    List<LedgerBalanceSnapshot> findByAccountIdIn(Collection<String> accountIds);
+
     Optional<LedgerBalanceSnapshot> findByAccountId(String accountId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -1,19 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  FileText, 
-  Search, 
-  Filter, 
-  CheckCircle2, 
-  XCircle, 
-  AlertTriangle, 
-  Building, 
-  User, 
-  Clock, 
-  DollarSign,
-  ChevronRight,
-  ShieldCheck,
-  X
-} from 'lucide-react';
+import { Search, CheckCircle2, Clock, X } from 'lucide-react';
 
 export const ManagerAccountApplications = ({
   accountAppsQueue,

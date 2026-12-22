@@ -244,9 +244,18 @@ public class LoanRepaymentService {
         String displayAccountLabel;
 
         if (requestedRepaymentAccountId != null && !requestedRepaymentAccountId.isBlank()) {
-            externalAccountId = requestedRepaymentAccountId.trim();
-            repayment.setRepaymentAccountId(externalAccountId);
-            displayAccountLabel = externalAccountId;
+            String selected = requestedRepaymentAccountId.trim();
+            if (selected.startsWith("RPA-")) {
+                LoanRepaymentAccount linked = repaymentAccountService.resolveActiveRepaymentAccount(
+                        loan.getLoanAccountId(), selected);
+                repayment.setRepaymentAccountId(linked.getRepaymentAccountId());
+                externalAccountId = linked.getExternalAccountId();
+                displayAccountLabel = linked.getMaskedAccountNumber();
+            } else {
+                externalAccountId = selected;
+                repayment.setRepaymentAccountId(externalAccountId);
+                displayAccountLabel = externalAccountId;
+            }
         } else if (loan.getDisbursementAccountId() != null && !loan.getDisbursementAccountId().isBlank()) {
             externalAccountId = loan.getDisbursementAccountId();
             repayment.setRepaymentAccountId(externalAccountId);

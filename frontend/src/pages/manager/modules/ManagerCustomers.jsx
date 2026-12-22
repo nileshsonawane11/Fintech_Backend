@@ -1,21 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  Users, 
-  Search, 
-  PlusCircle, 
-  ShieldCheck, 
-  Building, 
-  CreditCard, 
-  ChevronRight, 
-  Eye, 
-  EyeOff, 
-  X,
-  CheckCircle2,
-  Lock,
-  Mail,
-  Phone,
-  MapPin
-} from 'lucide-react';
+import { Search, PlusCircle, X } from 'lucide-react';
 
 export const ManagerCustomers = ({
   customersList,

@@ -1,3 +1,7 @@
+/data/kyc-documents/
+**/keys/private*.pem
+.env
+.env.local
 # Ignore uploaded customer KYC documents
 customer-service/data/kyc-documents/
 

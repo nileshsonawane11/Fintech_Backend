@@ -74,6 +74,10 @@ npm run dev
 
 Visit `http://localhost:5173` in your browser.
 
+The development server forwards API requests to the gateway on `http://localhost:8080`.
+Leave `VITE_API_URL` unset for same-origin development requests. Set it to an explicit
+gateway URL to connect directly. Restart Vite after changing the configuration.
+
 ### Building for Production
 
 ```bash
