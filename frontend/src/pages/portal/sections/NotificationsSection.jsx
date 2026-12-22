@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight, Bell, CheckCircle2, FileText, LifeBuoy, PiggyBank, ShieldCheck,
 } from 'lucide-react';
@@ -20,83 +20,42 @@ function iconFor(type) {
   return Bell;
 }
 
-const NOTIFICATION_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'transfers', 'support'];
-
 export default function NotificationsPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick(NOTIFICATION_DOMAINS);
+  const dbTick = useDbTick('notifications');
   const { toast } = useToast();
   const customerId = user?.customerId;
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [markingAll, setMarkingAll] = useState(false);
-  const mountedRef = useRef(true);
-  const skipNextSelfBumpRef = useRef(false);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  const fetchNotifications = useCallback(async ({ initial = false } = {}) => {
-    if (!customerId) return;
-    if (initial) setLoading(true);
-    try {
-      const res = await notificationService.getNotifications({ limit: 50 });
-      if (!mountedRef.current) return;
-      const rows = Array.isArray(res) ? res : res?.data || res?.content || [];
-      const sorted = [...(rows || [])].sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? 1 : -1));
-      setItems(sorted);
-      setError('');
-    } catch (err) {
-      if (mountedRef.current) setError(err?.message || 'We could not load your notifications.');
-    } finally {
-      if (mountedRef.current) setLoading(false);
-    }
-  }, [customerId]);
 
   useEffect(() => {
     if (!customerId) return undefined;
-    if (skipNextSelfBumpRef.current) {
-      skipNextSelfBumpRef.current = false;
-      return undefined;
-    }
-    fetchNotifications({ initial: items.length === 0 });
-    return undefined;
-  }, [customerId, dbTick, fetchNotifications]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Real-time refresh while actively viewing the Notifications section
-  useEffect(() => {
-    if (!customerId) return undefined;
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        fetchNotifications();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    const interval = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchNotifications();
-      }
-    }, 15000);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      clearInterval(interval);
-    };
-  }, [customerId, fetchNotifications]);
+    let live = true;
+    setLoading(true);
+    notificationService.getNotifications({ limit: 50 })
+      .then((res) => Array.isArray(res) ? res : res?.data || res?.content || [])
+      .then((rows) => {
+        if (!live) return;
+        const sorted = rows.map(n => ({ ...n, id: n.notificationId || n.id })).sort((a, b) => ((a.createdAt || '') < (b.createdAt || '') ? 1 : -1));
+        setItems(sorted);
+        setError('');
+      })
+      .catch((err) => { if (live) setError(err?.message || 'We could not load your notifications.'); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [customerId, dbTick]);
 
   const unread = items.filter((n) => !n.read).length;
 
   async function handleOpen(n) {
-    if (n.read) return;
-    setItems((prev) => prev.map((x) => (x.notificationId === n.notificationId ? { ...x, read: true } : x)));
+    if (!n.id || n.read) return;
+    setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
     try {
-      skipNextSelfBumpRef.current = true;
-      await notificationService.markRead(n.notificationId);
+      await notificationService.markRead(n.id);
     } catch {
-      skipNextSelfBumpRef.current = false;
-      setItems((prev) => prev.map((x) => (x.notificationId === n.notificationId ? { ...x, read: false } : x)));
+      setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: false } : x)));
       toast({ tone: 'error', title: 'Could not mark as read', body: 'Please try again.' });
     }
   }
@@ -104,12 +63,10 @@ export default function NotificationsPage() {
   async function handleMarkAll() {
     setMarkingAll(true);
     try {
-      skipNextSelfBumpRef.current = true;
       await notificationService.markAllRead();
       setItems((prev) => prev.map((x) => ({ ...x, read: true })));
       toast({ title: 'All caught up', body: 'Every notification has been marked as read.' });
     } catch {
-      skipNextSelfBumpRef.current = false;
       toast({ tone: 'error', title: 'Could not mark all as read', body: 'Please try again.' });
     } finally {
       setMarkingAll(false);
@@ -145,7 +102,7 @@ export default function NotificationsPage() {
               const Icon = iconFor(n.type);
               const isUnread = !n.read;
               return (
-                <li key={n.notificationId}>
+                <li key={n.id}>
                   <button
                     type="button"
                     onClick={() => handleOpen(n)}

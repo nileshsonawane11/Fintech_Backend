@@ -1,15 +1,23 @@
+import { useLoanCatalogue } from '../../../lib/useLoanCatalogue.js';
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Receipt, Search, X } from 'lucide-react';
 import {
   Button, EmptyState, Field, FormError, Input, Modal, PageLoading,
-  SectionHeader, Select, StatusChip, Stepper, Table, Tabs, Textarea, useToast,
+  SectionHeader, Select, StatusChip, Stepper, Table, Tabs, Textarea, lockBodyScroll, unlockBodyScroll, useToast,
 } from '../../../components/ui.jsx';
-import { ageOf, formatDate, formatDateTime, formatINR, statusLabel, titleizeSlug } from '../../../lib/format.js';
+import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel, titleizeSlug } from '../../../lib/format.js';
 import { calculateEMI } from '../../../lib/finance.js';
 import { managerService } from '../../../services/managerService.js';
 import { getLoanBySlug } from '../../../data/products.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+
+function formatAddress(address) {
+  if (!address) return '—';
+  if (typeof address === 'string') return address;
+  const parts = [address.line1, address.line2, address.city, address.state, address.pin].filter(Boolean);
+  return parts.length ? parts.join(', ') : '—';
+}
 
 const TAB_DEFS = [
   { id: 'ALL', label: 'All' },
@@ -89,18 +97,18 @@ function DetailRow({ label, children }) {
 }
 
 export default function ManagerLoansPage() {
+  useLoanCatalogue();
   const { managerUser, user: custUser } = useAuth();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick('loans', { crossTabOnly: true });
+  const dbTick = useDbTick('loans kyc catalogue');
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [refreshKey, setRefreshKey] = useState(0);
 
   const [detailId, setDetailId] = useState(null);
   const [reasonCode, setReasonCode] = useState('');
@@ -116,22 +124,6 @@ export default function ManagerLoansPage() {
   const [creditedAccount, setCreditedAccount] = useState(null);
   const [linkedAccount, setLinkedAccount] = useState(null);
 
-  const load = useCallback(async () => {
-    traceData('ManagerLoansQueue');
-    try {
-      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const all = toArr(await managerService.getLoanApplications());
-      setAllRows(all);
-      setLoadError('');
-    } catch (err) {
-      setLoadError(err?.message || 'Could not load loan applications.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
-
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allRows.filter((r) => {
@@ -143,16 +135,28 @@ export default function ManagerLoansPage() {
     });
   }, [allRows, tab, query]);
 
-    useEffect(() => {
+  useEffect(() => {
+    let active = true;
+    traceData('ManagerLoansQueue');
+    managerService.getLoanApplications().then(result => {
+      if (!active) return;
+      setAllRows(Array.isArray(result) ? result : result?.data || result?.content || []);
+      setLoadError('');
+    }).catch(err => {
+      if (active) setLoadError(err?.message || 'Could not load loan applications.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [dbTick]);
+
+  useEffect(() => {
     if (!detailId) return undefined;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    lockBodyScroll();
     const onKey = (e) => {
       if (e.key === 'Escape' && !pendingDecision && !disburseOpen) setDetailId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prevOverflow;
+      unlockBodyScroll();
       document.removeEventListener('keydown', onKey);
     };
   }, [detailId, pendingDecision, disburseOpen]);
@@ -274,7 +278,6 @@ export default function ManagerLoansPage() {
         currentStatus: detail.status,
       });
       setPendingDecision(null);
-      setRefreshKey((k) => k + 1);
       toast({
         title: decision === 'APPROVED' ? 'Loan approved' : decision === 'REJECTED' ? 'Loan rejected' : 'Documents requested',
         body:
@@ -301,7 +304,6 @@ export default function ManagerLoansPage() {
       const loan = await managerService.disburseLoan(detail.id);
       setDisburseResult(loan);
       setDisburseOpen(false);
-      setRefreshKey((k) => k + 1);
       const disbursedAccId = loan?.disbursementAccountId || loan?.accountId;
       if (disbursedAccId && detail.customerId) {
         try {
@@ -394,10 +396,20 @@ export default function ManagerLoansPage() {
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 [scrollbar-width:thin]">
-              <h4 className="text-sm font-semibold text-midnight-950">Application summary</h4>
+              <h4 className="text-sm font-semibold text-midnight-950">Applicant</h4>
               <dl className="mt-1 divide-y divide-ink-50">
                 <DetailRow label="Customer">{(typeof customer === 'object' ? customer?.fullName : customer) || detail.applicantName || detail.fullName || '—'}</DetailRow>
                 <DetailRow label="Customer ref">{detail.customerId || '—'}</DetailRow>
+                <DetailRow label="Email">{customer?.email || detail.email || '—'}</DetailRow>
+                <DetailRow label="Mobile">{customer?.mobile || detail.mobile || '—'}</DetailRow>
+                <DetailRow label="PAN">{customer?.pan ? maskPan(customer.pan) : (detail.pan ? maskPan(detail.pan) : '—')}</DetailRow>
+                <DetailRow label="Date of birth">{customer?.dob ? formatDate(customer.dob) : (detail.dob ? formatDate(detail.dob) : '—')}</DetailRow>
+                <DetailRow label="KYC status">{customer?.kycStatus ? <StatusChip status={customer.kycStatus} /> : '—'}</DetailRow>
+                <DetailRow label="Address">{formatAddress(customer?.address)}</DetailRow>
+              </dl>
+
+              <h4 className="mt-6 text-sm font-semibold text-midnight-950">Application summary</h4>
+              <dl className="mt-1 divide-y divide-ink-50">
                 <DetailRow label="Product">{productName(detail)}</DetailRow>
                 <DetailRow label="Amount">{formatINR(detail.amount)}</DetailRow>
                 <DetailRow label="Tenure">{detail.tenureMonths ? `${detail.tenureMonths} months` : '—'}</DetailRow>

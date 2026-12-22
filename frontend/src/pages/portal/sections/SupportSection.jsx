@@ -65,7 +65,7 @@ const QUICK_FAQS = [
 
 export default function SupportPage() {
   const { user } = useAuth();
-  const dbTick = useDbTick('support', { crossTabOnly: true });
+  const dbTick = useDbTick('support');
   const { toast } = useToast();
   const customerId = user?.customerId;
 
@@ -97,7 +97,6 @@ export default function SupportPage() {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
     if (!customerId) return undefined;
@@ -121,11 +120,11 @@ export default function SupportPage() {
         if (live) setLoading(false);
       });
     return () => { live = false; };
-  }, [customerId, refresh, dbTick]);
+  }, [customerId, dbTick]);
 
-  // Lazy-load transactions across customer accounts ONLY when the new-ticket form is opened
+  // The optional transaction picker is only visible when creating a ticket.
   useEffect(() => {
-    if (!customerId || !showForm || accountGroups.length > 0) return undefined;
+    if (!customerId || !showForm) return undefined;
     let live = true;
     accountService.getAccounts()
       .then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
@@ -134,7 +133,7 @@ export default function SupportPage() {
         const groups = await Promise.all(
           (accounts || []).map(async (acc) => {
             try {
-              const res = await accountService.getTransactions(acc.id || acc.accountId);
+              const res = await accountService.getTransactions(acc.accountId || acc.id, { limit: 10 });
               const txns = Array.isArray(res) ? res : res?.data || res?.content || [];
               return {
                 account: acc,
@@ -149,7 +148,7 @@ export default function SupportPage() {
       })
       .catch(() => { /* transaction reference is optional */ });
     return () => { live = false; };
-  }, [customerId, showForm, accountGroups.length]);
+  }, [customerId, showForm]);
 
   const summary = useMemo(() => {
     let open = 0;
@@ -307,7 +306,6 @@ export default function SupportPage() {
       setTxnRef('');
       setPriority('MEDIUM');
       setCategory(SUPPORT_CATEGORIES[0].code);
-      setRefresh((r) => r + 1);
       toast({ title: 'Request raised', body: `Your ticket ID is ${ticketKey}. Our team will reply here.` });
     } catch (err) {
       setFormError(err?.detail || err?.message || 'We could not raise your request. Please try again.');
@@ -438,7 +436,7 @@ export default function SupportPage() {
                           {getCategoryLabel(t.category)}
                         </span>
                         {t.priority && (
-                          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${priorityBadge}`}>
+                          <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${priorityBadge}`}>
                             {t.priority}
                           </span>
                         )}
