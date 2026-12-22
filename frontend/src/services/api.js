@@ -1,5 +1,6 @@
 import { BASE_URL } from './apiBase.js';
 import { changedScopes, readScope } from './requestScopes.js';
+import { recordActionNotification } from './notificationActivity.js';
 import { getMode, setServerMode, registerReachabilityProbe } from '../lib/serverMode.js';
 import { getDebugTrace, traceRequest, traceResponse, traceFailure } from '../lib/trace.js';
 import { ALL_PRODUCTS } from '../data/products.js';
@@ -384,6 +385,9 @@ export const apiRequest = async (endpoint, options = {}) => {
       traceResponse(endpoint, response.status, data);
       const scopes = write ? changedScopes(endpoint) : [];
       if (scopes?.length !== 0) {
+        if (typeof window !== 'undefined' && write && !options.isManager && scopes?.includes('notifications')) {
+          recordActionNotification({ endpoint, method, body: options.body, response: data });
+        }
         invalidateApiReadCache(scopes);
         if (typeof window !== 'undefined') {
           const detail = { type: 'DB_BUMP', method, scopes, at: Date.now(), tabId: FINEDGE_TAB_ID };
