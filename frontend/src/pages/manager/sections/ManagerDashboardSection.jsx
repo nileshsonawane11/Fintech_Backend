@@ -1,5 +1,5 @@
 import { traceData } from '../../../lib/trace.js';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity, ArrowRight, Building2, CreditCard, FileText, History, Inbox,
@@ -8,7 +8,7 @@ import {
 import { Card, EmptyState, FormError, PageLoading, SectionHeader, StatusChip, Table } from '../../../components/ui.jsx';
 import { ageOf, formatDateTime, formatINR, statusLabel } from '../../../lib/format.js';
 import { hasSectionAccess, managerService } from '../../../services/managerService.js';
-import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
+import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 function QueueCell({ icon: Icon, label, queue, to, accessible }) {
   const count = queue?.count ?? 0;
@@ -21,13 +21,13 @@ function QueueCell({ icon: Icon, label, queue, to, accessible }) {
         {accessible ? (
           <ArrowRight className="h-4 w-4 text-ink-300" aria-hidden />
         ) : (
-          <span className="rounded bg-ink-100 px-1.5 py-0.5 text-xs font-semibold uppercase text-ink-500">Restricted</span>
+          <span className="rounded bg-ink-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-500">Restricted</span>
         )}
       </div>
       <div className="mt-3">
         <p className="tnum font-sans text-2xl font-bold text-midnight-950">{count}</p>
         <p className="mt-0.5 text-xs font-semibold text-ink-800">{label}</p>
-        <p className="mt-1 text-xs text-ink-500">
+        <p className="mt-1 text-[11px] text-ink-500">
           {count > 0 && queue?.oldestAt ? `Oldest ${ageOf(queue.oldestAt)}` : count > 0 ? 'Awaiting action' : 'Queue clear'}
         </p>
       </div>
@@ -54,15 +54,23 @@ function eventIcon(section) {
   }
 }
 
-export default function ManagerDashboard({ liveEvents, refreshEvents }) {
+const MANAGER_DASHBOARD_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'support'];
+
+export default function ManagerDashboard() {
   const { managerUser } = useAuth();
-  const { read, refresh } = usePanelReads(
-    managerUser, 'kyc accountApps cardApps loans investments support catalogue accounts', true
-  );
-  const request = React.useRef(0);
+  const dbTick = useDbTick(MANAGER_DASHBOARD_DOMAINS, { crossTabOnly: true });
   const navigate = useNavigate();
+  const managerUserRef = useRef(managerUser);
+  managerUserRef.current = managerUser;
+  const staffKey = managerUser?.staffId || managerUser?.id || managerUser?.role || null;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   const [summary, setSummary] = useState(null);
+  const [liveEvents, setLiveEvents] = useState({ events: [], pendingCount: 0 });
   const [eventFilter, setEventFilter] = useState('ALL');
   const [decisions, setDecisions] = useState([]);
   const [previews, setPreviews] = useState({
@@ -78,29 +86,46 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
   const [refreshing, setRefreshing] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
-  const can = useCallback((section) => hasSectionAccess(section, managerUser), [managerUser]);
+  const can = useCallback((section) => hasSectionAccess(section, managerUserRef.current), []);
 
   const loadDashboard = useCallback(async ({ silent = false } = {}) => {
-    const id = ++request.current;
+    if (!staffKey) { setLoading(false); return; }
     if (!silent) setLoading(true);
     else setRefreshing(true);
     traceData('ManagerDashboard');
     const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
     try {
-      const [s, kycRows, accRows, loanRows, cardRows, invRows, ticketRows, d] = await Promise.all([
-        managerService.getReportsSummary(managerUser, read),
-        can('kyc') ? read('kyc:preview', () => managerService.getKycApplications({})).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('accounts') ? managerService.getAccountApplications({ read }).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('loans') ? managerService.getLoanApplications({ read }).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('cards') ? managerService.getCardApplications({ read }).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('investments') ? read('investments:preview', () => managerService.getInvestmentApplications()).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('tickets') ? read('support:preview', () => managerService.listAllTickets()).then(toArr).catch(() => []) : Promise.resolve([]),
-        can('audit') ? managerService.getMyDecisions(10, managerUser, read).then(toArr).catch(() => []) : [],
-      ]);
+      const currentMgr = managerUserRef.current;
 
-      if (id !== request.current) return;
-      setSummary(s);
-      setDecisions(d);
+      // Load decisions & live events independently so they don't block the dashboard tiles
+      managerService.getMyDecisions(10).then(toArr).then((d) => {
+        if (mountedRef.current) setDecisions(d);
+      }).catch(() => {});
+
+      managerService.getLiveEvents({ managerUser: currentMgr, limit: 16 }).then((evData) => {
+        if (mountedRef.current) setLiveEvents(evData || { events: [], pendingCount: 0 });
+      }).catch(() => {});
+
+      // Render summary tiles as soon as getReportsSummary resolves
+      const summaryP = managerService.getReportsSummary().then((s) => {
+        if (mountedRef.current) {
+          setSummary(s);
+          setLoading(false);
+        }
+        return s;
+      });
+
+      const [, kycRows, accRows, loanRows, cardRows, invRows, ticketRows] = await Promise.all([
+        summaryP,
+        can('kyc') ? managerService.getKycApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('accounts') ? managerService.getAccountApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('loans') ? managerService.getLoanApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('cards') ? managerService.getCardApplications({}).then(toArr).catch(() => []) : Promise.resolve([]),
+        can('investments') ? managerService.getInvestmentApplications().then(toArr).catch(() => []) : Promise.resolve([]),
+        can('tickets') ? managerService.listAllTickets().then(toArr).catch(() => []) : Promise.resolve([]),
+      ]);
+      if (!mountedRef.current) return;
+
       setPreviews({
         kyc: kycRows.filter((r) => ['PENDING', 'UNDER_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
         accounts: accRows.filter((r) => ['UNDER_REVIEW', 'PENDING', 'PENDING_APPROVAL', 'PENDING_REVIEW', 'SUBMITTED', 'INFO_REQUIRED'].includes(r.status)).slice(0, 4),
@@ -112,21 +137,20 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
       setLastSyncedAt(new Date().toISOString());
       setError('');
     } catch (e) {
-      if (id === request.current) setError(e?.message || 'Could not load operations dashboard.');
+      if (mountedRef.current) setError(e?.message || 'Could not load operations dashboard.');
     } finally {
-      if (id === request.current) {
+      if (mountedRef.current) {
         setLoading(false);
         setRefreshing(false);
       }
     }
-  }, [managerUser, can, read]);
+  }, [staffKey, can]);
 
   useEffect(() => {
     const isInitial = summary === null;
     loadDashboard({ silent: !isInitial });
-    return () => { request.current++; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadDashboard]);
+  }, [dbTick, loadDashboard]);
 
   if (loading && !summary) return <PageLoading />;
 
@@ -141,14 +165,14 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
   ];
 
   const referenceStats = [
-    { section: 'customers', label: 'Customers', value: summary ? String(summary.customers) : '—' },
-    { section: 'accounts', label: 'Accounts opened', value: summary ? String(summary.accounts) : '—' },
-    { section: 'accounts', label: 'Total deposits', value: summary ? formatINR(summary.totalDeposits) : '—' },
-    { section: 'loans', label: 'Active loans', value: summary ? String(summary.activeLoans) : '—' },
-    { section: 'loans', label: 'Loan book', value: summary ? formatINR(summary.loanBook) : '—' },
-    { section: 'cards', label: 'Cards issued', value: summary ? String(summary.cardsIssued) : '—' },
-    { section: 'investments', label: 'Investments', value: summary ? String(summary.investments) : '—' },
-    { section: 'branches', label: 'Branches', value: summary ? String(summary.branchesCount ?? 0) : '—' },
+    { label: 'Customers', value: summary ? String(summary.customers) : '—' },
+    { label: 'Accounts opened', value: summary ? String(summary.accounts) : '—' },
+    { label: 'Total deposits', value: summary ? formatINR(summary.totalDeposits) : '—' },
+    { label: 'Active loans', value: summary ? String(summary.activeLoans) : '—' },
+    { label: 'Loan book', value: summary ? formatINR(summary.loanBook) : '—' },
+    { label: 'Cards issued', value: summary ? String(summary.cardsIssued) : '—' },
+    { label: 'Investments', value: summary ? String(summary.investments) : '—' },
+    { label: 'Branches', value: summary ? String(summary.branchesCount ?? 0) : '—' },
   ];
 
   const filteredEvents = eventFilter === 'PENDING'
@@ -252,28 +276,21 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
   ].filter(Boolean);
 
   return (
-    <div className="space-y-6">
-      <div className="rounded-2xl bg-gradient-to-br from-[#981a1d] via-[#561013] to-[#141112] px-5 py-5 text-white shadow-lg border border-white/10 sm:px-7">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/80">
-              {managerUser?.roleTitle || managerUser?.role || 'Staff'} Console
-            </p>
-            <h1 className="mt-1 font-sans text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Good day, {managerUser?.fullName || managerUser?.name || 'Operations Team'}
-            </h1>
-            <p className="mt-1 text-xs text-white/75">
-              Live customer requests, queue metrics, and operational approvals tailored to your clearance.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-3 py-1 text-xs font-semibold text-white">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" aria-hidden />
+    <div className="space-y-8">
+      <SectionHeader
+        titleAs="h1"
+        eyebrow={`${managerUser?.roleTitle || managerUser?.role || 'Staff'} Console`}
+        title={`Good day, ${managerUser?.fullName || managerUser?.name || 'Operations Team'}`}
+        description="Real-time customer requests, live queue metrics and operational activity tailored to your role."
+        action={(
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-50 px-3 py-1 text-xs font-semibold text-success-700 border border-success-200">
+              <span className="h-2 w-2 rounded-full bg-success-600 animate-pulse" aria-hidden />
               Live sync{lastSyncedAt ? ` · ${formatDateTime(lastSyncedAt)}` : ''}
             </span>
             <button
               type="button"
-              onClick={() => { refreshEvents(); refresh(); }}
+              onClick={() => loadDashboard({ silent: true })}
               disabled={refreshing}
               className="inline-flex items-center gap-1.5 rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 hover:border-bank-primary hover:text-bank-primary disabled:opacity-50"
             >
@@ -281,8 +298,8 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
               Refresh
             </button>
           </div>
-        </div>
-      </div>
+        )}
+      />
 
       <FormError message={error} />
 
@@ -362,7 +379,7 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
       <section aria-label="Work queues">
         <h2 className="mb-3 text-base font-semibold text-midnight-950">Pending queues</h2>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
-          {tiles.filter(t => can(t.section)).map((t) => (
+          {tiles.map((t) => (
             <QueueCell
               key={t.label}
               icon={t.icon}
@@ -386,7 +403,7 @@ export default function ManagerDashboard({ liveEvents, refreshEvents }) {
           )}
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-          {referenceStats.filter(s => can(s.section)).map((s) => (
+          {referenceStats.map((s) => (
             <Card key={s.label} className="p-3.5">
               <p className="tnum font-sans text-lg font-semibold text-ink-900">{s.value}</p>
               <p className="mt-0.5 text-xs text-ink-500">{s.label}</p>

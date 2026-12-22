@@ -38,9 +38,11 @@ function Row({ label, children }) {
   );
 }
 
+const PROFILE_DOMAINS = ['customers', 'kyc'];
+
 export default function ProfilePage() {
   const { user, logout } = useAuth();
-  const dbTick = useDbTick('kyc');
+  const dbTick = useDbTick(PROFILE_DOMAINS, { crossTabOnly: true });
   const { toast } = useToast();
   const navigate = useNavigate();
   const customerId = user?.customerId;
@@ -65,7 +67,8 @@ export default function ProfilePage() {
     Promise.all([
       customerService.getProfile().catch(() => null),
       customerService.getKycStatus().catch(() => null),
-    ]).then(([profile, kyc]) => ({ customer: profile, kyc }))
+      customerService.getKycDocuments().catch(() => []),
+    ]).then(([profile, kyc, documents]) => ({ customer: profile, kyc, documents }))
       .then((res) => { if (live) { setCustomer(res.customer); setKycData(res.kyc); setLoadError(''); } })
       .catch((err) => { if (live) setLoadError(err?.message || 'We could not load your profile.'); })
       .finally(() => { if (live) setLoading(false); });

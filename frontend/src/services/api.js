@@ -1,7 +1,5 @@
-import { BASE_URL } from './apiBase.js';
-import { changedScopes, readScope } from './requestScopes.js';
 import { getMode, setServerMode, registerReachabilityProbe } from '../lib/serverMode.js';
-import { getDebugTrace, traceRequest, traceResponse, traceFailure } from '../lib/trace.js';
+import { traceRequest, traceResponse, traceFailure } from '../lib/trace.js';
 import { ALL_PRODUCTS } from '../data/products.js';
 import { FACTORY_SITE_CONTENT, FACTORY_SETTINGS } from '../data/factoryContent.js';
 export { FACTORY_SITE_CONTENT, FACTORY_SETTINGS } from '../data/factoryContent.js';
@@ -10,7 +8,7 @@ export { FACTORY_SITE_CONTENT, FACTORY_SETTINGS } from '../data/factoryContent.j
 // Implements RFC 9457 problem details, OAuth 2.0 / JWT bearer authorization,
 // Idempotency-Key headers, and Correlation-IDs.
 
-export { BASE_URL };
+export const BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://localhost:8080';
 
 // Register reachability probe so useServerMode detects server reachability on mount
 registerReachabilityProbe(async () => {
@@ -114,49 +112,39 @@ export const FINEDGE_TAB_ID = typeof crypto !== 'undefined' && crypto.randomUUID
   ? crypto.randomUUID()
   : `tab-${Math.random().toString(36).slice(2)}-${Date.now()}`;
 
-const GET_CACHE_TTL_MS = 8000;
-const DEFAULT_TIMEOUT_MS = 15000;
 const getInflight = new Map();
-const getCache = new Map();
-const lastTokens = new Map();
-let sessionVersion = 0;
-let lastRotation = null;
 
-export function getSessionVersion() {
-  return sessionVersion;
-}
-
-function resetCustomerSession() {
-  sessionVersion++;
-  lastRotation = null;
-  invalidateApiReadCache();
-}
-
-export function invalidateApiReadCache(scopes) {
-  if (Array.isArray(scopes)) {
-    for (const reads of [getCache, getInflight]) {
-      for (const key of reads.keys()) {
-        const scope = readScope(key.slice(2)); // Strip the C: or M: session prefix.
-        if (!scope || scopes.includes(scope)) reads.delete(key);
-      }
-    }
-    return;
-  }
+export function invalidateApiReadCache() {
   getInflight.clear();
-  getCache.clear();
-  lastTokens.clear();
+}
+
+function inferDomainFromEndpoint(endpoint = '') {
+  const path = String(endpoint).toLowerCase();
+  if (path.includes('/notifications')) return 'notifications';
+  if (path.includes('/support/tickets')) return 'support';
+  if (path.includes('/kyc')) return 'kyc';
+  if (path.includes('/beneficiaries')) return 'beneficiaries';
+  if (path.includes('/transfers') || path.includes('/payments')) return 'transfers';
+  if (path.includes('/accounts') || path.includes('/account-applications') || path.includes('/ledger')) return 'accounts';
+  if (path.includes('/cards')) return 'cards';
+  if (path.includes('/loans')) return 'loans';
+  if (path.includes('/investments')) return 'investments';
+  if (path.includes('/branches')) return 'branches';
+  if (path.includes('/customers')) return 'customers';
+  if (path.includes('/roles') || path.includes('/permissions')) return 'roles';
+  if (path.includes('/users') || path.includes('/staff')) return 'users';
+  return 'general';
 }
 
 export const getAccessToken = () => (typeof localStorage !== 'undefined' ? localStorage.getItem(TOKEN_KEY) : null);
 export const setTokens = (accessToken, refreshToken) => {
-  resetCustomerSession();
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   if (accessToken) localStorage.setItem(TOKEN_KEY, accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-  else localStorage.removeItem(REFRESH_TOKEN_KEY);
 };
 export const clearTokens = () => {
-  resetCustomerSession();
+  invalidateApiReadCache();
   if (typeof localStorage === 'undefined') return;
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
@@ -227,7 +215,7 @@ export const getSetting = (key) => {
 export const apiRequest = async (endpoint, options = {}) => {
   const method = (options.method || 'GET').toUpperCase();
   let bodyParsed = null;
-  if (getDebugTrace() && options.body) {
+  if (options.body) {
     try {
       bodyParsed = typeof options.body === 'string' ? JSON.parse(options.body) : options.body;
     } catch {}
@@ -235,212 +223,161 @@ export const apiRequest = async (endpoint, options = {}) => {
 
   const cacheScope = options.isManager ? 'M' : 'C';
   const token = options.isManager ? getManagerToken() : getAccessToken();
-  // Storage can also change in another tab. Never reuse a previous login's data.
-  if (lastTokens.get(cacheScope) !== token) {
-    if (lastTokens.has(cacheScope)) invalidateApiReadCache();
-    lastTokens.set(cacheScope, token);
+  const authKey = token ? `${token.length}:${token.slice(-12)}` : 'anon';
+  const readKey = method === 'GET' && !options.skipDedup ? `${cacheScope}:${authKey}:${endpoint}` : null;
+
+  if (readKey && getInflight.has(readKey)) {
+    const sharedPromise = getInflight.get(readKey);
+    if (!options.signal) return sharedPromise;
+    return new Promise((resolve, reject) => {
+      if (options.signal.aborted) {
+        reject(new DOMException('Aborted', 'AbortError'));
+        return;
+      }
+      const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+      options.signal.addEventListener('abort', onAbort, { once: true });
+      sharedPromise.then(
+        (res) => { options.signal.removeEventListener('abort', onAbort); resolve(res); },
+        (err) => { options.signal.removeEventListener('abort', onAbort); reject(err); }
+      );
+    });
   }
-  const version = sessionVersion;
-  const write = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
-  const readKey = method === 'GET' && !options.skipCache && !options.signal && !options.headers
-    ? cacheScope + ':' + endpoint : null;
-  if (readKey) {
-    const cached = getCache.get(readKey);
-    if (cached && Date.now() - cached.at < GET_CACHE_TTL_MS) {
-      return cached.data;
-    }
-    if (getInflight.has(readKey)) {
-      return getInflight.get(readKey);
-    }
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    invalidateApiReadCache();
   }
 
   traceRequest(method, endpoint, bodyParsed);
 
   const executeFetch = async () => {
-    const url = `${BASE_URL}${endpoint}`;
-    const { timeoutMs = DEFAULT_TIMEOUT_MS, signal: callerSignal, ...fetchOptions } = options;
-    const headers = {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'X-Correlation-Id': generateUUID(),
-      'X-Device-Id': 'finedge-web-client-v2',
-      ...options.headers
-    };
+  const url = `${BASE_URL}${endpoint}`;
+  const fetchOptions = readKey ? { ...options, signal: undefined } : options;
 
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+  const headers = {
+    'Content-Type': 'application/json',
+    'Accept': 'application/json',
+    'X-Correlation-Id': generateUUID(),
+    'X-Device-Id': 'finedge-web-client-v2',
+    ...options.headers
+  };
+
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
+  // Idempotency-Key on state mutations
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !headers['Idempotency-Key']) {
+    headers['Idempotency-Key'] = generateUUID();
+  }
+
+  try {
+    const response = await fetch(url, {
+      ...fetchOptions,
+      headers
+    });
+
+    if (getMode() === 'unknown') {
+      setServerMode('server');
     }
 
-    // Idempotency-Key on state mutations
-    if (write && !headers['Idempotency-Key']) {
-      headers['Idempotency-Key'] = generateUUID();
-    }
-
-    const useTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0 && typeof AbortController !== 'undefined';
-    const timeoutController = useTimeout ? new AbortController() : null;
-    let timedOut = false;
-    let timeoutId = null;
-    const onCallerAbort = () => timeoutController?.abort();
-
-    if (timeoutController) {
-      if (callerSignal?.aborted) {
-        timeoutController.abort();
-      } else if (callerSignal) {
-        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    if (
+      response.status === 401
+      && !options._retry
+      && !options.isManager
+      && !endpoint.includes('/auth/login')
+      && !endpoint.includes('/auth/refresh')
+    ) {
+      const refreshed = await tryRefreshToken(token);
+      if (refreshed) {
+        return apiRequest(endpoint, { ...options, _retry: true });
       }
-      timeoutId = setTimeout(() => {
-        timedOut = true;
-        timeoutController.abort();
-      }, timeoutMs);
     }
 
-    const fetchSignal = timeoutController ? timeoutController.signal : callerSignal;
+    const contentType = response.headers.get('content-type') || '';
+    let data = null;
+    if (contentType.includes('application/json') || contentType.includes('+json')) {
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+    } else {
+      const txt = await response.text();
+      try {
+        data = txt && (txt.trim().startsWith('{') || txt.trim().startsWith('[')) ? JSON.parse(txt) : txt;
+      } catch {
+        data = txt;
+      }
+    }
 
-    try {
-      const response = await fetch(url, {
-        ...fetchOptions,
-        ...(fetchSignal ? { signal: fetchSignal } : {}),
-        headers
-      });
+    if (!response.ok) {
+      const errCode = data?.error?.code || data?.code || 'API_ERROR';
+      const errDetails = data?.error?.details || data?.details || data?.errors || [];
+      const firstFieldMsg = Array.isArray(errDetails) && errDetails.length > 0
+        ? (errDetails[0]?.message || errDetails[0]?.detail)
+        : null;
+      const rawMsg = data?.error?.message || data?.message || (data?.detail && data.detail !== 'The request could not be completed.' ? data.detail : null);
+      const errDetail = firstFieldMsg || rawMsg || data?.detail || data?.title || response.statusText || `HTTP ${response.status}`;
+      const reqId = data?.error?.requestId || headers['X-Correlation-Id'];
+      const errObj = {
+        status: response.status,
+        code: errCode,
+        title: data?.title || 'Request Failed',
+        detail: errDetail,
+        message: errDetail,
+        details: errDetails,
+        errors: errDetails,
+        requestId: reqId,
+        error: {
+          code: errCode,
+          message: errDetail,
+          details: errDetails,
+          requestId: reqId
+        }
+      };
+      traceFailure(endpoint, errObj);
+      throw errObj;
+    }
 
+    traceResponse(endpoint, response.status, data);
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && typeof window !== 'undefined' && !endpoint.includes('/auth/')) {
+      invalidateApiReadCache();
+      const stamp = String(Date.now());
+      const domain = inferDomainFromEndpoint(endpoint);
+      window.dispatchEvent(new CustomEvent('finedge:db-bump', { detail: { method, endpoint, domain, at: Number(stamp), tabId: FINEDGE_TAB_ID } }));
+      try {
+        localStorage.setItem('finedge_last_event_ts', stamp);
+      } catch {}
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const ch = new BroadcastChannel('finedge_events');
+          ch.postMessage({ type: 'DB_BUMP', method, endpoint, domain, at: Number(stamp), tabId: FINEDGE_TAB_ID });
+          ch.close();
+        }
+      } catch {}
+    }
+    return data;
+  } catch (err) {
+    if (err.status) {
       if (getMode() === 'unknown') {
         setServerMode('server');
       }
-
-      if (
-        response.status === 401
-        && !options._retry
-        && token && !options.isManager
-        && !endpoint.includes('/auth/login')
-        && !endpoint.includes('/auth/refresh')
-      ) {
-        const refreshed = await tryRefreshToken(token, version);
-        if (refreshed && version === sessionVersion && refreshed === getAccessToken()) {
-          const retry = { ...options, _retry: true };
-          if (write) retry.headers = { ...options.headers, 'Idempotency-Key': headers['Idempotency-Key'] };
-          return apiRequest(endpoint, retry);
-        }
-      }
-
-      const contentType = (response.headers.get('content-type') || '').toLowerCase();
-      const invalidResponse = () => ({
-        status: 502,
-        code: 'INVALID_API_RESPONSE',
-        detail: write
-          ? 'The server did not confirm this action. Check its status before trying again.'
-          : 'The server returned an invalid response. Please try again.'
-      });
-      // A proxy or SPA fallback page must never count as a successful transaction.
-      if (response.ok && contentType.includes('text/html')) throw invalidResponse();
-      let data = null;
-      if (response.status === 204 || response.status === 205 || method === 'HEAD') {
-        data = null;
-      } else if (contentType.includes('application/json') || contentType.includes('+json')) {
-        try {
-          data = await response.json();
-        } catch {
-          if (response.ok) throw invalidResponse();
-          data = null;
-        }
-      } else {
-        const txt = await response.text();
-        if (response.ok && /^\s*<(?:!doctype\s+html|html\b)/i.test(txt)) throw invalidResponse();
-        try {
-          data = txt && (txt.trim().startsWith('{') || txt.trim().startsWith('[')) ? JSON.parse(txt) : txt;
-        } catch {
-          data = txt;
-        }
-      }
-
-      if (!response.ok) {
-        const errCode = data?.error?.code || data?.code || 'API_ERROR';
-        const errDetails = data?.error?.details || data?.details || data?.errors || [];
-        const firstFieldMsg = Array.isArray(errDetails) && errDetails.length > 0
-          ? (errDetails[0]?.message || errDetails[0]?.detail)
-          : null;
-        const rawMsg = data?.error?.message || data?.message || (data?.detail && data.detail !== 'The request could not be completed.' ? data.detail : null);
-        const errDetail = firstFieldMsg || rawMsg || data?.detail || data?.title || response.statusText || `HTTP ${response.status}`;
-        const reqId = data?.error?.requestId || headers['X-Correlation-Id'];
-        const errObj = {
-          status: response.status,
-          code: errCode,
-          title: data?.title || 'Request Failed',
-          detail: errDetail,
-          message: errDetail,
-          details: errDetails,
-          errors: errDetails,
-          requestId: reqId,
-          error: {
-            code: errCode,
-            message: errDetail,
-            details: errDetails,
-            requestId: reqId
-          }
-        };
-        traceFailure(endpoint, errObj);
-        throw errObj;
-      }
-
-      traceResponse(endpoint, response.status, data);
-      const scopes = write ? changedScopes(endpoint) : [];
-      if (scopes?.length !== 0) {
-        invalidateApiReadCache(scopes);
-        if (typeof window !== 'undefined') {
-          const detail = { type: 'DB_BUMP', method, scopes, at: Date.now(), tabId: FINEDGE_TAB_ID };
-          window.dispatchEvent(new CustomEvent('finedge:db-bump', { detail }));
-          publishDbChange(detail);
-        }
-      }
-      return data;
-    } catch (err) {
-      if (timedOut) {
-        traceFailure(endpoint, 'Request timeout');
-        throw {
-          status: 504,
-          code: 'REQUEST_TIMEOUT',
-          title: 'Request Timed Out',
-          detail: 'The server is taking too long to respond. Please try again.',
-          message: 'The server is taking too long to respond. Please try again.'
-        };
-      }
-      if (err?.name === 'AbortError') throw err;
-      if (err.status) {
-        if (getMode() === 'unknown') {
-          setServerMode('server');
-        }
-        throw err;
-      }
-
-      traceFailure(endpoint, err?.message || 'Network connection failed');
-      throw {
-        status: 503,
-        code: 'NETWORK_ERROR',
-        title: 'Network Error',
-        detail: 'Network connection failed. The server could not be reached.',
-        message: 'Network connection failed. The server could not be reached.'
-      };
-    } finally {
-      if (timeoutId) clearTimeout(timeoutId);
-      if (callerSignal && timeoutController) {
-        callerSignal.removeEventListener('abort', onCallerAbort);
-      }
+      throw err;
     }
+
+    traceFailure(endpoint, err?.message || 'Network connection failed');
+    throw {
+      status: 503,
+      code: 'NETWORK_ERROR',
+      title: 'Network Error',
+      detail: 'Network connection failed. The server could not be reached.',
+      message: 'Network connection failed. The server could not be reached.'
+    };
+  }
   };
 
   if (readKey) {
-    const p = executeFetch().then(data => {
-      // An earlier response must never repopulate a cache invalidated by a write.
-      if (getInflight.get(readKey) === p) {
-        const now = Date.now();
-        for (const [key, entry] of getCache) {
-          if (now - entry.at >= GET_CACHE_TTL_MS) getCache.delete(key);
-        }
-        if (getCache.size >= 100) getCache.delete(getCache.keys().next().value);
-        getCache.set(readKey, { data, at: now });
-      }
-      return data;
-    }).finally(() => {
-      if (getInflight.get(readKey) === p) getInflight.delete(readKey);
+    const p = executeFetch().finally(() => {
+      getInflight.delete(readKey);
     });
     getInflight.set(readKey, p);
     return p;
@@ -448,53 +385,36 @@ export const apiRequest = async (endpoint, options = {}) => {
   return executeFetch();
 };
 
-// Only one transport per change, even when both APIs are available.
-export function publishDbChange(detail) {
-  try {
-    const channel = new BroadcastChannel('finedge_events');
-    channel.postMessage(detail);
-    channel.close();
-    return;
-  } catch {}
-  try { localStorage.setItem('finedge_last_event_ts', JSON.stringify({ at: detail.at, scopes: detail.scopes })); } catch {}
-}
+let refreshPromise = null;
 
-let refreshInFlight = null;
-
-async function tryRefreshToken(token, version) {
-  if (version !== sessionVersion || typeof localStorage === 'undefined') return null;
-  if (token !== getAccessToken()) {
-    return lastRotation?.from === token ? lastRotation.to : null;
+const tryRefreshToken = async (failedAccessToken = null) => {
+  if (typeof localStorage === 'undefined') return false;
+  if (refreshPromise) return refreshPromise;
+  const currentAccessToken = localStorage.getItem(TOKEN_KEY);
+  if (failedAccessToken && currentAccessToken && currentAccessToken !== failedAccessToken) {
+    return true;
   }
   const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-  if (!refreshToken) return null;
-  if (refreshInFlight?.token === token && refreshInFlight.version === version) return refreshInFlight.promise;
-  const isCurrent = () => version === sessionVersion && token === getAccessToken()
-    && refreshToken === localStorage.getItem(REFRESH_TOKEN_KEY);
-  const promise = (async () => {
+  if (!refreshToken) return false;
+  refreshPromise = (async () => {
     try {
-      const res = await fetch(BASE_URL + '/api/v1/auth/refresh', {
+      const res = await fetch(`${BASE_URL}/api/v1/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ refreshToken })
       });
       if (res.ok) {
         const data = await res.json();
-        if (!isCurrent() || !data.accessToken) return null;
-        invalidateApiReadCache();
-        localStorage.setItem(TOKEN_KEY, data.accessToken);
-        if (data.refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
-        lastRotation = { from: token, to: data.accessToken };
-        return data.accessToken;
+        setTokens(data.accessToken, data.refreshToken);
+        return true;
       }
-      if (isCurrent() && [400, 401, 403].includes(res.status)) clearTokens();
-    } catch {
-      // A temporary network failure does not invalidate the session.
+    } catch (e) {
+      console.error('Refresh token failed', e);
     }
-    return null;
+    clearTokens();
+    return false;
   })().finally(() => {
-    if (refreshInFlight?.promise === promise) refreshInFlight = null;
+    refreshPromise = null;
   });
-  refreshInFlight = { token, version, promise };
-  return promise;
-}
+  return refreshPromise;
+};

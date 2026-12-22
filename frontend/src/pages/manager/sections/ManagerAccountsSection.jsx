@@ -1,9 +1,9 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileText, X } from 'lucide-react';
 import {
   Badge, Button, EmptyState, Field, FormError, Modal, PageLoading,
-  SectionHeader, Select, StatusChip, Table, Tabs, Textarea, lockBodyScroll, unlockBodyScroll, useToast,
+  SectionHeader, Select, StatusChip, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
@@ -131,12 +131,13 @@ export default function ManagerAccountsPage() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick('accountApps kyc catalogue');
+  const dbTick = useDbTick('accounts', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [allRows, setAllRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [detailId, setDetailId] = useState(null);
   const [reasonCode, setReasonCode] = useState('');
@@ -147,34 +148,37 @@ export default function ManagerAccountsPage() {
   const [submitting, setSubmitting] = useState(false);
   const [createdAccount, setCreatedAccount] = useState(null);
 
+  const load = useCallback(async () => {
+    traceData('ManagerAccountsQueue');
+    try {
+      const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
+      const all = toArr(await managerService.getAccountApplications());
+      setAllRows(all);
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err?.message || 'Could not load account applications.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { load(); }, [load, refreshKey, dbTick]);
+
   const rows = useMemo(() => {
-    return tab && tab !== 'ALL'
-      ? allRows.filter((r) => (tab === 'UNDER_REVIEW' ? ACTIONABLE.includes(r.status) : r.status === tab))
-      : allRows;
+    if (!tab || tab === 'ALL') return allRows;
+    return allRows.filter((r) => (tab === 'UNDER_REVIEW' ? ACTIONABLE.includes(r.status) : r.status === tab));
   }, [allRows, tab]);
 
-  useEffect(() => {
-    let active = true;
-    traceData('ManagerAccountsQueue');
-    managerService.getAccountApplications().then(result => {
-      if (!active) return;
-      setAllRows(Array.isArray(result) ? result : result?.data || result?.content || []);
-      setLoadError('');
-    }).catch(err => {
-      if (active) setLoadError(err?.message || 'Could not load account applications.');
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [dbTick]);
-
-  useEffect(() => {
+    useEffect(() => {
     if (!detailId) return undefined;
-    lockBodyScroll();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e) => {
       if (e.key === 'Escape' && !pendingDecision) setDetailId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      unlockBodyScroll();
+      document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', onKey);
     };
   }, [detailId, pendingDecision]);
@@ -260,17 +264,11 @@ export default function ManagerAccountsPage() {
       const remarks = note.trim() || reasonCode || undefined;
       const result = decision === 'APPROVED'
         ? await managerService.approveAccountApplication(detail.id, { remarks })
-        : decision === 'INFO_REQUIRED'
+        : decision === 'INFO_REQUESTED'
           ? await managerService.requestInfoAccountApplication(detail.id, { remarks })
-          : await managerService.rejectAccountApplication(detail.id, { reasonCode, remarks });
-      const nextStatus = decision === 'APPROVED'
-        ? (result?.status || 'APPROVED')
-        : decision === 'INFO_REQUIRED'
-          ? 'INFO_REQUIRED'
-          : 'REJECTED';
-      setAllRows((prev) => prev.map((r) => (r.id === detail.id ? { ...r, status: nextStatus } : r)));
+          : await managerService.rejectAccountApplication(detail.id, { remarks });
       setPendingDecision(null);
-      setDetailId(null);
+      setRefreshKey((k) => k + 1);
       if (decision === 'APPROVED') {
         toast({
           title: 'Application approved',

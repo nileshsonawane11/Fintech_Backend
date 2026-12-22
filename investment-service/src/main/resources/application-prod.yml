@@ -1,0 +1,51 @@
+server:
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  datasource:
+    url: ${INVESTMENT_DB_URL}
+    username: ${INVESTMENT_DB_USERNAME}
+    password: ${INVESTMENT_DB_PASSWORD}
+    hikari:
+      pool-name: investment-hikari-pool
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
+      connection-timeout: 5000
+      idle-timeout: 300000
+      max-lifetime: 1200000
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
+
+security:
+  jwt:
+    public-key-location: ${JWT_PUBLIC_KEY_PATH}
+    issuer: ${JWT_ISSUER}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    instance-id: ${spring.application.name}:${spring.cloud.client.ip-address:${server.port}}
+
+app:
+  services:
+    internal-secret-token: ${INTERNAL_SERVICE_TOKEN}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+logging:
+  level:
+    com.fintech.investment: INFO
+    org.springframework.security: WARN
+    org.hibernate.SQL: WARN

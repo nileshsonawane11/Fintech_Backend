@@ -43,6 +43,9 @@ public class JwtSecurityConfig {
     @Value("${jwt.issuer}")
     private String issuer;
 
+    @Value("${app.cors.allowed-origins:http://localhost:5173,http://localhost:5174}")
+    private String corsAllowedOrigins;
+
     public JwtSecurityConfig(ResourceLoader resourceLoader) {
         this.resourceLoader = resourceLoader;
     }
@@ -124,8 +127,12 @@ public class JwtSecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(List.of("http://localhost:5173", "http://localhost:5174"));
-        configuration.setAllowedMethods(List.of("*"));
+        List<String> origins = Arrays.stream(corsAllowedOrigins.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        configuration.setAllowedOrigins(origins);
+        configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         configuration.setAllowCredentials(true);
         // Reuse successful browser preflights. Each API call still requires authorization.

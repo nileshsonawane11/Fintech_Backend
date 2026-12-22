@@ -1,0 +1,36 @@
+spring:
+  datasource:
+    url: ${ACCOUNT_DB_URL:jdbc:postgresql://localhost:5432/fintech_account}
+    username: ${ACCOUNT_DB_USERNAME:postgres}
+    password: ${ACCOUNT_DB_PASSWORD:root}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    register-with-eureka: true
+    fetch-registry: true
+  instance:
+    prefer-ip-address: true
+    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
+    instance-id: ${spring.application.name}:${server.port}
+
+security:
+  jwt:
+    public-key-location: ${JWT_PUBLIC_KEY_PATH:classpath:keys/public.pem}
+    issuer: ${JWT_ISSUER:identity-service}
+  internal:
+    secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+
+logging:
+  level:
+    com.fintech.account: DEBUG
+    org.springframework.security: INFO
+    org.hibernate.SQL: INFO

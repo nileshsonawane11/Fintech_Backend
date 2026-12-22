@@ -1,11 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Activity, Bell, CreditCard, FileText, LifeBuoy, PiggyBank, Receipt, ShieldCheck,
 } from 'lucide-react';
 import { StatusChip } from '../ui.jsx';
 import { ageOf } from '../../lib/format.js';
+import { managerService } from '../../services/managerService.js';
 import { notificationService } from '../../services/notificationService.js';
+import { useDbTick } from '../../context/AuthContext.jsx';
 
 function eventIcon(section) {
   switch (section) {
@@ -19,12 +21,32 @@ function eventIcon(section) {
   }
 }
 
-export default function StaffEventsBell({ data, refreshEvents }) {
+const EVENT_DOMAINS = ['notifications', 'accounts', 'cards', 'loans', 'investments', 'kyc', 'support'];
+
+export default function StaffEventsBell({ managerUser }) {
   const navigate = useNavigate();
   const rootRef = useRef(null);
+  const dbTick = useDbTick(EVENT_DOMAINS);
+  const managerUserRef = useRef(managerUser);
+  managerUserRef.current = managerUser;
+  const staffKey = managerUser?.staffId || managerUser?.id || managerUser?.role || null;
+
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('ALL');
+  const [data, setData] = useState({ events: [], pendingCount: 0, backendUnreadCount: 0 });
   const [busyMarkAll, setBusyMarkAll] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!staffKey) return;
+    try {
+      const res = await managerService.getLiveEvents({ managerUser: managerUserRef.current, limit: 15 });
+      if (res) setData(res);
+    } catch {}
+  }, [staffKey]);
+
+  useEffect(() => {
+    load();
+  }, [load, dbTick]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -60,6 +82,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
     setBusyMarkAll(true);
     try {
       await notificationService.markAllRead({ isManager: true });
+      await load();
     } catch {
     } finally {
       setBusyMarkAll(false);
@@ -70,7 +93,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        onClick={() => { if (!open) refreshEvents(); setOpen(!open); }}
+        onClick={() => setOpen((v) => !v)}
         className="relative inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-1.5 text-xs font-semibold text-ink-800 shadow-xs transition-colors hover:border-bank-primary hover:text-bank-primary"
         aria-label={`Staff live events and alerts (${badgeCount} active)`}
         aria-expanded={open}
@@ -78,7 +101,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
         <Bell className="h-4 w-4 text-bank-primary" aria-hidden />
         <span className="hidden sm:inline">Events</span>
         {badgeCount > 0 && (
-          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-danger-600 px-1.5 py-0.5 text-xs font-bold text-white">
+          <span className="inline-flex min-w-[20px] items-center justify-center rounded-full bg-danger-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
             {badgeCount > 99 ? '99+' : badgeCount}
           </span>
         )}
@@ -101,7 +124,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
                   key={tabKey}
                   type="button"
                   onClick={() => setFilter(tabKey)}
-                  className={`rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                  className={`rounded-md px-2 py-1 text-[11px] font-semibold transition-colors ${
                     filter === tabKey
                       ? 'bg-bank-primary text-white'
                       : 'bg-white text-ink-600 border border-ink-200 hover:bg-porcelain-100'
@@ -136,7 +159,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <p className="truncate text-xs font-semibold text-ink-900">{ev.title}</p>
-                        {ev.at && <span className="shrink-0 text-xs text-ink-400">{ageOf(ev.at)}</span>}
+                        {ev.at && <span className="shrink-0 text-[11px] text-ink-400">{ageOf(ev.at)}</span>}
                       </div>
                       <p className="mt-0.5 truncate text-xs text-ink-600">{ev.detail}</p>
                       <div className="mt-1.5 flex items-center gap-2">
@@ -160,7 +183,7 @@ export default function StaffEventsBell({ data, refreshEvents }) {
                 Mark alerts read
               </button>
             ) : (
-              <span className="text-xs text-ink-500">Updates on section change</span>
+              <span className="text-[11px] text-ink-500">Updates on section change</span>
             )}
             <button
               type="button"

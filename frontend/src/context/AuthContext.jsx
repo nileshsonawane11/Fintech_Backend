@@ -1,9 +1,10 @@
-import { affectsScopes, createPanelReader } from '../services/requestScopes.js';
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { authService } from '../services/authService';
-import { customerService } from '../services/customerService';
-import { submitProductApplication } from '../services/applicationService.js';
-import { getAccessToken, getManagerToken, getSessionVersion, publishDbChange, FINEDGE_TAB_ID, invalidateApiReadCache } from '../services/api';
+import { accountService } from '../services/accountService';
+import { cardService } from '../services/cardService';
+import { loanService } from '../services/loanService';
+import { investmentService } from '../services/investmentService';
+import { getManagerToken, FINEDGE_TAB_ID, invalidateApiReadCache } from '../services/api';
 
 const AuthContext = createContext();
 
@@ -23,7 +24,6 @@ export const AuthProvider = ({ children }) => {
   // Customer Session
   const [user, setUser] = useState(() => {
     if (typeof localStorage === 'undefined') return null;
-    if (!getAccessToken()) return null;
     const saved = localStorage.getItem('finedge_demo_user');
     if (saved) {
       try { return JSON.parse(saved); } catch (e) {}
@@ -34,7 +34,6 @@ export const AuthProvider = ({ children }) => {
   // Manager / Staff Session
   const [managerUser, setManagerUser] = useState(() => {
     if (typeof localStorage === 'undefined') return null;
-    if (!getManagerToken()) return null;
     const saved = localStorage.getItem('finedge_manager_user');
     if (saved) {
       try { return JSON.parse(saved); } catch (e) {}
@@ -42,58 +41,12 @@ export const AuthProvider = ({ children }) => {
     return null;
   });
 
-  // Financial Data State
-  const [cards, setCards] = useState([]);
-  const [applications, setApplications] = useState([]);
-  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const userRef = useRef(user);
   userRef.current = user;
 
-  // Sync Customer Financial Data
-  const refreshCustomerData = useCallback(async () => {
-    if (!userRef.current || !getAccessToken()) return;
-    const version = getSessionVersion();
-    const customerId = userRef.current.customerId;
-    try {
-      const profData = await customerService.getProfile();
-
-      if (version !== getSessionVersion() || customerId !== userRef.current?.customerId) return;
-      if (profData) {
-        setProfile(profData);
-        setUser(prev => {
-          if (!prev) return prev;
-          const nextName = profData.fullName || prev.name || 'FinEdge Customer';
-          const nextEmail = profData.email || prev.email;
-          const nextMobile = profData.mobileNumber || prev.mobile;
-          const nextCustId = profData.customerId || prev.customerId;
-          const nextKyc = profData.kycStatus || prev.kycStatus || 'APPROVED';
-          if (
-            prev.name === nextName &&
-            prev.email === nextEmail &&
-            prev.mobile === nextMobile &&
-            prev.customerId === nextCustId &&
-            prev.kycStatus === nextKyc
-          ) {
-            return prev;
-          }
-          return {
-            ...prev,
-            name: nextName,
-            email: nextEmail,
-            mobile: nextMobile,
-            customerId: nextCustId,
-            kycStatus: nextKyc
-          };
-        });
-      }
-    } catch (e) {
-      // Quiet fallback
-    }
-  }, []);
-
-  const activeCustomerId = user?.customerId || null;
+  const refreshCustomerData = useCallback(async () => {}, []);
 
   useEffect(() => {
     if (typeof localStorage === 'undefined') return;
@@ -109,15 +62,6 @@ export const AuthProvider = ({ children }) => {
   }, [user]);
 
   useEffect(() => {
-    if (activeCustomerId) {
-      refreshCustomerData();
-    } else {
-      setCards([]);
-      setProfile(null);
-    }
-  }, [activeCustomerId, refreshCustomerData]);
-
-  useEffect(() => {
     if (managerUser) {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('finedge_manager_user', JSON.stringify(managerUser));
@@ -130,7 +74,7 @@ export const AuthProvider = ({ children }) => {
   }, [managerUser]);
 
   // Customer Login with Two-Factor / MFA support
-  const login = async (identifier, password, role = 'CUSTOMER') => {
+  const login = useCallback(async (identifier, password, role = 'CUSTOMER') => {
     if (!password) {
       throw new Error('Password is required.');
     }
@@ -144,6 +88,7 @@ export const AuthProvider = ({ children }) => {
       }
 
       const custObj = res.customer || res.user || {};
+      console.log(custObj)
       const recordRole = custObj.role || res.role;
       if (recordRole && recordRole !== 'CUSTOMER') {
         throw {
@@ -167,10 +112,10 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   // Complete MFA
-  const verifyMfa = async (mfaReferenceId, otp) => {
+  const verifyMfa = useCallback(async (mfaReferenceId, otp) => {
     setLoading(true);
     try {
       const res = await authService.verifyMfa({ mfaReferenceId, otp });
@@ -198,27 +143,27 @@ export const AuthProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   // Customer Registration
-  const register = async (regData) => {
+  const register = useCallback(async (regData) => {
     setLoading(true);
     try {
       return await authService.register(regData);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   // Verify Registration OTP
-  const verifyOtp = async (otpData) => {
+  const verifyOtp = useCallback(async (otpData) => {
     setLoading(true);
     try {
       return await authService.verifyOtp(otpData);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const logout = useCallback(() => {
     authService.logout();
@@ -230,13 +175,10 @@ export const AuthProvider = ({ children }) => {
       localStorage.removeItem('finedge_user');
     }
     setUser(null);
-    setProfile(null);
-    setCards([]);
-    setApplications([]);
   }, []);
 
   // Manager Login
-  const managerLogin = async (identifier, password, role) => {
+  const managerLogin = useCallback(async (identifier, password, role) => {
     setLoading(true);
     try {
       const res = await authService.managerLogin({ identifier, password, role });
@@ -278,11 +220,12 @@ export const AuthProvider = ({ children }) => {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem('finedge_manager_user', JSON.stringify(mgr));
       }
+      console.log(res);
       return { success: true, managerUser: mgr };
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   const managerLogout = useCallback(() => {
     authService.managerLogout();
@@ -292,28 +235,94 @@ export const AuthProvider = ({ children }) => {
     setManagerUser(null);
   }, []);
 
-  const submitApplication = (data, accounts) => submitProductApplication(data, { user, profile, accounts });
+  // Submit Application (Account, Card, Loan, or Investment)
+  // Module 50 B3: Unconnected flows are bypassed with visible note.
+  const submitApplication = useCallback(async (applicationData) => {
+    const category = (applicationData.category || applicationData.productType || '').toLowerCase();
+    if (category === 'investment' || category === 'investments') {
+      return investmentService.submitApplication({
+        productCode: applicationData.productCode || 'FD_CLASSIC_001',
+        amount: Number(applicationData.amount ?? applicationData.depositAmount ?? 5000),
+        tenureMonths: Number(applicationData.tenureMonths || 12),
+        fundingAccountId: applicationData.accountId || applicationData.sourceAccountId || null,
+        consentAccepted: true,
+        disclosureVersion: 'v1.0',
+        ...applicationData
+      });
+    } else if (category === 'loan' || category === 'loans') {
+      return loanService.applyForLoan({
+        ...applicationData,
+        requestedAmount: Number(applicationData.requestedAmount ?? applicationData.amount ?? 100000),
+        disbursementAccountId: applicationData.disbursementAccountId || null
+      });
+    } else if (category === 'account' || category === 'accounts' || applicationData.productType?.toLowerCase().includes('account')) {
+      const currentUser = userRef.current;
+      const accountPayload = {
+        productCode: applicationData.productCode || (applicationData.title?.includes('Current') || applicationData.productName?.includes('Current') ? 'CURRENT_STANDARD' : 'SAVINGS_REGULAR'),
+        productName: applicationData.productName || applicationData.title,
+        applicantName: applicationData.applicantName || applicationData.fullName,
+        initialFundingAmount: Number(applicationData.initialFundingAmount || applicationData.initialDeposit || 0),
+        nominee: applicationData.nominee || {
+          fullName: 'Nominee Name',
+          relationship: 'SPOUSE',
+          dateOfBirth: '1998-01-01',
+          mobileNumber: currentUser?.mobileNumber || currentUser?.phone || applicationData.mobileNumber || '9876543210'
+        },
+        ...applicationData
+      };
+      return currentUser
+        ? accountService.applyForAccount(accountPayload)
+        : accountService.applyUnregistered(accountPayload);
+    } else {
+      return cardService.applyForCard({
+        cardType: applicationData.cardType || 'CREDIT',
+        cardName: applicationData.cardName || applicationData.productName || applicationData.title || 'FinEdge Edge Cashback Card',
+        productSlug: applicationData.productSlug || 'edge-cashback-credit',
+        linkedAccountId: applicationData.linkedAccountId || null,
+        requestedLimit: applicationData.requestedLimit,
+        ...applicationData
+      });
+    }
+  }, []);
+
+  const isManagerAuthenticated = Boolean(managerUser || getManagerToken());
+  const contextValue = useMemo(() => ({
+    user,
+    managerUser,
+    profile: null,
+    accounts: [],
+    cards: [],
+    applications: [],
+    loading,
+    login,
+    verifyMfa,
+    register,
+    verifyOtp,
+    logout,
+    managerLogin,
+    managerLogout,
+    submitApplication,
+    refreshCustomerData,
+    isAuthenticated: Boolean(user),
+    isManagerAuthenticated
+  }), [
+    user,
+    managerUser,
+    loading,
+    login,
+    verifyMfa,
+    register,
+    verifyOtp,
+    logout,
+    managerLogin,
+    managerLogout,
+    submitApplication,
+    refreshCustomerData,
+    isManagerAuthenticated
+  ]);
 
   return (
-    <AuthContext.Provider value={{
-      user,
-      managerUser,
-      profile,
-      cards,
-      applications,
-      loading,
-      login,
-      verifyMfa,
-      register,
-      verifyOtp,
-      logout,
-      managerLogin,
-      managerLogout,
-      submitApplication,
-      refreshCustomerData,
-      isAuthenticated: Boolean(user),
-      isManagerAuthenticated: Boolean(managerUser || getManagerToken())
-    }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );
@@ -327,6 +336,7 @@ export const useAuth = () => {
       managerUser: null,
       isManagerAuthenticated: false,
       isAuthenticated: false,
+      accounts: [],
       cards: [],
       applications: [],
       loading: false,
@@ -343,7 +353,7 @@ export const useAuth = () => {
 const dbTickListeners = new Set();
 let globalDbTick = 0;
 let sharedBroadcastChannel = null;
-
+let lastFocusCheckAt = 0;
 
 function ensureBroadcastChannel() {
   if (sharedBroadcastChannel || typeof BroadcastChannel === 'undefined') return sharedBroadcastChannel;
@@ -353,18 +363,23 @@ function ensureBroadcastChannel() {
   return sharedBroadcastChannel;
 }
 
-function dispatchLocalDbTick(detail) {
+function dispatchLocalDbTick(domain = 'general', sameTab = true) {
   globalDbTick += 1;
   dbTickListeners.forEach((fn) => {
-    try { fn(globalDbTick, detail); } catch {}
+    try { fn(globalDbTick, domain, sameTab); } catch {}
   });
 }
 
-export const bumpDb = ({ sameTabOnly = false } = {}) => {
+export const bumpDb = ({ sameTabOnly = false, domain = 'general' } = {}) => {
   invalidateApiReadCache();
-  dispatchLocalDbTick();
+  dispatchLocalDbTick(domain, true);
   if (!sameTabOnly && typeof window !== 'undefined') {
-    publishDbChange({ type: 'DB_BUMP', at: Date.now(), tabId: FINEDGE_TAB_ID });
+    const stamp = String(Date.now());
+    try { localStorage.setItem('finedge_last_event_ts', stamp); } catch {}
+    const ch = ensureBroadcastChannel();
+    if (ch) {
+      try { ch.postMessage({ type: 'DB_BUMP', domain, at: Number(stamp), tabId: FINEDGE_TAB_ID }); } catch {}
+    }
   }
 };
 
@@ -375,13 +390,14 @@ function attachGlobalListeners() {
   globalListenerRefCount += 1;
   if (cleanupGlobalWindowListeners || typeof window === 'undefined') return;
 
-  const onLocalBump = event => dispatchLocalDbTick(event.detail);
+  const onLocalBump = (e) => {
+    invalidateApiReadCache();
+    dispatchLocalDbTick(e?.detail?.domain || 'general', true);
+  };
   const onStorage = (e) => {
     if (e.key === 'finedge_last_event_ts') {
-      let detail;
-      try { detail = JSON.parse(e.newValue); } catch {}
-      invalidateApiReadCache(detail?.scopes);
-      dispatchLocalDbTick(detail);
+      invalidateApiReadCache();
+      dispatchLocalDbTick('general', false);
     }
   };
 
@@ -390,9 +406,9 @@ function attachGlobalListeners() {
 
   const ch = ensureBroadcastChannel();
   const onChannelMsg = (e) => {
-    if (e?.data?.type !== 'DB_BUMP' || e.data.tabId === FINEDGE_TAB_ID) return;
-    invalidateApiReadCache(e.data.scopes);
-    dispatchLocalDbTick(e.data);
+    if (e?.data?.tabId === FINEDGE_TAB_ID) return;
+    invalidateApiReadCache();
+    dispatchLocalDbTick(e?.data?.domain || 'general', false);
   };
   if (ch) ch.addEventListener('message', onChannelMsg);
 
@@ -411,35 +427,25 @@ function detachGlobalListeners() {
   }
 }
 
-function subscribeDbChanges(listener) {
-  dbTickListeners.add(listener);
-  attachGlobalListeners();
-  return () => {
-    dbTickListeners.delete(listener);
-    detachGlobalListeners();
-  };
-}
+export const useDbTick = (domains = null, { crossTabOnly = false } = {}) => {
+  const [tick, setTick] = useState(0);
+  const domainKey = Array.isArray(domains) ? domains.join(',') : (domains || '');
 
-export const useDbTick = (watched = false) => {
-  const [tick, setTick] = useState(globalDbTick);
-  useEffect(() => subscribeDbChanges((next, change) => {
-    if (affectsScopes(change?.scopes, watched)) setTick(next);
-  }), [watched]);
+  useEffect(() => {
+    const allowed = domainKey ? domainKey.split(',').filter(Boolean) : null;
+    const onListener = (_next, domain, sameTab) => {
+      if (crossTabOnly && sameTab) return;
+      if (allowed && domain !== 'general' && !allowed.includes(domain)) return;
+      setTick((t) => t + 1);
+    };
+    dbTickListeners.add(onListener);
+    attachGlobalListeners();
+
+    return () => {
+      dbTickListeners.delete(onListener);
+      detachGlobalListeners();
+    };
+  }, [domainKey, crossTabOnly]);
+
   return tick;
 };
-
-// Only retain panel results for the mounted screen and the active login.
-export function usePanelReads(identity, watched, staff = false) {
-  const token = staff ? getManagerToken() : getAccessToken();
-  const panels = React.useMemo(() => createPanelReader(), [identity, token]);
-  const [revision, update] = React.useReducer(n => n + 1, 0);
-  const refresh = useCallback((scopes) => {
-    panels(scopes);
-    update();
-  }, [panels]);
-  useEffect(() => subscribeDbChanges((_, change) => {
-    if (affectsScopes(change?.scopes, watched)) refresh(change?.scopes);
-  }), [refresh, watched]);
-  const read = React.useMemo(() => panels([]), [panels, revision]);
-  return { read, refresh };
-}

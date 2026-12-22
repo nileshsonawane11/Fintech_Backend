@@ -50,3 +50,15 @@ build/
 
 # Tooling
 .agents/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+docker/keys/
+keys/
+*.pem
+*.key
+*.crt
+backups/
+

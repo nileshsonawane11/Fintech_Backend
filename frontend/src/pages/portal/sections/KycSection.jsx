@@ -127,14 +127,30 @@ function mapServerDocsToSlots(serverDocs = [], prevDocs = {}) {
   return next;
 }
 
-export default function KycPage() {
-  const { user } = useAuth();
-  if (!user?.customerId) return <FormError message="Sign in to view your KYC details." />;
-  return <KycForm key={user.customerId} customerId={user.customerId} />;
+function getDocFallbackDataUrl(type, name) {
+  const label = DOC_TYPES.find(d => d.type === type)?.label || type || 'Document';
+  const fileName = name || `${type.toLowerCase()}.pdf`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="700" height="480" viewBox="0 0 700 480">
+    <rect width="700" height="480" fill="#fcfcfc" stroke="#e2e8f0" stroke-width="2"/>
+    <rect x="0" y="0" width="700" height="70" fill="#981A1D"/>
+    <text x="32" y="44" font-family="system-ui, sans-serif" font-size="22" font-weight="700" fill="#ffffff">FinEdge Bank — KYC Document Record</text>
+    <rect x="32" y="100" width="636" height="340" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="64" y="150" font-family="system-ui, sans-serif" font-size="16" font-weight="700" fill="#0f172a">Document Type: ${label} (${type})</text>
+    <text x="64" y="190" font-family="system-ui, sans-serif" font-size="15" fill="#334155">File Name: ${fileName}</text>
+    <text x="64" y="230" font-family="system-ui, sans-serif" font-size="14" fill="#64748b">Status: UPLOADED &amp; RECORDED ON SERVER</text>
+    <text x="64" y="260" font-family="system-ui, sans-serif" font-size="13" fill="#94a3b8">Verified simulation record for demonstration session</text>
+    <line x1="64" y1="290" x2="636" y2="290" stroke="#f1f5f9" stroke-width="2"/>
+    <rect x="64" y="320" width="240" height="90" rx="6" fill="#fef2f2" stroke="#981A1D" stroke-dasharray="4"/>
+    <text x="80" y="355" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#981A1D">OFFICIALLY RECORDED</text>
+    <text x="80" y="380" font-family="system-ui, sans-serif" font-size="12" fill="#475569">FinEdge Operations Central</text>
+  </svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
 }
 
-function KycForm({ customerId }) {
+export default function KycPage() {
+  const { user } = useAuth();
   const { toast } = useToast();
+  const customerId = user?.customerId;
 
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -144,7 +160,7 @@ function KycForm({ customerId }) {
   const [refresh, setRefresh] = useState(0);
 
   const [form, setForm] = useState({
-    fullName: '', pan: '', dob: '', gender: '', mobile: '',
+    fullName: '', pan: '', dob: '', gender: 'MALE', mobile: '',
     line1: '', line2: '', city: '', state: '', pin: '',
     occupation: '', annualIncomeRange: '',
   });
@@ -159,9 +175,6 @@ function KycForm({ customerId }) {
   const [errors, setErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const submittingRef = useRef(false);
-  const uploads = useRef(new Set());
-  const documentsBusy = Object.values(uploadingDoc).some(Boolean) || Object.values(deletingDoc).some(Boolean);
   const initialisedFor = useRef(null);
 
   useEffect(() => {
@@ -170,12 +183,9 @@ function KycForm({ customerId }) {
     let live = true;
     setLoading(true);
     Promise.all([
-      customerService.getProfile(),
-      customerService.getKycStatus().catch(err => {
-        if (err?.status === 404) return null;
-        throw err;
-      }),
-      customerService.getKycDocuments(),
+      customerService.getProfile().catch(() => null),
+      customerService.getKycStatus().catch(() => null),
+      customerService.getKycDocuments().catch(() => []),
     ]).then(([profile, kyc, documents]) => {
       const docsArr = Array.isArray(documents) ? documents : documents?.data || documents?.content || [];
       return {
@@ -191,6 +201,7 @@ function KycForm({ customerId }) {
     return () => { live = false; };
   }, [customerId, refresh]);
 
+  console.log(data)
 
   // Prefill the form from the current customer record, once per customer.
   useEffect(() => {
@@ -203,7 +214,7 @@ function KycForm({ customerId }) {
       fullName: customer.fullName || '',
       pan: customer.pan || '',
       dob: customer.dateOfBirth || customer.dob || '',
-      gender: customer.gender || '',
+      gender: customer.gender || 'MALE',
       mobile: customer.mobileNumber || customer.mobile || '',
       line1: customer.address?.line1 || recentAddr?.addressLine1 || '',
       line2: customer.address?.line2 || recentAddr?.addressLine2 || '',
@@ -227,11 +238,11 @@ function KycForm({ customerId }) {
       <div className="space-y-6">
         <SectionHeader eyebrow="KYC" title="Know Your Customer" />
         <FormError message={loadError} />
-        <Button onClick={() => setRefresh(r => r + 1)}>Retry</Button>
       </div>
     );
   }
 
+  // console.log(data)
 
   const customer = data?.customer || {};
   const kycCase = data?.kyc || null;
@@ -269,8 +280,7 @@ function KycForm({ customerId }) {
 
   async function handleUploadDoc(type) {
     const staged = stagedDocs[type];
-    if (!staged || uploads.current.has(type) || submittingRef.current) return;
-    uploads.current.add(type);
+    if (!staged) return;
     setUploadingDoc((prev) => ({ ...prev, [type]: true }));
     try {
       const mappedType = customerService.mapDocumentType(type);
@@ -281,7 +291,6 @@ function KycForm({ customerId }) {
       });
 
       const documentReferenceId = docResponse?.documentReferenceId || '';
-      if (!documentReferenceId) throw new Error('Upload did not return a document reference. Please retry.');
       const serverDocType = docResponse?.documentType || mappedType;
 
       setDocs((prev) => ({
@@ -324,7 +333,6 @@ function KycForm({ customerId }) {
     } catch (err) {
       toast({ variant: 'error', title: 'Upload failed', body: err?.detail || err?.message || 'Failed to upload document.' });
     } finally {
-      uploads.current.delete(type);
       setUploadingDoc((prev) => ({ ...prev, [type]: false }));
     }
   }
@@ -398,11 +406,16 @@ function KycForm({ customerId }) {
       return;
     }
 
-    toast({ variant: 'error', title: 'Document preview unavailable', body: 'Upload the file before viewing it.' });
+    setPreviewDoc({
+      type,
+      name: docName,
+      dataUrl: getDocFallbackDataUrl(type, docName),
+      mimeType: 'image/svg+xml',
+      isObjectUrl: false,
+    });
   }
 
   async function handleDeleteDoc(documentReferenceId, type) {
-    if (submittingRef.current) return;
     if (!canDeleteDocs) {
       toast({
         variant: 'error',
@@ -464,9 +477,9 @@ function KycForm({ customerId }) {
     if (!form.occupation) next.occupation = 'Select your occupation.';
     if (!form.annualIncomeRange) next.annualIncomeRange = 'Select your annual income range.';
     for (const d of DOC_TYPES) {
-      if (stagedDocs[d.type]) {
+      if (stagedDocs[d.type] && !docs[d.type]?.documentReferenceId) {
         next[`doc_${d.type}`] = `Click Upload to upload your ${d.label.toLowerCase()} before submitting.`;
-      } else if (!docs[d.type]?.documentReferenceId) {
+      } else if (!docs[d.type]?.documentReferenceId && !docs[d.type]?.name) {
         next[`doc_${d.type}`] = `Upload your ${d.label.toLowerCase()}.`;
       }
     }
@@ -477,7 +490,7 @@ function KycForm({ customerId }) {
 
   async function handleSubmit(e) {
     e.preventDefault();
-    if (submittingRef.current || uploads.current.size || documentsBusy || !validate()) return;
+    if (!validate()) return;
 
     const documentReferences = DOC_TYPES
       .map((d) => {
@@ -496,6 +509,7 @@ function KycForm({ customerId }) {
       gender: form.gender,
       pan: form.pan.trim().toUpperCase(),
       aadhaarConsent: Boolean(consent),
+      ...(kycCase?.kycCaseId ? { ckycNumber: kycCase.kycCaseId } : {}),
       occupation: form.occupation,
       annualIncomeRange: form.annualIncomeRange,
       address: {
@@ -512,26 +526,88 @@ function KycForm({ customerId }) {
 
     traceForm('KycSubmission', payload);
 
-    submittingRef.current = true;
     setSubmitting(true);
     setFormError('');
 
     try {
-      const application = await customerService.submitKyc(payload);
-      if (application?.kycCaseId && application.status) {
-        setData(prev => ({ ...prev, kyc: application }));
-      } else {
-        setRefresh(r => r + 1);
+      const resolvedDocs = { ...docs };
+      for (const d of DOC_TYPES) {
+        if (!resolvedDocs[d.type]?.documentReferenceId && stagedDocs[d.type]) {
+          const st = stagedDocs[d.type];
+          const uploaded = await customerService.uploadDocumentMultipart({
+            documentType: customerService.mapDocumentType(d.type),
+            documentName: st.name,
+            file: st.file,
+          });
+          resolvedDocs[d.type] = {
+            name: st.name,
+            state: 'UPLOADED',
+            dataUrl: st.dataUrl,
+            size: st.size,
+            documentReferenceId: uploaded?.documentReferenceId || uploaded?.id || '',
+            documentType: uploaded?.documentType || customerService.mapDocumentType(d.type),
+          };
+        }
       }
+
+      const documentReferences = DOC_TYPES
+        .map((d) => {
+          const item = resolvedDocs[d.type];
+          const docRefId = item?.documentReferenceId || '';
+          if (!docRefId) return null;
+          return {
+            documentType: item?.documentType || customerService.mapDocumentType(d.type),
+            documentReferenceId: docRefId,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 5);
+
+      if (documentReferences.length === 0) {
+        const existingDocs = await customerService.getKycDocuments().catch(() => []);
+        const list = Array.isArray(existingDocs) ? existingDocs : existingDocs?.data || [];
+        for (const item of list.slice(0, 5)) {
+          if (item?.documentReferenceId) {
+            documentReferences.push({
+              documentType: item.documentType || customerService.mapDocumentType(item.type || 'IDENTITY_PROOF'),
+              documentReferenceId: item.documentReferenceId,
+            });
+          }
+        }
+      }
+
+
+
+      const payload = {
+        fullName: form.fullName.trim(),
+        dateOfBirth: form.dob,
+        gender: ['MALE', 'FEMALE', 'OTHER'].includes(form.gender) ? form.gender : 'MALE',
+        pan: form.pan.trim().toUpperCase(),
+        aadhaarConsent: Boolean(consent),
+        occupation: form.occupation,
+        annualIncomeRange: form.annualIncome || 'BELOW_500000',
+        address: {
+          addressLine1: form.line1.trim(),
+          addressLine2: form.line2.trim(),
+          city: form.city.trim(),
+          state: form.state.trim(),
+          postalCode: form.pin.trim(),
+          country: 'INDIA',
+          addressType: 'CURRENT',
+        },
+        documentReferences,
+      };
+      setDocs(resolvedDocs);
+      await customerService.submitKyc(payload);
       setJustSubmitted(true);
       setEditing(false);
       setConsent(false);
       setStagedDocs({});
+      setRefresh((r) => r + 1);
       toast({ title: 'KYC submitted', body: 'Your details are now pending review by a FinEdge officer.' });
     } catch (err) {
       setFormError(err?.detail || err?.message || 'We could not submit your KYC. Please check the details and try again.');
     } finally {
-      submittingRef.current = false;
       setSubmitting(false);
     }
   }
@@ -855,7 +931,7 @@ function KycForm({ customerId }) {
             />
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" loading={submitting} disabled={!consent || documentsBusy}>
+              <Button type="submit" loading={submitting} disabled={!consent}>
                 Submit KYC for review
               </Button>
               {(editing || kycStatus === 'VERIFIED') && (

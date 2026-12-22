@@ -1,14 +1,16 @@
 server:
-  port: ${PAYMENT_SERVICE_PORT:8085}
+  port: ${SERVER_PORT:${PAYMENT_SERVICE_PORT:8085}}
+  shutdown: graceful
 
 spring:
   application:
     name: PAYMENT-SERVICE
+  profiles:
+    default: local
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
 
   datasource:
-    url: ${PAYMENT_DB_URL:jdbc:postgresql://localhost:5432/fintech_payment}
-    username: ${PAYMENT_DB_USERNAME:postgres}
-    password: ${PAYMENT_DB_PASSWORD:root}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -31,7 +33,6 @@ spring:
     time-zone: UTC
 
   kafka:
-    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
@@ -47,9 +48,6 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 payment:
-  jwt:
-    public-key-location: ${PAYMENT_JWT_PUBLIC_KEY:classpath:keys/public.pem}
-    issuer: ${JWT_ISSUER:identity-service}
   idempotency:
     ttl-hours: ${PAYMENT_IDEMPOTENCY_TTL_HOURS:24}
   outbox:
@@ -71,7 +69,6 @@ app:
       service-id: ${ACCOUNT_SERVICE_ID:ACCOUNT-SERVICE}
     ledger-service:
       service-id: ${LEDGER_SERVICE_ID:LEDGER-TRANSACTION-SERVICE}
-    internal-secret-token: ${INTERNAL_SERVICE_TOKEN:finbank-internal-secret-token}
     connect-timeout-ms: ${INTERNAL_CLIENT_CONNECT_TIMEOUT_MS:3000}
     read-timeout-ms: ${INTERNAL_CLIENT_READ_TIMEOUT_MS:5000}
   kafka:
@@ -83,26 +80,11 @@ app:
       notification-events: ${KAFKA_TOPIC_NOTIFICATION_EVENTS:notification.events.v1}
 
 razorpay:
-  environment: ${RAZORPAY_ENVIRONMENT:test}
   base-url: ${RAZORPAY_BASE_URL:https://api.razorpay.com/v1}
-  key-id: ${RAZORPAY_KEY_ID:rzp_test_S4sX5okSKuRRvq}
-  key-secret: ${RAZORPAY_KEY_SECRET:ESSc6xxF6BAGZ21PFNWso9Dn}
   connect-timeout-ms: ${RAZORPAY_CONNECT_TIMEOUT_MS:5000}
   read-timeout-ms: ${RAZORPAY_READ_TIMEOUT_MS:15000}
   max-get-retries: ${RAZORPAY_MAX_GET_RETRIES:2}
   auto-capture: ${RAZORPAY_AUTO_CAPTURE:true}
-  webhook:
-    secret: ${RAZORPAY_WEBHOOK_SECRET:}
-
-eureka:
-  client:
-    service-url:
-      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
-    register-with-eureka: true
-    fetch-registry: true
-  instance:
-    prefer-ip-address: true
-    ip-address: ${EUREKA_INSTANCE_IP:127.0.0.1}
 
 management:
   endpoints:
@@ -111,13 +93,6 @@ management:
         include: health,info
   endpoint:
     health:
+      show-details: never
       probes:
         enabled: true
-
-springdoc:
-  api-docs:
-    path: /v3/api-docs
-    enabled: true
-  swagger-ui:
-    path: /swagger-ui.html
-    enabled: true

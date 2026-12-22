@@ -1,0 +1,303 @@
+x-prod-hardening: &prod-hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  read_only: true
+  tmpfs:
+    - /tmp:noexec,nosuid,size=64m
+
+services:
+  postgres:
+    ports: !reset []
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: postgres
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+
+  kafka:
+    ports: !reset []
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: "1.0"
+
+  service-discovery:
+    ports: !reset []
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8761
+      EUREKA_HOSTNAME: service-discovery
+      JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: "0.5"
+    <<: *prod-hardening
+
+  api-gateway:
+    ports: !reset []
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8080
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS is required}
+      JAVA_OPTS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -Djava.security.egd=file:/dev/./urandom"
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  identity-access-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8081
+      IDENTITY_DB_URL: ${IDENTITY_DB_URL:?IDENTITY_DB_URL is required}
+      IDENTITY_DB_USERNAME: ${IDENTITY_DB_USERNAME:?IDENTITY_DB_USERNAME is required}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PRIVATE_KEY_PATH: file:/etc/finbank/keys/private.pem
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+    volumes: !override
+      - ./docker/keys/private.pem:/etc/finbank/keys/private.pem:ro
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  account-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8082
+      ACCOUNT_DB_URL: ${ACCOUNT_DB_URL:?ACCOUNT_DB_URL is required}
+      ACCOUNT_DB_USERNAME: ${ACCOUNT_DB_USERNAME:?ACCOUNT_DB_USERNAME is required}
+      ACCOUNT_DB_PASSWORD: ${ACCOUNT_DB_PASSWORD:?ACCOUNT_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  ledger-transaction-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8083
+      LEDGER_DB_URL: ${LEDGER_DB_URL:?LEDGER_DB_URL is required}
+      LEDGER_DB_USERNAME: ${LEDGER_DB_USERNAME:?LEDGER_DB_USERNAME is required}
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?LEDGER_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  customer-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8084
+      CUSTOMER_DB_URL: ${CUSTOMER_DB_URL:?CUSTOMER_DB_URL is required}
+      CUSTOMER_DB_USERNAME: ${CUSTOMER_DB_USERNAME:?CUSTOMER_DB_USERNAME is required}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:?CUSTOMER_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      APP_KAFKA_ENABLED: ${APP_KAFKA_ENABLED:-true}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      CUSTOMER_DATA_ENCRYPTION_KEY: ${CUSTOMER_DATA_ENCRYPTION_KEY:?CUSTOMER_DATA_ENCRYPTION_KEY is required}
+      FINBANK_KYC_STORAGE_PATH: /app/data/kyc-documents
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+      - customer_kyc_data:/app/data/kyc-documents
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  payment-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8085
+      PAYMENT_DB_URL: ${PAYMENT_DB_URL:?PAYMENT_DB_URL is required}
+      PAYMENT_DB_USERNAME: ${PAYMENT_DB_USERNAME:?PAYMENT_DB_USERNAME is required}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?PAYMENT_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      RAZORPAY_ENVIRONMENT: ${RAZORPAY_ENVIRONMENT:-live}
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID:?RAZORPAY_KEY_ID is required}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET:?RAZORPAY_KEY_SECRET is required}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET:?RAZORPAY_WEBHOOK_SECRET is required}
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  card-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8086
+      CARD_DB_URL: ${CARD_DB_URL:?CARD_DB_URL is required}
+      CARD_DB_USERNAME: ${CARD_DB_USERNAME:?CARD_DB_USERNAME is required}
+      CARD_DB_PASSWORD: ${CARD_DB_PASSWORD:?CARD_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 448M
+          cpus: "0.5"
+    <<: *prod-hardening
+
+  loan-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8087
+      LOAN_DB_URL: ${LOAN_DB_URL:?LOAN_DB_URL is required}
+      LOAN_DB_USERNAME: ${LOAN_DB_USERNAME:?LOAN_DB_USERNAME is required}
+      LOAN_DB_PASSWORD: ${LOAN_DB_PASSWORD:?LOAN_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  investment-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8088
+      INVESTMENT_DB_URL: ${INVESTMENT_DB_URL:?INVESTMENT_DB_URL is required}
+      INVESTMENT_DB_USERNAME: ${INVESTMENT_DB_USERNAME:?INVESTMENT_DB_USERNAME is required}
+      INVESTMENT_DB_PASSWORD: ${INVESTMENT_DB_PASSWORD:?INVESTMENT_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?INTERNAL_SERVICE_TOKEN is required}
+      INVESTMENT_DOCUMENT_STORAGE_PATH: /app/data/investment-documents
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+      - investment_docs_data:/app/data/investment-documents
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.75"
+    <<: *prod-hardening
+
+  notification-service:
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8089
+      NOTIFICATION_DB_URL: ${NOTIFICATION_DB_URL:?NOTIFICATION_DB_URL is required}
+      NOTIFICATION_DB_USERNAME: ${NOTIFICATION_DB_USERNAME:?NOTIFICATION_DB_USERNAME is required}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?NOTIFICATION_DB_PASSWORD is required}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?KAFKA_BOOTSTRAP_SERVERS is required}
+      EUREKA_SERVER_URL: ${EUREKA_SERVER_URL:?EUREKA_SERVER_URL is required}
+      JWT_ISSUER: ${JWT_ISSUER:?JWT_ISSUER is required}
+      JWT_PUBLIC_KEY_PATH: file:/etc/finbank/keys/public.pem
+    volumes: !override
+      - ./docker/keys/public.pem:/etc/finbank/keys/public.pem:ro
+    deploy:
+      resources:
+        limits:
+          memory: 384M
+          cpus: "0.5"
+    <<: *prod-hardening
+
+  frontend:
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+      - /var/cache/nginx:noexec,nosuid,size=16m
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+  reverse-proxy:
+    ports:
+      - "80:80"
+      - "443:443"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - NET_BIND_SERVICE
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+
+networks:
+  finbank-network:
+    name: finbank-network
+    driver: bridge

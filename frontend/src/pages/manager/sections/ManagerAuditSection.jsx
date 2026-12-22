@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, Download, FileSearch, Search } from 'lucide-
 import { Button, EmptyState, Field, Input, PageLoading, SectionHeader, Select, StatusChip, Table } from '../../../components/ui.jsx';
 import { ageOf, formatDateTime, statusLabel } from '../../../lib/format.js';
 import { auditCsv, managerService } from '../../../services/managerService.js';
-import { useAuth, usePanelReads } from '../../../context/AuthContext.jsx';
+import { useDbTick } from '../../../context/AuthContext.jsx';
 
 function downloadCsv(filename, csv) {
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -27,10 +27,7 @@ function normalizeOutcome(outcome) {
 }
 
 export default function ManagerAuditPage() {
-  const { managerUser } = useAuth();
-  const { read } = usePanelReads(
-    managerUser, 'kyc accountApps cardApps loans investments support accounts', true
-  );
+  const dbTick = useDbTick(null, { crossTabOnly: true });
   const [allRows, setAllRows] = useState(null);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -41,11 +38,11 @@ export default function ManagerAuditPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerAuditLog');
-    managerService.getAuditLogs(managerUser, read).then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
+    managerService.getAuditLogs().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
       .then((rows) => { if (alive) { setAllRows(rows); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load the audit log.'); });
     return () => { alive = false; };
-  }, [managerUser, read]);
+  }, [dbTick]);
 
   const actions = useMemo(() => {
     if (!allRows) return [];

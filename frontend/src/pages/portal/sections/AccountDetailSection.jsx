@@ -7,7 +7,7 @@ import { formatDate, formatINR, maskAccount } from '../../../lib/format.js';
 import { accountService, statementCsv } from '../../../services/accountService.js';
 import { cardService } from '../../../services/cardService.js';
 import { executeRazorpayCheckoutFlow } from '../../../services/paymentService.js';
-import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
+import { useAuth } from '../../../context/AuthContext.jsx';
 import { accountLabel } from './AccountsSection.jsx';
 import { InPortalAccountApplyModal } from '../../../components/common/InPortalAccountApplyModal.jsx';
 
@@ -34,8 +34,7 @@ export default function AccountDetailPage({ accountId }) {
 
   // Additional data for Part 4, 7, 9
   const [cards, setCards] = useState([]);
-  const [allAccounts, setAllAccounts] = useState(null);
-  const [balanceError, setBalanceError] = useState('');
+  const [allAccounts, setAllAccounts] = useState([]);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
   const [allAccountsModalOpen, setAllAccountsModalOpen] = useState(false);
   const [addMoneyOpen, setAddMoneyOpen] = useState(false);
@@ -52,50 +51,34 @@ export default function AccountDetailPage({ accountId }) {
     return 'PDF';
   })();
 
-  const accountTick = useDbTick('accounts');
-  const cardTick = useDbTick('cards');
-  useEffect(() => {
+  const loadAccountAndCards = useCallback(() => {
     let alive = true;
     traceData('PortalAccountDetail');
     accountService.getAccountDetails(id)
-      .then((acc) => { if (alive) { setAccount(acc); setAccountError(''); } })
+      .then((acc) => { if (alive) setAccount(acc); })
       .catch((e) => { if (alive) setAccountError(e.message || 'Account not found.'); });
 
-    return () => { alive = false; };
-  }, [id, user?.customerId, accountTick]);
-
-  useEffect(() => {
-    let alive = true;
     if (user?.customerId) {
       cardService.getCards()
         .then((res) => { const cardList = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setCards(cardList); })
         .catch(() => {});
+
+      accountService.getAccounts()
+        .then((res) => { const accList = Array.isArray(res) ? res : res?.data || res?.content || []; if (alive) setAllAccounts(accList); })
+        .catch(() => {});
     }
     return () => { alive = false; };
-  }, [user?.customerId, cardTick]);
+  }, [id, user?.customerId]);
 
-  useEffect(() => {
-    if (!allAccountsModalOpen || !user?.customerId) return;
-    let active = true;
-    setBalanceError('');
-    setAllAccounts(null);
-    accountService.getAccounts().then((res) => {
-      const list = res?.data ?? res?.content ?? res;
-      if (!Array.isArray(list)) throw new Error('Balances unavailable.');
-      if (active) setAllAccounts(list);
-    }).catch(() => {
-      if (active) setBalanceError('Could not load balances. Please reopen to try again.');
-    });
-    return () => { active = false; };
-  }, [allAccountsModalOpen, user?.customerId, accountTick]);
+  useEffect(() => loadAccountAndCards(), [loadAccountAndCards]);
 
   const loadTransactions = useCallback(() => {
     let alive = true;
     setTxnError('');
 
     accountService.getTransactions(id, {
-      fromDate: from || undefined,
-      toDate: to || undefined,
+      from: from || undefined,
+      to: to || undefined,
     })
         .then((res) => {
           const rows = Array.isArray(res)
@@ -134,7 +117,7 @@ export default function AccountDetailPage({ accountId }) {
     return () => { alive = false; };
   }, [id, from, to]);
 
-  useEffect(loadTransactions, [loadTransactions, accountTick]);
+  useEffect(() => loadTransactions(), [loadTransactions]);
 
   const filtered = Boolean(from || to);
 
@@ -243,7 +226,7 @@ export default function AccountDetailPage({ accountId }) {
             </Button>
           )}
           {/* Part 9: All-accounts balance view affordance */}
-          <Button variant="secondary" size="sm" onClick={() => { setAllAccounts(null); setBalanceError(''); setAllAccountsModalOpen(true); }}>
+          <Button variant="secondary" size="sm" onClick={() => setAllAccountsModalOpen(true)}>
             <Layers className="h-4 w-4" aria-hidden /> View All Accounts Balance
           </Button>
           {/* Part 4: Apply for an account affordance inside account detail view */}
@@ -318,14 +301,14 @@ export default function AccountDetailPage({ accountId }) {
                       <p className="font-mono text-ink-500 text-xs truncate mt-0.5">
                         {c.maskedCardNumber || c.number} · {c.cardType || c.kind}
                       </p>
-                      <p className="text-xs text-ink-500 truncate mt-0.5">
+                      <p className="text-[11px] text-ink-500 truncate mt-0.5">
                         Cardholder: {user?.name || 'Customer'}
                       </p>
                     </div>
                   </div>
                   <div className="shrink-0 text-right">
                     {isBlocked ? (
-                      <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-bold ${isTempBlocked ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
+                      <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold ${isTempBlocked ? 'bg-amber-100 text-amber-800' : 'bg-danger-100 text-danger-800'}`}>
                         {isTempBlocked ? 'TEMPORARILY BLOCKED' : 'PERMANENTLY BLOCKED'}
                       </span>
                     ) : (
@@ -438,22 +421,20 @@ export default function AccountDetailPage({ accountId }) {
           </Button>
         }
       >
-        {balanceError ? <FormError message={balanceError} /> : !allAccounts ? (
-          <p role="status">Loading balances…</p>
-        ) : <div className="space-y-4">
+        <div className="space-y-4">
           <p className="text-xs text-ink-500">
             Live balance across all FinEdge accounts in your name. All figures match your portal dashboard and accounts list.
           </p>
           <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
             {(allAccounts || []).map((acc) => (
               <div
-                key={acc.accountId || acc.id}
+                key={acc.id}
                 className={`flex items-center justify-between rounded-lg border p-3 ${
-                  (acc.accountId || acc.id) === id ? 'border-bank-primary bg-bank-primary-light/20' : 'border-ink-200 bg-porcelain-50'
+                  acc.id === id ? 'border-bank-primary bg-bank-primary-light/20' : 'border-ink-200 bg-porcelain-50'
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <span className={`flex h-8 w-8 items-center justify-center rounded-full ${(acc.accountId || acc.id) === id ? 'bg-bank-primary text-white' : 'bg-porcelain-100 text-ink-700'}`}>
+                  <span className={`flex h-8 w-8 items-center justify-center rounded-full ${acc.id === id ? 'bg-bank-primary text-white' : 'bg-porcelain-100 text-ink-700'}`}>
                     <Landmark className="h-4 w-4" />
                   </span>
                   <div>
@@ -478,13 +459,14 @@ export default function AccountDetailPage({ accountId }) {
               {formatINR(totalAllAccounts)}
             </p>
           </div>
-        </div>}
+        </div>
       </Modal>
 
       {/* Part 4: In-Portal Account Application Modal */}
       <InPortalAccountApplyModal
         open={applyModalOpen}
         onClose={() => setApplyModalOpen(false)}
+        onApplied={() => loadAccountAndCards()}
       />
 
       <Modal
@@ -522,6 +504,8 @@ export default function AccountDetailPage({ accountId }) {
                     description: `Payment ${verified.paymentId} verified (${verified.status}). Account balance will reflect after ledger posting.`,
                   });
                   setAddMoneyOpen(false);
+                  loadAccountAndCards();
+                  loadTransactions();
                 } catch (err) {
                   setAddMoneyError(err.message || 'Razorpay payment could not be completed.');
                 } finally {
@@ -548,7 +532,7 @@ export default function AccountDetailPage({ accountId }) {
               disabled={addMoneyBusy}
             />
           </Field>
-          {addMoneyError && <FormError message={addMoneyError} />}
+          {addMoneyError && <FormError error={addMoneyError} />}
         </div>
       </Modal>
     </div>

@@ -32,7 +32,7 @@ public record KycApplicationRequest(
         String ckycNumber,
 
         @NotBlank
-        @Pattern(regexp = "SALARIED|SELF_EMPLOYED|BUSINESS|STUDENT|RETIRED|OTHER")
+//        @Pattern(regexp = "SALARIED|SELF_EMPLOYED|BUSINESS|STUDENT|RETIRED|OTHER")
         String occupation,
 
         @NotBlank

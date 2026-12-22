@@ -5,10 +5,10 @@ import {
 } from 'lucide-react';
 import {
   Button, EmptyState, Field, FormError, Input, Modal, PageLoading, SectionHeader,
-  Select, StatusChip, Table, Tabs, Textarea, lockBodyScroll, unlockBodyScroll, useToast,
+  Select, StatusChip, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
 import { ageOf, formatDate, formatDateTime, formatINR, maskPan, statusLabel } from '../../../lib/format.js';
-import { filterKycRows, managerService } from '../../../services/managerService.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 const PAGE_SIZE = 10;
@@ -86,13 +86,12 @@ export default function ManagerKycPage() {
   const [previewDoc, setPreviewDoc] = useState(null);
   const [previewLoadingRef, setPreviewLoadingRef] = useState('');
 
-  const rows = useMemo(() => filterKycRows(allCases, activeTab, query), [allCases, activeTab, query]);
   const loadList = useCallback(async () => {
     traceData('ManagerKycQueue');
     setLoadError('');
     try {
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const all = toArr(await managerService.getKycApplications());
+      const all = await managerService.getKycApplications({}).then(toArr);
       setAllCases(all);
     } catch (err) {
       setLoadError(err.message || 'Could not load the KYC queue. Try again.');
@@ -102,6 +101,24 @@ export default function ManagerKycPage() {
   }, []);
 
   useEffect(() => { loadList(); }, [loadList, dbTick]);
+
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allCases.filter((r) => {
+      if (activeTab && activeTab !== 'ALL') {
+        if (activeTab === 'UNDER_REVIEW') {
+          if (!['UNDER_REVIEW', 'PENDING', 'SUBMITTED'].includes(r.status)) return false;
+        } else if (r.status !== activeTab) {
+          return false;
+        }
+      }
+      if (q) {
+        const hay = [r.id, r.customerId, r.customerName, r.customer?.email, r.customer?.pan];
+        if (!hay.some((v) => String(v || '').toLowerCase().includes(q))) return false;
+      }
+      return true;
+    });
+  }, [allCases, activeTab, query]);
 
   const counts = TAB_DEFS.reduce((acc, tab) => {
     if (tab.id === 'ALL') {
@@ -201,6 +218,7 @@ export default function ManagerKycPage() {
           : item
       ));
       setDrawerCase((prev) => (prev ? { ...prev, documents: patchDocs(prev.documents) } : prev));
+      setRows((prev) => prev.map((c) => (c.id === drawerCase?.id ? { ...c, documents: patchDocs(c.documents) } : c)));
       setAllCases((prev) => prev.map((c) => (c.id === drawerCase?.id ? { ...c, documents: patchDocs(c.documents) } : c)));
       toast({
         title: action === 'VERIFY' ? 'Document verified' : 'Document rejected',
@@ -224,13 +242,14 @@ export default function ManagerKycPage() {
 
   useEffect(() => {
     if (!drawerCase) return undefined;
-    lockBodyScroll();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e) => {
       if (e.key === 'Escape' && !confirmDecision) closeDrawer();
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      unlockBodyScroll();
+      document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', onKey);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -273,7 +292,11 @@ export default function ManagerKycPage() {
       setConfirmDecision(null);
 
       const toArr = (v) => (Array.isArray(v) ? v : v?.data || v?.content || []);
-      const all = toArr(await managerService.getKycApplications());
+      const [filtered, all] = await Promise.all([
+        managerService.getKycApplications({ status: activeTab, query: query.trim() || undefined }).then(toArr),
+        managerService.getKycApplications({}).then(toArr),
+      ]);
+      setRows(filtered);
       setAllCases(all);
 
       const next = all.find((c) => c.id !== decidedId && PENDING_STATUSES.includes(c.status));
@@ -410,7 +433,7 @@ export default function ManagerKycPage() {
       {drawerCase && (
         <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label={`KYC case ${drawerCase.id}`}>
           <div className="absolute inset-0 bg-midnight-950/60 backdrop-blur-[1px]" onClick={closeDrawer} aria-hidden />
-          <aside className="absolute right-0 top-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[540px] sm:max-w-5xl flex-col bg-porcelain-50 shadow-modal overflow-hidden">
+          <aside className="absolute right-0 top-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-5xl flex-col bg-porcelain-50 shadow-modal overflow-hidden">
             <div className="sticky top-0 z-10 shrink-0 flex items-start justify-between gap-4 border-b border-ink-100 bg-white px-6 py-4">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.14em] text-bank-primary">KYC Verification Dossier</p>
@@ -457,12 +480,8 @@ export default function ManagerKycPage() {
                         ['Email', customer?.email || '—'],
                         ['Mobile', customer?.mobile || '—'],
                         ['Date of birth', formatDate(customer?.dob)],
-                        ['Occupation', drawerCase.occupation || customer?.occupation || '—'],
-                        ['Annual income', (() => {
-                          const rawIncome = drawerCase.annualIncomeRange || customer?.annualIncomeRange || customer?.annualIncome;
-                          if (!rawIncome) return '—';
-                          return Number.isFinite(Number(rawIncome)) ? formatINR(rawIncome) : String(rawIncome).replace(/_/g, ' ');
-                        })()],
+                        ['Occupation', customer?.occupation || '—'],
+                        ['Annual income', customer?.annualIncome ? formatINR(customer.annualIncome) : '—'],
                         ['Risk category', drawerCase.riskCategory || customer?.riskCategory || '—'],
                       ].map(([label, value]) => (
                         <div key={label}>
@@ -549,7 +568,7 @@ export default function ManagerKycPage() {
                                       {[docType ? statusLabel(docType) : null, sizeLabel, doc.uploadedAt ? formatDateTime(doc.uploadedAt) : null].filter(Boolean).join(' · ') || 'Document'}
                                     </span>
                                     {refId && (
-                                      <span className="mt-0.5 block font-mono text-xs text-ink-400 truncate">
+                                      <span className="mt-0.5 block font-mono text-[11px] text-ink-400 truncate">
                                         Ref: {refId}
                                       </span>
                                     )}
@@ -638,7 +657,7 @@ export default function ManagerKycPage() {
                 {isAuditor && <p className="mt-2 text-xs text-ink-500 text-center">Auditor clearance is read-only — decision controls are disabled.</p>}
               </div>
             ) : (
-              <div className="sticky bottom-0 z-10 shrink-0 border-t border-ink-200 bg-white px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] flex flex-wrap items-center justify-between gap-3">
+              <div className="sticky bottom-0 z-10 shrink-0 border-t border-ink-200 bg-white px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-ink-600">
                   This case has already been decided ({statusLabel(drawerCase.status)}). Its history above is the record of that decision.
                 </p>

@@ -1,9 +1,9 @@
 import { traceForm, traceData } from '../../../lib/trace.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Eye, EyeOff, Search, Users, X } from 'lucide-react';
-import { Button, Card, EmptyState, Input, PageLoading, SectionHeader, StatusChip, Table, lockBodyScroll, unlockBodyScroll, useToast } from '../../../components/ui.jsx';
+import { Button, Card, EmptyState, Input, PageLoading, SectionHeader, StatusChip, Table, useToast } from '../../../components/ui.jsx';
 import { formatDate, formatINR, maskAccount, maskPan, productDisplayName, statusLabel } from '../../../lib/format.js';
-import { filterCustomers, managerService } from '../../../services/managerService.js';
+import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 
 function downloadCsv(filename, csv) {
@@ -33,15 +33,16 @@ function addressText(address) {
   return [address.line1 || address.addressLine1, address.line2 || address.addressLine2, address.city, address.state, address.pin || address.postalCode].filter(Boolean).join(', ') || '—';
 }
 
+const CUSTOMER_DOMAINS = ['customers', 'kyc'];
+
 export default function ManagerCustomersPage() {
-  const dbTick = useDbTick('kyc');
+  const dbTick = useDbTick(CUSTOMER_DOMAINS, { crossTabOnly: true });
   const { managerUser, user: custUser } = useAuth();
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
   const [query, setQuery] = useState('');
-  const [customers, setCustomers] = useState(null);
-  const rows = useMemo(() => customers && filterCustomers(customers, query), [customers, query]);
+  const [allCustomers, setAllCustomers] = useState(null);
   const [error, setError] = useState('');
   const [revealed, setRevealed] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -51,11 +52,20 @@ export default function ManagerCustomersPage() {
   useEffect(() => {
     let alive = true;
     traceData('ManagerCustomersDirectory');
-    managerService.getCustomers().then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
-      .then((r) => { if (alive) { setCustomers(r); setError(''); } })
+    managerService.getCustomers('').then((res) => (Array.isArray(res) ? res : res?.data || res?.content || []))
+      .then((r) => { if (alive) { setAllCustomers(r); setError(''); } })
       .catch((e) => { if (alive) setError(e.message || 'Could not load customers.'); });
     return () => { alive = false; };
   }, [dbTick]);
+
+  const rows = useMemo(() => {
+    if (!allCustomers) return null;
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return allCustomers;
+    return allCustomers.filter((c) =>
+      [c.fullName, c.id, c.email, c.mobile, c.pan].some((v) => String(v || '').toLowerCase().includes(q))
+    );
+  }, [allCustomers, query]);
 
   useEffect(() => {
     if (!selectedId) { setDetail(null); return; }
@@ -71,13 +81,14 @@ export default function ManagerCustomersPage() {
 
   useEffect(() => {
     if (!selectedId) return undefined;
-    lockBodyScroll();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e) => {
       if (e.key === 'Escape') setSelectedId(null);
     };
     document.addEventListener('keydown', onKey);
     return () => {
-      unlockBodyScroll();
+      document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', onKey);
     };
   }, [selectedId]);

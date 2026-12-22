@@ -1,19 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, TrendingUp, Search } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, TrendingUp, Search, X, Check, AlertCircle } from 'lucide-react';
 import {
   Button, EmptyState, Field, FormError, Input, Modal, PageLoading,
   SectionHeader, Select, StatusChip, Stepper, Table, Tabs, Textarea, useToast,
 } from '../../../components/ui.jsx';
-import { formatDate, formatDateTime, formatINR, maskPan } from '../../../lib/format.js';
+import { formatDate, formatDateTime, formatINR, formatINRWhole, statusLabel } from '../../../lib/format.js';
 import { managerService } from '../../../services/managerService.js';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
-
-function formatAddress(address) {
-  if (!address) return '—';
-  if (typeof address === 'string') return address;
-  const parts = [address.line1, address.line2, address.city, address.state, address.pin].filter(Boolean);
-  return parts.length ? parts.join(', ') : '—';
-}
 
 const TAB_DEFS = [
   { id: 'ALL', label: 'All' },
@@ -47,13 +40,14 @@ export default function ManagerInvestmentsSection() {
   const user = managerUser || custUser;
   const isAuditor = user?.role === 'AUDITOR' || user?.role === 'AUDIT_COMPLIANCE';
   const { toast } = useToast();
-  const dbTick = useDbTick('investments kyc catalogue');
+  const dbTick = useDbTick('investments', { crossTabOnly: true });
 
   const [tab, setTab] = useState('ALL');
   const [query, setQuery] = useState('');
   const [allRows, setAllRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
   const [detailId, setDetailId] = useState(null);
   const [pendingDecision, setPendingDecision] = useState(null);
@@ -62,23 +56,27 @@ export default function ManagerInvestmentsSection() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return allRows.filter(r => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
-  }, [allRows, tab, query]);
+  const loadData = useCallback(async () => {
+    setLoadError('');
+    try {
+      const raw = await managerService.getInvestmentApplications();
+      const arr = Array.isArray(raw) ? raw : raw?.data || raw?.content || [];
+      setAllRows(arr);
+    } catch (err) {
+      setLoadError(err?.message || 'Could not load investment applications.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
+    loadData();
+  }, [loadData, refreshKey, dbTick]);
 
-    managerService.getInvestmentApplications().then(result => {
-      if (!active) return;
-      setAllRows(Array.isArray(result) ? result : result?.data || result?.content || []);
-      setLoadError('');
-    }).catch(err => {
-      if (active) setLoadError(err?.message || 'Could not load investment applications.');
-    }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [dbTick]);
+  const rows = useMemo(() => {
+    const q = (query || '').trim().toLowerCase();
+    return allRows.filter((r) => (!tab || tab === 'ALL' || r.status === tab) && (!q || JSON.stringify(r).toLowerCase().includes(q)));
+  }, [allRows, tab, query]);
 
   const tabs = useMemo(() => {
     return TAB_DEFS.map((t) => {
@@ -107,6 +105,7 @@ export default function ManagerInvestmentsSection() {
         reasonCode: reasonCode || undefined,
         note: decisionNote || undefined,
       });
+      setRefreshKey((k) => k + 1);
       setPendingDecision(null);
       setReasonCode('');
       setDecisionNote('');
@@ -131,6 +130,7 @@ export default function ManagerInvestmentsSection() {
     setFormError('');
     try {
       await managerService.bookInvestmentApplication(detail.id);
+      setRefreshKey((k) => k + 1);
       toast({
         title: 'Investment booked',
         body: `${detail.id} has been formally booked into core banking records.`,
@@ -311,14 +311,11 @@ export default function ManagerInvestmentsSection() {
             <div className="rounded-xl border border-ink-100 bg-porcelain-50/70 p-4">
               <h4 className="font-sans text-sm font-semibold text-midnight-950 mb-3">Applicant & Funding</h4>
               <dl className="divide-y divide-ink-100/50">
-                <DetailRow label="Full Name">{detail.applicant?.fullName || detail.customer?.fullName || detail.fullName || '—'}</DetailRow>
-                <DetailRow label="Customer ref">{detail.customerId || detail.customer?.id || '—'}</DetailRow>
-                <DetailRow label="Mobile Number">{detail.applicant?.mobile || detail.customer?.mobile || detail.mobile || '—'}</DetailRow>
-                <DetailRow label="Email Address">{detail.applicant?.email || detail.customer?.email || detail.email || '—'}</DetailRow>
-                <DetailRow label="Date of Birth">{(detail.applicant?.dob || detail.customer?.dob) ? formatDate(detail.applicant?.dob || detail.customer?.dob) : '—'}</DetailRow>
-                <DetailRow label="PAN">{(detail.applicant?.panNumber || detail.customer?.pan) ? maskPan(detail.applicant?.panNumber || detail.customer?.pan) : '—'}</DetailRow>
-                <DetailRow label="KYC status">{(detail.applicant?.kycStatus || detail.customer?.kycStatus) ? <StatusChip status={detail.applicant?.kycStatus || detail.customer?.kycStatus} /> : '—'}</DetailRow>
-                <DetailRow label="Address">{formatAddress(detail.applicant?.address || detail.customer?.address)}</DetailRow>
+                <DetailRow label="Full Name">{detail.applicant?.fullName || detail.fullName}</DetailRow>
+                <DetailRow label="Mobile Number">{detail.applicant?.mobile || detail.mobile}</DetailRow>
+                <DetailRow label="Email Address">{detail.applicant?.email || detail.email}</DetailRow>
+                <DetailRow label="Date of Birth">{detail.applicant?.dob || 'On file'}</DetailRow>
+                <DetailRow label="PAN">{detail.applicant?.panNumber || 'On file'}</DetailRow>
                 <DetailRow label="Funding Account">
                   {detail.fundingAccount?.noFinEdgeAccountYet
                     ? 'No FinEdge account yet (New customer path)'

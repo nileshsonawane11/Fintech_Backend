@@ -1,5 +1,4 @@
 import { FACTORY_SITE_CONTENT } from './factoryContent.js';
-import { BASE_URL } from '../services/apiBase.js';
 import { FINEDGE_RATES_CONFIG } from './ratesConfig.js';
 export { FINEDGE_RATES_CONFIG };
 
@@ -8,6 +7,8 @@ export const getBrandSupport = () => ({
   email: FACTORY_SITE_CONTENT.footer.supportEmail,
   hours: FACTORY_SITE_CONTENT.footer.supportHours,
 });
+
+const BASE_URL = import.meta.env?.VITE_API_URL ?? 'http://localhost:8080';
 
 // ============================================================================
 // FinEdge Bank — product catalogue (single source of truth for the public site)
@@ -481,29 +482,21 @@ export const FACTORY_ACCOUNTS = [
 // processingFee: { pct } is a % of the sanctioned amount, bounded by min/max.
 // ---------------------------------------------------------------------------
 
-export const FACTORY_LOANS = [];
-let catalogueRequest;
+const response = await fetch(`${BASE_URL}/api/v1/loans/products`, {
+  method: 'GET',
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
 
-export function loadLoanCatalogue() {
-  if (catalogueRequest) return catalogueRequest;
-  catalogueRequest = fetch(`${BASE_URL}/api/v1/loans/products`, {
-    signal: AbortSignal.timeout(10000),
-  }).then(async response => {
-    if (!response.ok) throw new Error('Could not load loan products');
-    const result = await response.json();
-    const rows = Array.isArray(result) ? result : result.data;
-    if (!Array.isArray(rows)) throw new Error('Invalid loan catalogue');
-    const loans = rows.map(toLoanProduct);
-    FACTORY_LOANS.splice(0, FACTORY_LOANS.length, ...loans);
-    return loans;
-  }).catch(error => {
-    catalogueRequest = null;
-    throw error;
-  });
-  return catalogueRequest;
+if (!response.ok) {
+  throw new Error(`Failed to fetch loan products: ${response.status}`);
 }
 
-const toLoanProduct = (product) => ({
+const result = await response.json();
+
+// Direct API response becomes FACTORY_LOANS.
+export const FACTORY_LOANS = (result.data || []).map((product) => ({
   productCode: product.productCode,
   slug: product.productCode.toLowerCase().replaceAll('_', '-'),
   category: 'loan',
@@ -567,7 +560,7 @@ const toLoanProduct = (product) => ({
     },
   ],
   howToApply: STANDARD_APPLY_STEPS,
-});
+}));
 
 export default FACTORY_LOANS;
 
@@ -939,7 +932,7 @@ export const SSY = {
 };
 
 export const FACTORY_INVESTMENTS = [FD, RD, SIP, SSY];
-export const FACTORY_ALL_PRODUCTS = createLiveArray(() => getLiveProducts(null, { includeInactive: true }));
+export const FACTORY_ALL_PRODUCTS = [...FACTORY_ACCOUNTS, ...FACTORY_LOANS, ...FACTORY_CARDS, ...FACTORY_INVESTMENTS];
 
 // ---------------------------------------------------------------------------
 // Derived views + lookup helpers. RATES_AT_A_GLANCE is COMPUTED from the
