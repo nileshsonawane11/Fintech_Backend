@@ -56,6 +56,21 @@ public interface NotificationRepository extends JpaRepository<Notification, Stri
     @Query("""
             UPDATE Notification n
             SET n.read = true, n.readAt = :readAt
+            WHERE n.read = false
+              AND (
+                   n.customerId = :subject
+                   OR (n.targetRole IS NOT NULL AND n.targetRole IN :roles AND (n.customerId LIKE 'ROLE:%' OR n.customerId = :subject))
+              )
+            """)
+    int markAllAsReadForRecipientOrRoles(
+            @Param("subject") String subject,
+            @Param("roles") Collection<String> roles,
+            @Param("readAt") Instant readAt);
+
+    @Modifying
+    @Query("""
+            UPDATE Notification n
+            SET n.read = true, n.readAt = :readAt
             WHERE n.customerId = :subject AND n.read = false
             """)
     int markAllAsReadForCustomer(

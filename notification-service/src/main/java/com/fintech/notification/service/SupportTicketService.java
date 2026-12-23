@@ -1,5 +1,7 @@
 package com.fintech.notification.service;
 
+import com.fintech.notification.dto.event.NotificationEventPayload;
+import com.fintech.notification.dto.event.SupportMessageEvent;
 import com.fintech.notification.dto.request.CreateSupportTicketRequest;
 import com.fintech.notification.dto.request.SupportTicketReplyRequest;
 import com.fintech.notification.dto.response.SupportTicketResponse;
@@ -8,6 +10,7 @@ import com.fintech.notification.entity.SupportTicketReply;
 import com.fintech.notification.exception.ApiException;
 import com.fintech.notification.repository.SupportTicketReplyRepository;
 import com.fintech.notification.repository.SupportTicketRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,16 +28,20 @@ import java.util.stream.Collectors;
 @Transactional
 public class SupportTicketService {
 
+    private static final String SOURCE_SERVICE = "notification-service";
     private static final Set<String> ALLOWED_STATUSES = Set.of("OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED");
 
     private final SupportTicketRepository supportTicketRepository;
     private final SupportTicketReplyRepository replyRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SupportTicketService(
             SupportTicketRepository supportTicketRepository,
-            SupportTicketReplyRepository replyRepository) {
+            SupportTicketReplyRepository replyRepository,
+            ApplicationEventPublisher eventPublisher) {
         this.supportTicketRepository = supportTicketRepository;
         this.replyRepository = replyRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     public SupportTicketResponse createTicket(String customerId, CreateSupportTicketRequest request) {
@@ -52,6 +59,19 @@ public class SupportTicketService {
         ticket.setCreatedAt(Instant.now());
 
         supportTicketRepository.save(ticket);
+
+        publishSupportEvents(
+                "SUPPORT_TICKET_CREATED",
+                ticket,
+                "CUSTOMER",
+                "Customer",
+                request.getDescription(),
+                "ROLE:OPERATIONS",
+                "OPERATIONS",
+                "New Support Ticket " + ticketId,
+                "New " + request.getCategory() + " ticket: " + request.getSubject()
+        );
+
         return toResponse(ticket, List.of());
     }
 
@@ -93,6 +113,24 @@ public class SupportTicketService {
         }
 
         List<SupportTicketReply> replies = replyRepository.findAllByTicketIdOrderByCreatedAtAsc(ticket.getTicketId());
+
+        String recipientId = isOps ? ticket.getCustomerId() : "ROLE:OPERATIONS";
+        String targetRole = isOps ? "CUSTOMER" : "OPERATIONS";
+        String notifTitle = isOps
+                ? "New Reply on Ticket " + ticket.getTicketId()
+                : "Customer Reply on Ticket " + ticket.getTicketId();
+        publishSupportEvents(
+                "SUPPORT_MESSAGE_RECEIVED",
+                ticket,
+                role,
+                reply.getActorName(),
+                reply.getBody(),
+                recipientId,
+                targetRole,
+                notifTitle,
+                reply.getActorName() + ": " + reply.getBody()
+        );
+
         return toResponse(ticket, replies);
     }
 
@@ -104,6 +142,19 @@ public class SupportTicketService {
         SupportTicket ticket = findTicket(ticketId);
         ticket.setStatus(normalized);
         supportTicketRepository.save(ticket);
+
+        publishSupportEvents(
+                "SUPPORT_TICKET_STATUS_UPDATED",
+                ticket,
+                "STAFF",
+                "FinEdge Support",
+                "Ticket status updated to " + normalized,
+                ticket.getCustomerId(),
+                "CUSTOMER",
+                "Ticket " + ticket.getTicketId() + " " + normalized,
+                "Your support ticket \"" + ticket.getSubject() + "\" is now " + normalized + "."
+        );
+
         List<SupportTicketReply> replies = replyRepository.findAllByTicketIdOrderByCreatedAtAsc(ticket.getTicketId());
         return toResponse(ticket, replies);
     }
@@ -157,6 +208,50 @@ public class SupportTicketService {
                         r.getCreatedAt()))
                 .toList());
         return dto;
+    }
+
+    private void publishSupportEvents(
+            String eventType,
+            SupportTicket ticket,
+            String senderRole,
+            String actorName,
+            String messageBody,
+            String recipientId,
+            String targetRole,
+            String notificationTitle,
+            String notificationMessage) {
+        Instant now = Instant.now();
+        eventPublisher.publishEvent(new SupportMessageEvent(
+                "MSG-" + UUID.randomUUID(),
+                eventType,
+                "1.0",
+                ticket.getTicketId(),
+                ticket.getCustomerId(),
+                senderRole,
+                actorName,
+                ticket.getSubject(),
+                messageBody,
+                ticket.getStatus(),
+                ticket.getRelatedPaymentId(),
+                now
+        ));
+        eventPublisher.publishEvent(new NotificationEventPayload(
+                "NOTIF-" + UUID.randomUUID(),
+                eventType,
+                "1.0",
+                recipientId,
+                SOURCE_SERVICE,
+                ticket.getTicketId(),
+                "SUPPORT_TICKET",
+                notificationTitle,
+                notificationMessage,
+                "SUPPORT",
+                "NORMAL",
+                now,
+                Map.of("ticketId", ticket.getTicketId(), "status", ticket.getStatus()),
+                "IN_APP",
+                targetRole
+        ));
     }
 
     private String generateTicketId() {

@@ -90,7 +90,8 @@ public class NotificationController {
     @Operation(summary = "Mark all notifications as read", description = "Marks all unread notifications belonging to the authenticated user as read.")
     public ResponseEntity<Map<String, Object>> markAllAsRead(@AuthenticationPrincipal Jwt jwt) {
         String customerId = jwt.getSubject();
-        int updated = notificationService.markAllAsRead(customerId);
+        Set<String> roles = extractRoles(jwt);
+        int updated = notificationService.markAllAsRead(customerId, roles);
         return ResponseEntity.ok(Map.of("updatedCount", updated));
     }
 
@@ -119,7 +120,17 @@ public class NotificationController {
                 }
                 roles.add(clean);
                 if ("OPERATIONS".equals(clean)) roles.add("LOAN_OFFICER");
-                if ("MANAGER".equals(clean)) roles.add("LOAN_MANAGER");
+                if ("MANAGER".equals(clean)) {
+                    roles.add("OPERATIONS");
+                    roles.add("LOAN_MANAGER");
+                    roles.add("LOAN_OFFICER");
+                }
+                if ("ADMIN".equals(clean)) {
+                    roles.add("MANAGER");
+                    roles.add("OPERATIONS");
+                    roles.add("LOAN_MANAGER");
+                    roles.add("LOAN_OFFICER");
+                }
             }
         }
         return roles;

@@ -1,5 +1,6 @@
 package com.fintech.identity.events;
 
+import jakarta.annotation.PreDestroy;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +13,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class NotificationEventPublisher {
@@ -20,6 +24,11 @@ public class NotificationEventPublisher {
 
     private final KafkaTemplate<String, NotificationEvent> kafkaTemplate;
     private final String notificationTopic;
+    private final ScheduledExecutorService retryExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "identity-notif-kafka-retry");
+        t.setDaemon(true);
+        return t;
+    });
 
     public NotificationEventPublisher(
             KafkaTemplate<String, NotificationEvent> notificationKafkaTemplate,
@@ -45,24 +54,42 @@ public class NotificationEventPublisher {
             record.headers().add("X-Correlation-Id", correlationId.getBytes(StandardCharsets.UTF_8));
         }
 
-        CompletableFuture.runAsync(() -> {
-            try {
-                kafkaTemplate.send(record).whenComplete((result, exception) -> {
-                    if (exception != null) {
-                        log.error("Failed to publish identity notification event: eventId={}, eventType={}, correlationId={}, topic={}, reason={}",
-                                event.eventId(), event.eventType(), correlationId, notificationTopic, exception.getMessage());
-                        return;
-                    }
-                    log.info("Published identity notification event: eventId={}, eventType={}, topic={}, partition={}, offset={}",
-                            event.eventId(), event.eventType(),
-                            result.getRecordMetadata().topic(),
-                            result.getRecordMetadata().partition(),
-                            result.getRecordMetadata().offset());
-                });
-            } catch (Exception ex) {
-                log.error("Failed to dispatch identity notification event: eventId={}, eventType={}, correlationId={}, reason={}",
-                        event.eventId(), event.eventType(), correlationId, ex.getMessage());
-            }
-        });
+        CompletableFuture.runAsync(() -> dispatchWithRetry(record, event, correlationId, 0));
+    }
+
+    private void dispatchWithRetry(ProducerRecord<String, NotificationEvent> record, NotificationEvent event,
+                                   String correlationId, int attempt) {
+        try {
+            kafkaTemplate.send(record).whenComplete((result, exception) -> {
+                if (exception != null) {
+                    scheduleRetry(record, event, correlationId, attempt, exception.getMessage());
+                    return;
+                }
+                log.info("Published identity notification event: eventId={}, eventType={}, topic={}, partition={}, offset={}",
+                        event.eventId(), event.eventType(),
+                        result.getRecordMetadata().topic(),
+                        result.getRecordMetadata().partition(),
+                        result.getRecordMetadata().offset());
+            });
+        } catch (Exception ex) {
+            scheduleRetry(record, event, correlationId, attempt, ex.getMessage());
+        }
+    }
+
+    private void scheduleRetry(ProducerRecord<String, NotificationEvent> record, NotificationEvent event,
+                               String correlationId, int attempt, String reason) {
+        if (retryExecutor.isShutdown()) {
+            return;
+        }
+        int nextAttempt = attempt + 1;
+        long delaySec = Math.min(30L, nextAttempt * 5L);
+        log.warn("Failed to publish identity notification event (attempt {}, retrying in {}s): eventId={}, eventType={}, correlationId={}, topic={}, reason={}",
+                nextAttempt, delaySec, event.eventId(), event.eventType(), correlationId, notificationTopic, reason);
+        retryExecutor.schedule(() -> dispatchWithRetry(record, event, correlationId, nextAttempt), delaySec, TimeUnit.SECONDS);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        retryExecutor.shutdownNow();
     }
 }

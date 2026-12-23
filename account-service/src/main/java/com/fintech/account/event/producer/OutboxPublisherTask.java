@@ -73,11 +73,16 @@ public class OutboxPublisherTask {
                 outboxEventRepository.save(event);
             } catch (Exception ex) {
                 log.warn("Failed to publish outbox event id={}: {}", event.getEventId(), ex.getMessage());
+                boolean isNotification = event.getEventType() != null && event.getEventType().startsWith("Notification");
                 int retries = event.getRetryCount() + 1;
-                event.setRetryCount(retries);
-                if (retries >= MAX_RETRIES) {
-                    event.setPublishingStatus(PublishingStatus.FAILED);
-                    log.error("Outbox event id={} marked as FAILED after {} retries", event.getEventId(), retries);
+                if (isNotification) {
+                    event.setRetryCount(Math.min(retries, MAX_RETRIES - 1));
+                } else {
+                    event.setRetryCount(retries);
+                    if (retries >= MAX_RETRIES) {
+                        event.setPublishingStatus(PublishingStatus.FAILED);
+                        log.error("Outbox event id={} marked as FAILED after {} retries", event.getEventId(), retries);
+                    }
                 }
                 outboxEventRepository.save(event);
             }

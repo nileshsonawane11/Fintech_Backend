@@ -64,8 +64,9 @@ public class OutboxPublisher {
                 log.info("Published outbox event {} to {}", event.getEventId(), topic);
             } catch (Exception ex) {
                 log.warn("Failed to publish outbox event {} to topic {}: {}", event.getEventId(), topic, ex.getMessage());
+                boolean isNotification = event.getEventType() != null && event.getEventType().startsWith("NOTIFICATION_");
                 event.setRetryCount(event.getRetryCount() + 1);
-                if (event.getRetryCount() >= 5) {
+                if (!isNotification && event.getRetryCount() >= 5) {
                     event.setPublishingStatus(PublishingStatus.FAILED);
                 }
             }

@@ -59,16 +59,18 @@ public class PaymentOutboxPublisherTask {
                 event.setPublishedAt(Instant.now());
                 event.setLastError(null);
             } catch (Exception ex) {
+                boolean isNotification = PaymentConstants.TOPIC_NOTIFICATION_EVENTS.equals(event.getTopic());
                 int nextRetry = event.getRetryCount() + 1;
-                event.setRetryCount(nextRetry);
                 event.setLastError(ex.getMessage() != null && ex.getMessage().length() > 490
                         ? ex.getMessage().substring(0, 490) : ex.getMessage());
-                if (nextRetry >= maxRetries) {
+                if (!isNotification && nextRetry >= maxRetries) {
+                    event.setRetryCount(nextRetry);
                     event.setPublishingStatus("FAILED");
                     log.error("Outbox event {} exhausted retries for topic {}: {}",
                             event.getEventId(), event.getTopic(), ex.getMessage());
                 } else {
-                    long delaySeconds = (long) Math.pow(2, nextRetry) * 5L;
+                    event.setRetryCount(isNotification ? Math.min(nextRetry, maxRetries - 1) : nextRetry);
+                    long delaySeconds = Math.min(60L, (long) Math.pow(2, Math.min(nextRetry, 4)) * 5L);
                     event.setNextAttemptAt(Instant.now().plusSeconds(delaySeconds));
                 }
             }

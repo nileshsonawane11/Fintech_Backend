@@ -70,16 +70,17 @@ public class InvestmentOutboxPublisherTask {
                 event.setPublishedAt(Instant.now());
                 event.setLastError(null);
             } catch (Exception ex) {
+                boolean isNotification = InvestmentConstants.TOPIC_NOTIFICATION_EVENTS.equals(event.getTopic());
                 int retries = event.getRetryCount() + 1;
                 event.setRetryCount(retries);
                 event.setLastError(ex.getMessage() != null && ex.getMessage().length() > 450
                         ? ex.getMessage().substring(0, 450)
                         : ex.getMessage());
-                if (retries >= maxRetries) {
+                if (!isNotification && retries >= maxRetries) {
                     event.setStatus(OutboxStatus.FAILED);
                     log.error("Outbox event {} permanently failed after {} retries", event.getEventId(), retries);
                 } else {
-                    long backoffSeconds = (long) Math.pow(2, retries) * 5L;
+                    long backoffSeconds = Math.min(60L, (long) Math.pow(2, Math.min(retries, 4)) * 5L);
                     event.setNextRetryAt(Instant.now().plusSeconds(backoffSeconds));
                 }
             }

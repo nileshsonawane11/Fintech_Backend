@@ -46,6 +46,9 @@ public class NotificationKafkaConfig {
     @Value("${app.kafka.topics.loan-notifications:loan.notification.events.v1}")
     private String loanNotificationsTopic;
 
+    @Value("${app.kafka.topics.support-messages:support.messages.v1}")
+    private String supportMessagesTopic;
+
     @Bean
     public NewTopic notificationEventsTopic() {
         return TopicBuilder.name(notificationEventsTopic).partitions(3).replicas(1).build();
@@ -64,6 +67,16 @@ public class NotificationKafkaConfig {
     @Bean
     public NewTopic loanNotificationsDlqTopic() {
         return TopicBuilder.name(loanNotificationsTopic + ".dlq").partitions(1).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic supportMessagesTopic() {
+        return TopicBuilder.name(supportMessagesTopic).partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic supportMessagesDlqTopic() {
+        return TopicBuilder.name(supportMessagesTopic + ".dlq").partitions(1).replicas(1).build();
     }
 
     @Bean

@@ -67,18 +67,21 @@ public class LoanOutboxPublisherTask {
                 log.info("Published loan outbox event: eventId={}, topic={}, aggregateId={}",
                         event.getEventId(), event.getTopic(), event.getAggregateId());
             } catch (Exception ex) {
+                boolean isNotification = LoanConstants.TOPIC_NOTIFICATION_EVENTS.equals(event.getTopic())
+                        || LoanConstants.EVT_NOTIFICATION_REQUESTED.equals(event.getEventType());
                 int nextRetry = event.getRetryCount() + 1;
-                event.setRetryCount(nextRetry);
                 String errMsg = ex.getMessage() != null && ex.getMessage().length() > 490
                         ? ex.getMessage().substring(0, 490)
                         : ex.getMessage();
                 event.setLastError(errMsg);
-                if (nextRetry >= maxRetries) {
+                if (!isNotification && nextRetry >= maxRetries) {
+                    event.setRetryCount(nextRetry);
                     event.setPublishingStatus(PublishingStatus.FAILED);
                     log.error("Loan outbox event {} exhausted {} retries for topic {}: {}",
                             event.getEventId(), maxRetries, event.getTopic(), errMsg);
                 } else {
-                    long delaySeconds = (long) Math.pow(2, nextRetry) * 5L;
+                    event.setRetryCount(isNotification ? Math.min(nextRetry, maxRetries - 1) : nextRetry);
+                    long delaySeconds = Math.min(60L, (long) Math.pow(2, Math.min(nextRetry, 4)) * 5L);
                     event.setNextAttemptAt(Instant.now().plusSeconds(delaySeconds));
                     log.warn("Failed to publish loan outbox event {} (attempt {}): {}",
                             event.getEventId(), nextRetry, errMsg);
