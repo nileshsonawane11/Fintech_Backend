@@ -757,37 +757,35 @@ export const managerService = {
 
   async getLiveEvents({ managerUser = null, limit = 25, read = directRead } = {}) {
     const can = (section) => !managerUser || hasSectionAccess(section, managerUser);
-    const [
-      dir,
-      notifRes,
-      accApps,
-      loanApps,
-      cardApps,
-      invDash,
-      rawTickets,
-    ] = await Promise.all([
-      read('kyc', () => can('kyc') || can('customers') ? buildCustomerLookup() : { byId: {}, kycRows: [] }),
-      read('notifications', () => apiRequest('/api/v1/notifications?limit=30', { isManager: true }).catch(() => null)),
-      read('accountApps', () => can('accounts') ? safeList('/ops/api/v1/account-applications?limit=100') : Promise.resolve([])),
-      read('loans', () => can('loans') ? safeList('/api/v1/loans/ops/applications?size=100') : Promise.resolve([])),
-      read('cardApps', () => can('cards') ? safeList('/ops/api/v1/cards/applications') : Promise.resolve([])),
-      read('investments', () => can('investments') ? apiRequest('/api/v1/investments/ops/dashboard', { isManager: true }).catch(() => null) : Promise.resolve(null)),
-      read('support', () => can('tickets') ? safeList('/ops/api/v1/support/tickets') : Promise.resolve([])),
+    const [dir, notifRes] = await Promise.all([
+      read('kyc', () => (can('kyc') || can('customers')) ? buildCustomerLookup() : { byId: {}, kycRows: [] }),
+      read('notifications', () => apiRequest(`/api/v1/notifications?limit=${Math.max(30, limit)}`, { isManager: true }).catch(() => null)),
     ]);
 
     const nameOf = (customerId, fallback) =>
       dir.byId?.[customerId]?.fullName || fallback || customerId || 'Customer';
 
-    const events = [];
+    const routeFor = (n) => {
+      const key = `${n.category || ''} ${n.aggregateType || ''} ${n.eventType || ''}`.toUpperCase();
+      if (key.includes('KYC') || key.includes('CUSTOMER')) return { section: 'kyc', to: '/manager/kyc' };
+      if (key.includes('ACCOUNT')) return { section: 'accounts', to: '/manager/accounts' };
+      if (key.includes('CARD')) return { section: 'cards', to: '/manager/cards' };
+      if (key.includes('LOAN')) return { section: 'loans', to: '/manager/loans' };
+      if (key.includes('INVESTMENT') || key.includes('FD') || key.includes('SIP')) return { section: 'investments', to: '/manager/investments' };
+      if (key.includes('SUPPORT') || key.includes('TICKET')) return { section: 'tickets', to: '/manager/support' };
+      return { section: 'dashboard', to: '/manager/dashboard' };
+    };
 
+    const events = [];
     for (const n of unwrapArray(notifRes)) {
+      const { section, to } = routeFor(n);
       events.push({
         id: `NOTIF-${n.id || n.notificationId}`,
         notificationId: n.id || n.notificationId,
         source: 'NOTIFICATION',
-        eventType: n.eventType || 'SYSTEM_ALERT',
-        section: 'dashboard',
-        to: '/manager/dashboard',
+        eventType: n.eventType || n.templateCode || 'SYSTEM_ALERT',
+        section,
+        to,
         title: n.title || 'Staff Notification',
         detail: n.body || '',
         customerId: n.customerId,
@@ -798,155 +796,10 @@ export const managerService = {
       });
     }
 
-    if (can('accounts')) {
-      for (const a of accApps) {
-        const id = a.accountApplicationId || a.id;
-        const status = String(a.status || 'UNDER_REVIEW').toUpperCase();
-        const isPending = ACCOUNT_PENDING_STATUSES.includes(status);
-        const amt = Number(a.initialFundingAmount ?? a.amount ?? 0);
-        events.push({
-          id: `EVT-ACC-${id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'ACCOUNT_REQUESTED' : `ACCOUNT_${status}`,
-          section: 'accounts',
-          to: '/manager/accounts',
-          title: isPending
-            ? `New Account Request · ${a.productCode || 'Account'}`
-            : `Account Application ${status}`,
-          detail: `${nameOf(a.customerId, a.customerName)} · Funding ₹${amt.toLocaleString('en-IN')}${a.ifscCode ? ` · ${a.ifscCode}` : ''}`,
-          customerId: a.customerId,
-          customerName: nameOf(a.customerId, a.customerName),
-          status,
-          isPending,
-          at: a.decidedAt || a.updatedAt || a.submittedAt || a.createdAt || null,
-        });
-      }
-    }
-
-    if (can('kyc')) {
-      for (const k of dir.kycRows || []) {
-        const status = String(k.status || 'SUBMITTED').toUpperCase();
-        const isPending = KYC_PENDING_STATUSES.includes(status);
-        events.push({
-          id: `EVT-KYC-${k.id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'KYC_SUBMITTED' : `KYC_${status}`,
-          section: 'kyc',
-          to: '/manager/kyc',
-          title: isPending ? 'KYC Verification Submitted' : `KYC Case ${status}`,
-          detail: `${k.customerName || k.customerId} · Risk ${k.riskCategory || 'UNASSESSED'}`,
-          customerId: k.customerId,
-          customerName: k.customerName,
-          status,
-          isPending,
-          at: k.reviewedAt || k.updatedAt || k.submittedAt || null,
-        });
-      }
-    }
-
-    if (can('cards')) {
-      for (const c of cardApps) {
-        const id = c.cardApplicationId || c.id;
-        const status = String(c.status || 'PENDING').toUpperCase();
-        const isPending = CARD_PENDING_STATUSES.includes(status);
-        events.push({
-          id: `EVT-CARD-${id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'CARD_REQUESTED' : `CARD_${status}`,
-          section: 'cards',
-          to: '/manager/cards',
-          title: isPending
-            ? `New Card Application · ${c.productName || c.cardName || c.cardType || 'Card'}`
-            : `Card Application ${status}`,
-          detail: `${nameOf(c.customerId, c.customerName)}${c.requestedLimit ? ` · Limit ₹${Number(c.requestedLimit).toLocaleString('en-IN')}` : ''}`,
-          customerId: c.customerId,
-          customerName: nameOf(c.customerId, c.customerName),
-          status,
-          isPending,
-          at: c.decidedAt || c.updatedAt || c.submittedAt || c.createdAt || null,
-        });
-      }
-    }
-
-    if (can('loans')) {
-      for (const l of loanApps) {
-        const id = l.loanApplicationId || l.id;
-        const status = String(l.status || 'SUBMITTED').toUpperCase();
-        const isPending = LOAN_PENDING_STATUSES.includes(status);
-        const amt = Number(l.approvedAmount ?? l.requestedAmount ?? l.amount ?? 0);
-        events.push({
-          id: `EVT-LOAN-${id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'LOAN_APPLIED' : `LOAN_${status}`,
-          section: 'loans',
-          to: '/manager/loans',
-          title: isPending
-            ? `New Loan Application · ${l.productCode || 'Loan'}`
-            : `Loan Application ${status}`,
-          detail: `${nameOf(l.customerId, l.customerName)} · ₹${amt.toLocaleString('en-IN')}`,
-          customerId: l.customerId,
-          customerName: nameOf(l.customerId, l.customerName),
-          status,
-          isPending,
-          at: l.updatedAt || l.submittedAt || l.createdAt || null,
-        });
-      }
-    }
-
-    if (can('investments')) {
-      const invApps = invDash?.pendingApplications || [];
-      for (const inv of invApps) {
-        const id = inv.applicationId || inv.id;
-        const status = String(inv.status || 'SUBMITTED').toUpperCase();
-        const isPending = ['SUBMITTED', 'UNDER_REVIEW', 'DOCUMENT_VERIFICATION', 'VERIFICATION'].includes(status);
-        const amt = Number(inv.principalAmount ?? inv.monthlyAmount ?? inv.annualAmount ?? 0);
-        events.push({
-          id: `EVT-INV-${id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'INVESTMENT_REQUESTED' : `INVESTMENT_${status}`,
-          section: 'investments',
-          to: '/manager/investments',
-          title: isPending
-            ? `Investment Request · ${inv.productCode || inv.kind || 'Deposit'}`
-            : `Investment ${status}`,
-          detail: `${nameOf(inv.customerId, inv.customerName)} · ₹${amt.toLocaleString('en-IN')}`,
-          customerId: inv.customerId,
-          customerName: nameOf(inv.customerId, inv.customerName),
-          status,
-          isPending,
-          at: inv.updatedAt || inv.submittedAt || inv.createdAt || null,
-        });
-      }
-    }
-
-    if (can('tickets')) {
-      for (const t of rawTickets) {
-        const id = t.ticketNumber || t.id;
-        const status = String(t.status || 'OPEN').toUpperCase();
-        const isPending = ['OPEN', 'IN_PROGRESS', 'PENDING'].includes(status);
-        events.push({
-          id: `EVT-TKT-${id}-${status}`,
-          source: 'QUEUE',
-          eventType: isPending ? 'TICKET_OPENED' : `TICKET_${status}`,
-          section: 'tickets',
-          to: '/manager/support',
-          title: isPending
-            ? `Support Ticket · ${t.subject || id}`
-            : `Support Ticket ${status}`,
-          detail: `${nameOf(t.customerId, t.customerName)} · ${t.category || 'Support'}`,
-          customerId: t.customerId,
-          customerName: nameOf(t.customerId, t.customerName),
-          status,
-          isPending,
-          at: t.updatedAt || t.createdAt || null,
-        });
-      }
-    }
-
     events.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
     const sliced = events.slice(0, limit);
     const pendingCount = events.filter((e) => e.isPending).length;
-    const backendUnreadCount = events.filter((e) => e.source === 'NOTIFICATION' && e.isPending).length;
+    const backendUnreadCount = pendingCount;
     return { events: sliced, totalCount: events.length, pendingCount, backendUnreadCount };
   },
 

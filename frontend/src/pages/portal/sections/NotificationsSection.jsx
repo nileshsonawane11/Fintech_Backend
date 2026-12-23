@@ -7,16 +7,7 @@ import {
 } from '../../../components/ui.jsx';
 import { useAuth, useDbTick } from '../../../context/AuthContext.jsx';
 import { formatDateTime } from '../../../lib/format.js';
-import { buildApplicationNotifications, notificationService } from '../../../services/notificationService.js';
-import {
-  getActivityNotifications,
-  markActivityNotificationRead,
-  markAllActivityNotificationsRead,
-} from '../../../services/notificationActivity.js';
-import { cardService } from '../../../services/cardService.js';
-import { accountService } from '../../../services/accountService.js';
-import { loanService } from '../../../services/loanService.js';
-import { investmentService } from '../../../services/investmentService.js';
+import { notificationService } from '../../../services/notificationService.js';
 
 function iconFor(type) {
   const t = String(type || '').toUpperCase();
@@ -45,29 +36,19 @@ export default function NotificationsPage() {
     setLoading(true);
     const toArr = (res) => (Array.isArray(res) ? res : res?.data || res?.content || []);
     let backendFailed = false;
-    Promise.all([
-      notificationService.getNotifications({ limit: 50 }).then(toArr).catch(() => { backendFailed = true; return []; }),
-      cardService.getCardApplications().then(toArr).catch(() => []),
-      accountService.getApplications().then(toArr).catch(() => []),
-      loanService.listMyLoanApplications().then(toArr).catch(() => []),
-      investmentService.listMyApplications().then(toArr).catch(() => []),
-    ])
-      .then(([notifRows, cardApps, accApps, loanApps, invApps]) => {
+    notificationService.getNotifications({ limit: 50 })
+      .then(toArr)
+      .catch(() => { backendFailed = true; return []; })
+      .then((notifRows) => {
         if (!live) return;
-        const backendRows = notifRows.map((n) => ({ ...n, id: n.notificationId || n.id }));
-        const activityRows = getActivityNotifications(customerId);
-        const appRows = buildApplicationNotifications(
-          customerId,
-          { cardApps, accApps, loanApps, invApps },
-          [...backendRows, ...activityRows],
-          { includeAcknowledged: true }
-        );
-        const sorted = [...backendRows, ...activityRows, ...appRows].sort((a, b) => {
-          if (Boolean(a.read) !== Boolean(b.read)) return a.read ? 1 : -1;
-          const ta = Date.parse(a.createdAt || '') || 0;
-          const tb = Date.parse(b.createdAt || '') || 0;
-          return tb - ta;
-        });
+        const sorted = notifRows
+          .map((n) => ({ ...n, id: n.notificationId || n.id }))
+          .sort((a, b) => {
+            if (Boolean(a.read) !== Boolean(b.read)) return a.read ? 1 : -1;
+            const ta = Date.parse(a.createdAt || '') || 0;
+            const tb = Date.parse(b.createdAt || '') || 0;
+            return tb - ta;
+          });
         setItems(sorted);
         setError(backendFailed && sorted.length === 0 ? 'We could not load your notifications.' : '');
       })
@@ -81,14 +62,6 @@ export default function NotificationsPage() {
   async function handleOpen(n) {
     if (!n.id || n.read) return;
     setItems((prev) => prev.map((x) => (x.id === n.id ? { ...x, read: true } : x)));
-    if (n._isActivity) {
-      markActivityNotificationRead(customerId, n.id);
-      return;
-    }
-    if (n._isSynthetic) {
-      if (n._ackKey) localStorage.setItem(n._ackKey, '1');
-      return;
-    }
     try {
       await notificationService.markRead(n.id);
     } catch {
@@ -100,11 +73,7 @@ export default function NotificationsPage() {
   async function handleMarkAll() {
     setMarkingAll(true);
     try {
-      markAllActivityNotificationsRead(customerId);
-      items.forEach((n) => {
-        if (n._isSynthetic && n._ackKey) localStorage.setItem(n._ackKey, '1');
-      });
-      if (items.some((n) => !n._isSynthetic && !n._isActivity && !n.read)) {
+      if (items.some((n) => !n.read)) {
         await notificationService.markAllRead();
       }
       setItems((prev) => prev.map((x) => ({ ...x, read: true })));

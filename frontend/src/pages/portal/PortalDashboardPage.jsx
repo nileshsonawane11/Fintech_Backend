@@ -24,12 +24,7 @@ import {
 } from 'lucide-react';
 import { Logo } from '../../components/layout/Header';
 import { Button, Input, Modal, PageLoading, useToast } from '../../components/ui.jsx';
-import { buildApplicationNotifications, notificationService } from '../../services/notificationService.js';
-import { getActivityNotifications, markActivityNotificationRead } from '../../services/notificationActivity.js';
-import { cardService } from '../../services/cardService.js';
-import { accountService } from '../../services/accountService.js';
-import { loanService } from '../../services/loanService.js';
-import { investmentService } from '../../services/investmentService.js';
+import { notificationService } from '../../services/notificationService.js';
 import { authService } from '../../services/authService.js';
 import { getSetting } from '../../services/api.js';
 
@@ -107,33 +102,20 @@ export const PortalDashboardPage = () => {
 
     const toArr = (res) => (Array.isArray(res) ? res : res?.data || res?.content || []);
 
-    Promise.all([
-      notificationService.getNotifications({ unreadOnly: true, limit: 10 }).then(toArr).catch(() => []),
-      cardService.getCardApplications().then(toArr).catch(() => []),
-      accountService.getApplications().then(toArr).catch(() => []),
-      loanService.listMyLoanApplications().then(toArr).catch(() => []),
-      investmentService.listMyApplications().then(toArr).catch(() => []),
-    ]).then(([notifRows, cardApps, accApps, loanApps, invApps]) => {
-      if (!active) return;
-      const unread = notifRows
-        .map((n) => ({ ...n, id: n.notificationId || n.id }))
-        .filter((n) => !n.read);
-
-      const unreadActivity = getActivityNotifications(user.customerId).filter((n) => !n.read);
-
-      const appNotices = buildApplicationNotifications(
-        user.customerId,
-        { cardApps, accApps, loanApps, invApps },
-        [...unread, ...unreadActivity],
-        { includeAcknowledged: false }
-      );
-
-      const combined = [...unread, ...unreadActivity, ...appNotices].sort((a, b) => {
-        const ta = Date.parse(a.createdAt || '') || 0;
-        const tb = Date.parse(b.createdAt || '') || 0;
-        return tb - ta;
-      });
-      setUnreadNotices(combined);
+    notificationService.getNotifications({ unreadOnly: true, limit: 10 })
+      .then(toArr)
+      .catch(() => [])
+      .then((notifRows) => {
+        if (!active) return;
+        const combined = notifRows
+          .map((n) => ({ ...n, id: n.notificationId || n.id }))
+          .filter((n) => !n.read)
+          .sort((a, b) => {
+            const ta = Date.parse(a.createdAt || '') || 0;
+            const tb = Date.parse(b.createdAt || '') || 0;
+            return tb - ta;
+          });
+        setUnreadNotices(combined);
       if (combined.length > 0) {
         const latest = combined[0];
         const seenKey = `finedge_seen_login_toast_${user.customerId}_${latest.id}`;
@@ -156,8 +138,7 @@ export const PortalDashboardPage = () => {
     return () => { active = false; };
   }, [user?.customerId, pathname, tabParam, dbTick, toast]);
 
-  const localUnreadCount = unreadNotices.filter((n) => n._isSynthetic || n._isActivity).length;
-  const unreadN = asyncUnread + localUnreadCount;
+  const unreadN = asyncUnread;
 
   // 15-Minute Session Inactivity Lock
   const lockMinutes = Number(getSetting('inactivityLockMinutes')) || 15;
@@ -455,14 +436,8 @@ export const PortalDashboardPage = () => {
                           to={n.to}
                           onClick={async () => {
                             setUnreadNotices((prev) => prev.filter((x) => x.id !== n.id));
-                            if (n._isActivity) {
-                              markActivityNotificationRead(user?.customerId, n.id);
-                            } else if (n._ackKey) {
-                              localStorage.setItem(n._ackKey, '1');
-                            } else {
-                              setAsyncUnread((c) => Math.max(0, c - 1));
-                              await notificationService.markRead(n.id).catch(() => {});
-                            }
+                            setAsyncUnread((c) => Math.max(0, c - 1));
+                            await notificationService.markRead(n.id).catch(() => {});
                           }}
                           className="rounded-md border border-bank-primary/30 bg-white px-2.5 py-1 text-xs font-semibold text-bank-primary hover:bg-bank-primary-light transition-colors"
                         >
@@ -473,18 +448,12 @@ export const PortalDashboardPage = () => {
                         type="button"
                         onClick={async () => {
                           setUnreadNotices((prev) => prev.filter((x) => x.id !== n.id));
-                          if (n._isActivity) {
-                            markActivityNotificationRead(user?.customerId, n.id);
-                          } else if (n._ackKey) {
-                            localStorage.setItem(n._ackKey, '1');
-                          } else {
-                            setAsyncUnread((c) => Math.max(0, c - 1));
-                            await notificationService.markRead(n.id).catch(() => {});
-                          }
+                          setAsyncUnread((c) => Math.max(0, c - 1));
+                          await notificationService.markRead(n.id).catch(() => {});
                         }}
                         className="rounded-md border border-ink-200 bg-white px-2.5 py-1 text-xs font-medium text-ink-700 hover:bg-porcelain-100 transition-colors"
                       >
-                        {n._ackKey ? 'Dismiss' : 'Mark read'}
+                        Mark read
                       </button>
                       <button
                         type="button"
