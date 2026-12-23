@@ -31,6 +31,20 @@ public record NotificationEvent(
             String category,
             String priority,
             Map<String, Object> metadata) {
+        return of(eventType, recipientId, aggregateId, aggregateType, title, message, category, priority, metadata, "CUSTOMER");
+    }
+
+    public static NotificationEvent of(
+            String eventType,
+            String recipientId,
+            String aggregateId,
+            String aggregateType,
+            String title,
+            String message,
+            String category,
+            String priority,
+            Map<String, Object> metadata,
+            String targetRole) {
         return new NotificationEvent(
                 "CUS-NOTIF-" + UUID.randomUUID(),
                 eventType,
@@ -46,7 +60,7 @@ public record NotificationEvent(
                 Instant.now(),
                 metadata,
                 "IN_APP",
-                "CUSTOMER"
+                targetRole != null && !targetRole.isBlank() ? targetRole : "CUSTOMER"
         );
     }
 }

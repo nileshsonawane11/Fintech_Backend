@@ -317,6 +317,24 @@ public class AccountApplicationService {
             );
         }
 
+        outboxEventService.enqueueEvent(
+                "ROLE:OPERATIONS",
+                "NOTIFICATION",
+                "NotificationRequested",
+                NotificationEvent.of(
+                        "ACCOUNT_APPLICATION_SUBMITTED",
+                        "ROLE:OPERATIONS",
+                        saved.getApplicationNumber(),
+                        "ACCOUNT_APPLICATION",
+                        "New Account Application · " + saved.getProductCode(),
+                        "Application " + saved.getApplicationNumber() + " (" + saved.getProductCode() + ") is pending review.",
+                        "ACCOUNT",
+                        "HIGH",
+                        java.util.Map.of("applicationNumber", saved.getApplicationNumber(), "productCode", saved.getProductCode()),
+                        "OPERATIONS"
+                )
+        );
+
         auditLogger.logAudit("SUBMIT_APPLICATION", "AccountApplication", saved.getApplicationNumber(),
                 identitySubject, "Submitted unregistered application for " + saved.getProductCode());
 
@@ -452,6 +470,24 @@ public class AccountApplicationService {
                     )
             );
         }
+
+        outboxEventService.enqueueEvent(
+                "ROLE:OPERATIONS",
+                "NOTIFICATION",
+                "NotificationRequested",
+                NotificationEvent.of(
+                        "ACCOUNT_APPLICATION_SUBMITTED",
+                        "ROLE:OPERATIONS",
+                        saved.getApplicationNumber(),
+                        "ACCOUNT_APPLICATION",
+                        "New Account Application · " + saved.getProductCode(),
+                        "Application " + saved.getApplicationNumber() + " (" + saved.getProductCode() + ") is pending review.",
+                        "ACCOUNT",
+                        "HIGH",
+                        java.util.Map.of("applicationNumber", saved.getApplicationNumber(), "productCode", saved.getProductCode()),
+                        "OPERATIONS"
+                )
+        );
 
         auditLogger.logAudit("SUBMIT_APPLICATION", "AccountApplication", saved.getApplicationNumber(),
                 identitySubject, "Submitted application for " + saved.getProductCode());

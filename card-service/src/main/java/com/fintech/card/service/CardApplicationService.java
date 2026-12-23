@@ -232,6 +232,17 @@ public class CardApplicationService {
                 java.util.Map.of("cardApplicationId", cardApplicationId, "cardType", canonical.cardType())
         );
 
+        enqueueCardRoleNotification(
+                "OPERATIONS",
+                "CARD_APPLICATION_SUBMITTED",
+                cardApplicationId,
+                "CARD_APPLICATION",
+                "New Card Application · " + canonical.cardName(),
+                "Customer " + application.getCustomerId() + " submitted a " + canonical.cardType() + " card application (" + cardApplicationId + ") pending approval.",
+                "HIGH",
+                java.util.Map.of("cardApplicationId", cardApplicationId, "cardType", canonical.cardType(), "customerId", application.getCustomerId())
+        );
+
         CardApplicationResponse response = toResponse(application, canonical);
 
         // 8. Store idempotency record with request hash and response payload
@@ -464,6 +475,29 @@ public class CardApplicationService {
                         "CARD",
                         priority,
                         metadata
+                )
+        );
+    }
+
+    private void enqueueCardRoleNotification(String targetRole, String eventType, String aggregateId,
+                                             String aggregateType, String title, String message,
+                                             String priority, java.util.Map<String, Object> metadata) {
+        String recipientId = "ROLE:" + targetRole;
+        outboxEventService.enqueueEvent(
+                recipientId,
+                "NOTIFICATION",
+                "NOTIFICATION_REQUESTED",
+                com.fintech.card.event.model.NotificationEvent.of(
+                        eventType,
+                        recipientId,
+                        aggregateId,
+                        aggregateType,
+                        title,
+                        message,
+                        "CARD",
+                        priority,
+                        metadata,
+                        targetRole
                 )
         );
     }

@@ -43,6 +43,7 @@ app:
     topics:
       notification-events: ${KAFKA_TOPIC_NOTIFICATION_EVENTS:notification.events.v1}
       loan-notifications: ${KAFKA_TOPIC_LOAN_NOTIFICATIONS:loan.notification.events.v1}
+      support-messages: ${KAFKA_TOPIC_SUPPORT_MESSAGES:support.messages.v1}
 
 management:
   endpoints:

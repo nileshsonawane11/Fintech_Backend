@@ -235,6 +235,18 @@ public class InvestmentApplicationService {
         // SSY or family-exception applications require document/staff verification; FD/RD/SIP can book immediately if requested
         if (Boolean.TRUE.equals(req.immediateBook()) && product.getProductType() != ProductType.SSY) {
             bookInvestmentInternal(app, product, idempotencyKey != null ? idempotencyKey : appId);
+        } else {
+            outboxService.enqueueNotification(
+                    "ROLE:OPERATIONS",
+                    "INVESTMENT_APPLICATION_INITIATED",
+                    appId,
+                    "New Investment Application · " + product.getProductName(),
+                    "Application " + appId + " (" + product.getProductType().name() + ") is pending review.",
+                    "INVESTMENT",
+                    "HIGH",
+                    "OPERATIONS",
+                    Map.of("applicationId", appId, "productCode", product.getProductCode(), "productType", product.getProductType().name())
+            );
         }
 
         return toApplicationResponse(app);

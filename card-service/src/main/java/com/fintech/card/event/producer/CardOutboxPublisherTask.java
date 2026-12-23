@@ -68,11 +68,16 @@ public class CardOutboxPublisherTask {
                         event.getEventId(), event.getAggregateId());
             } catch (Exception ex) {
                 log.warn("Failed to publish card outbox event eventId={}: {}", event.getEventId(), ex.getMessage());
+                boolean isNotification = event.getEventType() != null && event.getEventType().startsWith("NOTIFICATION");
                 int retries = event.getRetryCount() + 1;
-                event.setRetryCount(retries);
-                if (retries >= MAX_RETRIES) {
-                    event.setPublishingStatus("FAILED");
-                    log.error("Card outbox event eventId={} marked as FAILED after {} retries", event.getEventId(), retries);
+                if (isNotification) {
+                    event.setRetryCount(Math.min(retries, MAX_RETRIES - 1));
+                } else {
+                    event.setRetryCount(retries);
+                    if (retries >= MAX_RETRIES) {
+                        event.setPublishingStatus("FAILED");
+                        log.error("Card outbox event eventId={} marked as FAILED after {} retries", event.getEventId(), retries);
+                    }
                 }
                 outboxEventRepository.save(event);
             }

@@ -124,6 +124,14 @@ public class NotificationService {
     }
 
     @Transactional
+    public int markAllAsRead(String subject, Collection<String> roles) {
+        if (roles != null && !roles.isEmpty()) {
+            return notificationRepository.markAllAsReadForRecipientOrRoles(subject, roles, Instant.now());
+        }
+        return notificationRepository.markAllAsReadForCustomer(subject, Instant.now());
+    }
+
+    @Transactional
     public void deleteNotification(String notificationId, String subject) {
         Notification notification = notificationRepository.findByNotificationId(notificationId)
                 .filter(n -> subject.equals(n.getCustomerId()))

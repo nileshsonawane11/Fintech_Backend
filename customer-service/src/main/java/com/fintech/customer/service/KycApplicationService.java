@@ -135,6 +135,20 @@ public class KycApplicationService {
                         java.util.Map.of("kycCaseId", savedCase.getKycCaseId(), "status", savedCase.getStatus().name())
                 ));
             }
+            if (applicationEventPublisher != null) {
+                applicationEventPublisher.publishEvent(NotificationEvent.of(
+                        "KYC_APPLICATION_SUBMITTED",
+                        "ROLE:OPERATIONS",
+                        savedCase.getKycCaseId(),
+                        "KYC",
+                        "New KYC Verification Submitted",
+                        "Customer " + profile.getCustomerId() + " submitted KYC case (" + savedCase.getKycCaseId() + ") for review.",
+                        "KYC",
+                        "HIGH",
+                        java.util.Map.of("kycCaseId", savedCase.getKycCaseId(), "customerId", profile.getCustomerId()),
+                        "OPERATIONS"
+                ));
+            }
             return toResponse(savedCase);
         } catch (DataIntegrityViolationException e) {
             throw new ApiException(
